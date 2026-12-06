@@ -266,6 +266,9 @@ esac
                                 environment={'TEST_TAILSCALE': 'true', 'TEST_FAIL_HELPER': helper})
         assert ('recorded certificate-renewal done' in calls) == (helper != 'certificate')
         assert ('recorded magnus-agent-enrolled done' in calls) == (helper == 'enroll')
+        if helper == 'enroll':
+            assert 'The suite and its Magnus agent are installed' in transcript
+            assert 'retry with:' in transcript and 'magnus-agent enroll --config' in transcript
     for failure in ['TEST_REGISTRY_READ_FAIL', 'TEST_REGISTRY_WRITE_FAIL']:
         transcript, calls = run('finish-' + failure, ['finish', str(config)], finish_questions,
                                 environment={'TEST_TAILSCALE': 'true', failure: 'true'})

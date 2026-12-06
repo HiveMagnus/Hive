@@ -49,8 +49,10 @@ The Hive Registry, the ingress and the datastores are built from this repository
 *Suite release* workflow from `deployment/images.json`, which names each image's exact version,
 Dockerfile and upstream base digest. Every image is published for linux/amd64 and linux/arm64
 with an SBOM, maximum provenance and a GitHub build attestation
-(`gh attestation verify oci://ghcr.io/cheftaco/IMAGE@DIGEST --owner ChefTaco`). An image tag is
-never rebuilt; a change takes a new version.
+(`gh attestation verify oci://ghcr.io/hivemagnus/IMAGE@DIGEST --owner HiveMagnus` for images
+built by the organization). Use the original build's image and owner when checking the
+attestation of a mirrored historical image. An image tag is never rebuilt; a change takes a
+new version.
 
 | Image | Built from | Changes from upstream |
 |---|---|---|

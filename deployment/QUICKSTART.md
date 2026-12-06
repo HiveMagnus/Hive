@@ -22,6 +22,15 @@ console name `hive.example.com` and the installation directory `/opt/hive`; use 
 
 ## 1. Get the launcher
 
+For guided setup on this host, run the website installer in an interactive terminal:
+
+```bash
+curl -fsSL https://hivemagnus.com/install.sh | bash
+```
+
+It fetches and verifies the latest signed release, then starts the guided setup below.
+Use a checkout if you want the launcher and preparation scripts on disk:
+
 ```bash
 sudo apt-get update && sudo apt-get install -y git    # only if git is missing
 git clone https://github.com/HiveMagnus/Hive.git hive
@@ -37,11 +46,15 @@ for later commands and certificate renewal timers. Keep that directory.
 
 ## Guided local setup
 
-With Hive 2.4.0 or later, run `./hive.sh --release latest` from the checkout for a fresh local
-installation. Choose the local installation and setup detects the host architecture. It offers
+The website installer opens guided setup. From a checkout, run `./hive.sh --release latest` to
+open the same setup. Choose the local installation and setup detects the host architecture. It offers
 to prepare Docker and the required tools, using sudo after showing its changes and asking for
 consent. A new Docker group membership takes effect in a child shell. Setup then offers to create
 the installation directory.
+
+For the full local stack, choose the `full` profile. Setup offers Ardent Project Studio,
+Embermend and the web terminal separately. Keep the suggested Magnus agent port `4000`
+when you want the local host to run Ardent.
 
 Setup runs these preparation steps with sudo only from the controller of a signed release: a
 checkout whose controller files a signed manifest pins, such as a release tag. From a checkout
