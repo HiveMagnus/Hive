@@ -43,7 +43,15 @@ from HiveMagnus. Existing installations need no configuration or data migration 
 Newly signed releases may select the HiveMagnus GHCR images. Keep the original signed
 release and its image locations available for backups and rollbacks.
 
-## Resuming full Magnus node enrollment
+## Suite 3.25.3: installer and HiveMagnus images
+
+From 3.25.2, use the normal upgrade procedure without `--allow-migrations`. All product
+versions and image digests are unchanged. The image URLs now use `ghcr.io/hivemagnus`,
+and Docker pulls those references on upgrade. Keep the prior signed release and its original
+image references available for rollback.
+
+The Registry keeps historical catalog rows for the original image references. The active
+installation records the HiveMagnus references, which `hive doctor` checks against the deployment.
 
 If guided setup has installed the suite and its host agent, resume with `hive magnus-agent enroll`
 after upgrading to a release with the authenticated terminal check. If you have multiple
