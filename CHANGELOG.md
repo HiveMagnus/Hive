@@ -8,6 +8,8 @@ All notable changes to this project are documented in this file. The format is b
 
 - The installation guides start with the hosted installer. Guided prerequisite setup shows
   its change plan once before confirmation.
+- Registry checks recognize mirrored images by artifact digest while verifying the active
+  deployment and its Registry record against the signed image reference.
 - Full Magnus node enrollment authenticates its web-terminal capability check and verifies
   the installed checkout's retention schedule when the review runs from another checkout.
   If enrollment stops, guided setup prints the command to retry it.
