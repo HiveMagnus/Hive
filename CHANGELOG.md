@@ -6,6 +6,11 @@ All notable changes to this project are documented in this file. The format is b
 
 ## [Unreleased]
 
+## [3.25.3] - 2026-12-06
+
+- The signed manifest uses HiveMagnus GHCR URLs for all suite images. Image digests and
+  product versions are identical to 3.25.2. No data migration is needed. See the
+  [3.25.3 upgrade notes](UPGRADING.md#suite-3253-installer-and-hivemagnus-images).
 - The installation guides start with the hosted installer. Guided prerequisite setup shows
   its change plan once before confirmation.
 - Registry checks recognize mirrored images by artifact digest while verifying the active
