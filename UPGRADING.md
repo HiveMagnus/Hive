@@ -43,6 +43,14 @@ from HiveMagnus. Existing installations need no configuration or data migration 
 Newly signed releases may select the HiveMagnus GHCR images. Keep the original signed
 release and its image locations available for backups and rollbacks.
 
+## Resuming full Magnus node enrollment
+
+If guided setup has installed the suite and its host agent, resume with `hive magnus-agent enroll`
+after upgrading to a release with the authenticated terminal check. If you have multiple
+installations, pass `--config` with the installation file. Use the same verified release checkout
+if the `hive` command is not installed. After enrollment, run `hive ardent setup` if you want to
+create the default assistant.
+
 ## Suite 3.25.2: Magnus 4.5.4 and optional Hermes health
 
 New installations with Magnus use the 4.5.4 server, fleet gateway and host agent package.

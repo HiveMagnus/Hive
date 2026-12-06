@@ -39,8 +39,15 @@ later with `./hive.sh add PRODUCT`, and `./hive.sh remove PRODUCT` takes one out
 
 ## Install the suite
 
-On a fresh Ubuntu 22.04/24.04 or Debian 12/13 host (amd64 or arm64), from a checkout of the
-launcher:
+On a fresh Ubuntu 22.04/24.04 or Debian 12/13 host (amd64 or arm64), open a terminal as the
+sudo-capable account that will run Hive:
+
+```bash
+curl -fsSL https://hivemagnus.com/install.sh | bash
+```
+
+The website installer verifies the signed release before starting the guided setup.
+For a Git checkout of the launcher:
 
 ```bash
 git clone https://github.com/HiveMagnus/Hive.git hive && cd hive

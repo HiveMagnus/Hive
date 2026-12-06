@@ -6,8 +6,14 @@ All notable changes to this project are documented in this file. The format is b
 
 ## [Unreleased]
 
+- The installation guides start with the hosted installer. Guided prerequisite setup shows
+  its change plan once before confirmation.
+- Full Magnus node enrollment authenticates its web-terminal capability check and verifies
+  the installed checkout's retention schedule when the review runs from another checkout.
+  If enrollment stops, guided setup prints the command to retry it.
 - Suite images publish under the HiveMagnus GHCR namespace. Release inputs can select
-  the reviewed HiveMagnus datastore images by name.
+  the reviewed HiveMagnus datastore images by name. Recovery pulls its pinned Node runtime
+  from HiveMagnus as well.
 - The release launcher, installation links and suite catalog use the canonical HiveMagnus
   repositories. Previously verified release caches remain usable.
 

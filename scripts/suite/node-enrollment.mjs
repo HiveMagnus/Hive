@@ -61,12 +61,21 @@ export function assertFullNodeReview(review) {
     assertServiceProcesses(processes);
   }
 }
-// The agent's managed scheduler inventory, read by the server. Before Magnus 3.0.0 with the shared
-// node secret; with node keys only (3.0.0 or later), signed with the server key for this node.
-export function managedInventoryRequest(url, nodeId, nodeKeysOnly, { agentFetch, nodeSecret, fetch: plain = fetch }) {
-  const init = { redirect: 'error', signal: AbortSignal.timeout(25000) };
-  if (nodeKeysOnly) return agentFetch({ nodeId }, url + '/api/v1/cron/managed-inventory', init);
-  return plain(url + '/api/v1/cron/managed-inventory', { ...init, headers: { 'x-node-token': nodeSecret() } });
+// The agent exposes its management capabilities and inventory only to an authenticated controller.
+function managedAgentRequest(url, nodeId, nodeKeysOnly, timeout, { agentFetch, nodeSecret, fetch: plain = fetch }) {
+  const init = { redirect: 'error', signal: AbortSignal.timeout(timeout) };
+  if (nodeKeysOnly) return agentFetch({ nodeId }, url, init);
+  return plain(url, { ...init, headers: { 'x-node-token': nodeSecret() } });
+}
+export function managedInventoryRequest(url, nodeId, nodeKeysOnly, auth) {
+  return managedAgentRequest(url + '/api/v1/cron/managed-inventory', nodeId, nodeKeysOnly, 25000, auth);
+}
+export async function assertManagedTerminal(url, nodeId, nodeKeysOnly, auth) {
+  const response = await managedAgentRequest(url + '/api/v1/ping', nodeId, nodeKeysOnly, 5000, auth);
+  assert(response.ok, `Magnus agent capability check failed (HTTP ${response.status})`);
+  const ping = await response.json();
+  assert(ping.success === true && ping.data?.authenticated !== false, 'Magnus agent rejected the capability check credentials');
+  assert.equal(ping.data?.features?.managedTerminal, 1, 'Configure the released agent managed terminal capability before full enrollment');
 }
 async function apiProcesses() {
   const rows = [];
@@ -119,12 +128,11 @@ export async function enrollFullNode(input) {
     const sign = (value, payload) => ({ ...value, signature: createHmac('sha256', key).update(payload(value)).digest('hex') });
     const url = getNodeBaseUrl(node.ipAddress, node.port).replace(/\/$/, '');
     assert.equal(new URL(url).protocol, 'https:');
-    if (input.gatewayProcesses !== null) {
-      const ping = await fetch(url + '/api/v1/ping', { redirect: 'error', signal: AbortSignal.timeout(5000) });
-      assert.equal((await ping.json()).data?.features?.managedTerminal, 1, 'Configure the released agent managed terminal capability before full enrollment');
-    }
+    const nodeKeysOnly = input.nodeKeysOnly === true;
+    const auth = { agentFetch, nodeSecret: getNodeManagerSecret };
+    if (input.gatewayProcesses !== null) await assertManagedTerminal(url, node.id, nodeKeysOnly, auth);
     const inventory = async () => {
-      const response = await managedInventoryRequest(url, node.id, input.nodeKeysOnly === true, { agentFetch, nodeSecret: getNodeManagerSecret });
+      const response = await managedInventoryRequest(url, node.id, nodeKeysOnly, auth);
       const envelope = await service.readParticipantReceipt(response, 256 * 1024);
       assert.equal(envelope.success, true); const value = envelope.data;
       return { sources: value.sources, blockers: value.blockers, issues: value.issues,

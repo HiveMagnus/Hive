@@ -80,7 +80,7 @@ release's bytes only from the controller source of that release's tag.
    Optional products (`OPTIONAL_PRODUCTS` in `scripts/suite/release-contracts.mjs`) are offered
    only when the inputs name their image and no profile selects them. Ardent Project Studio is
    one: after its first image is published, add
-   `"ardentstudio": {"image": "ghcr.io/cheftaco/ardent-studio:X.Y.Z", "version": "X.Y.Z", ...}`,
+   `"ardentstudio": {"image": "ghcr.io/hivemagnus/ardent-studio:X.Y.Z", "version": "X.Y.Z", ...}`,
    with a Magnus that links service identities and an Oathweave with browser-issued machine
    clients.
 2. **Publish the suite images.** The Hive Registry, the ingress and the hardened datastores are built

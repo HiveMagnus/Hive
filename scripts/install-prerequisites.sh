@@ -13,7 +13,7 @@
 #   --directory DIR    also create the empty installation directory DIR (for example /opt/hive),
 #                      owned by that account with mode 0750
 #   --controller       a controller that only manages other hosts over SSH: tools only, no Docker
-#   --guided           leave follow-up instructions to the guided installer
+#   --guided           leave confirmation and follow-up to the guided installer
 #   --no-docker-group  never change group membership
 #   --replace-conflicting
 #                      remove distribution container packages (docker.io, podman-docker, ...)
@@ -194,11 +194,14 @@ if [[ "$group_change" == true ]]; then
   else plan+=("Add $target_user to the docker group (takes effect at the next login)"); fi
 fi
 if [[ "$create_directory" == true ]]; then plan+=("Create the installation directory $directory, owned by $target_user, mode 0750"); fi
-if ((${#plan[@]} == 0)); then
-  say "Nothing to change on $os_name ($architecture)."
-else
-  say "Planned changes on $os_name ($architecture):"
-  printf '  - %s\n' "${plan[@]}"
+# Guided setup displays the dry-run plan before asking for consent.
+if [[ "$mode" == dry-run || "$guided" == false || "$assume_yes" == false ]]; then
+  if ((${#plan[@]} == 0)); then
+    say "Nothing to change on $os_name ($architecture)."
+  else
+    say "Planned changes on $os_name ($architecture):"
+    printf '  - %s\n' "${plan[@]}"
+  fi
 fi
 if [[ "$mode" == dry-run ]]; then exit 0; fi
 if ((${#plan[@]})); then

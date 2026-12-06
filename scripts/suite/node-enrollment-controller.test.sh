@@ -121,7 +121,8 @@ printf 'Passed: gateway process inventory waits for two identical read-only snap
   printf '{"installation":"example-suite","retention":{"schedule":"03:40"}}\n' > "$HIVE_CONFIG"
   fixture_controller_sha=$(printf 'a%.0s' {1..64})
   fixture_installed_sha=$fixture_controller_sha
-  hive_controller_digest() { printf '%s\n' "$fixture_controller_sha"; }
+  scheduled_root=$HIVE_ROOT
+  hive_controller_digest() { [[ "$HIVE_ROOT" == "$scheduled_root" ]] && printf '%s\n' "$fixture_controller_sha"; }
   hive_retention_schedule_installed() { jq -nc --arg sha "$fixture_installed_sha" '{controllerSourceSHA256:$sha}'; }
   id() { [[ "$*" == -un ]] && printf 'deploy\n'; }
   hive_retention_crontab_read() { cp -- "$temporary/retention-crontab" "$1"; }
@@ -139,6 +140,8 @@ printf 'Passed: gateway process inventory waits for two identical read-only snap
     const digest=createHash("sha256").update("magnus.scheduler-content.v2\0").update(readFileSync(0)).digest("hex");
     if(source.length!==1||source[0].identityVersion!==2||source[0].sourceSha256!==digest||source[0].count!==1) process.exit(1);
   ' "$temporary/retention-source"
+  # A separately verified checkout can review the installed checkout's schedule.
+  [[ $(HIVE_ROOT="$temporary/another-checkout" hive_retention_schedule_review | jq -r .line) == "$expected" ]]
   for edit in command controller time config path log marker; do
     case "$edit" in
       command) edited=${expected/ backups schedule run / backups prune --apply };;

@@ -318,7 +318,7 @@ hardware provisioning remain external. Full installation creates none of them.
 [Ardent Project Studio](https://github.com/HiveMagnus/ArdentStudio) (component `ardentstudio`) gives
 Ardent agents shared team projects. HiveXUI shows its **Studio** section, a fullscreen page at
 `/studio`, only when it is installed. A release offers it once its image is published
-(`ghcr.io/cheftaco/ardent-studio`), and no profile selects it, so an installation without it, and
+(`ghcr.io/hivemagnus/ardent-studio`), and no profile selects it, so an installation without it, and
 the upgrade of one, is unchanged. Interactive setup suggests it with the full profile when Magnus
 and HiveMem are selected:
 
