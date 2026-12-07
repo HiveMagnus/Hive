@@ -107,11 +107,12 @@ jobs:
         env:
           BUILD_ARGS: ${{ matrix.buildArgs }}
           UPGRADE_FROM: ${{ matrix.upgradeFrom }}
+          IMAGE_VERSION: ${{ matrix.version }}
         run: |
           arch="${{ matrix.arch }}"
           docker run --rm --platform "linux/$arch" --read-only --user 1000:1000 --cap-drop ALL --security-opt no-new-privileges:true --entrypoint "$(cut -d' ' -f1 <<< '${{ matrix.check }}')" "suite-image-check:$arch" $(cut -s -d' ' -f2- <<< '${{ matrix.check }}')
           if [[ '${{ matrix.image }}' == hive-node-runtime ]]; then
-            node scripts/release/check-node-runtime.mjs --image "suite-image-check:$arch" --platform "linux/$arch"
+            node scripts/release/check-node-runtime.mjs --image "suite-image-check:$arch" --platform "linux/$arch" --node-version "${IMAGE_VERSION%-*}"
           fi
           if [[ '${{ matrix.image }}' == hive-postgres ]]; then
             baseline=; major=; version=
