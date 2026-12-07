@@ -6,6 +6,14 @@ All notable changes to this project are documented in this file. The format is b
 
 ## [Unreleased]
 
+## [3.25.4] - 2026-12-06
+
+- Rebuilds Hive Registry 1.8.3 as image 2.0.23 on the hardened HiveMagnus Node 26.14.0 runtime.
+- Pins Magnus 4.5.5 and its host agent, including Ardent 3.10.2 and updated runtime dependencies.
+- Pins Ardent Project Studio 0.13.2 with the updated SDK and contracts.
+- Upgrades from 3.25.3 need no database migration. See the
+  [3.25.4 upgrade notes](UPGRADING.md#suite-3254-registry-node-runtime-magnus-455-and-studio-0132).
+
 ## [3.25.3] - 2026-12-06
 
 - The signed manifest uses HiveMagnus GHCR URLs for all suite images. Image digests and

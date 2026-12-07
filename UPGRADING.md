@@ -43,6 +43,22 @@ from HiveMagnus. Existing installations need no configuration or data migration 
 Newly signed releases may select the HiveMagnus GHCR images. Keep the original signed
 release and its image locations available for backups and rollbacks.
 
+## Suite 3.25.4: Registry Node runtime, Magnus 4.5.5 and Studio 0.13.2
+
+From 3.25.3, use the normal upgrade procedure. The Registry image moves to 2.0.23 and the
+Registry application stays at 1.8.3. Magnus moves to 4.5.5 and Ardent Project Studio to
+0.13.2. This release requires no database migration or new configuration.
+
+```bash
+./hive.sh plan --config ~/.config/hive/ID/installation.json --release 3.25.4
+./hive.sh upgrade --config ~/.config/hive/ID/installation.json --release 3.25.4
+./hive.sh post-upgrade --config ~/.config/hive/ID/installation.json --release 3.25.4
+```
+
+For installations with Magnus, `post-upgrade` installs the matching signed host agent
+package. Follow the [Magnus node procedure](deployment/FULL.md#magnus-host-agents) for
+additional managed nodes.
+
 ## Suite 3.25.3: installer and HiveMagnus images
 
 From 3.25.2, use the normal upgrade procedure without `--allow-migrations`. All product
