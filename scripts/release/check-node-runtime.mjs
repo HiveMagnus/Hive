@@ -6,9 +6,11 @@ import { parseArgs } from 'node:util';
 
 const { values } = parseArgs({ options: {
   image: { type: 'string' },
+  'node-version': { type: 'string' },
   platform: { type: 'string', default: 'linux/amd64' },
 } });
 assert(values.image, '--image is required');
+assert.match(values['node-version'] ?? '', /^\d+\.\d+\.\d+$/, '--node-version must be an exact Node version');
 const proof = String.raw`
 const assert = require('node:assert/strict');
 const { execFileSync } = require('node:child_process');
@@ -17,7 +19,7 @@ const http2 = require('node:http2');
 const { DatabaseSync } = require('node:sqlite');
 const { once } = require('node:events');
 (async () => {
-  assert.equal(process.version, 'v26.13.1');
+  assert.equal(process.version, 'v' + process.argv[1]);
   assert.equal(process.getuid(), 1000);
   execFileSync('openssl', ['req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-days', '1',
     '-subj', '/CN=localhost', '-addext', 'subjectAltName=DNS:localhost',
@@ -66,5 +68,5 @@ const { once } = require('node:events');
 const output = execFileSync('docker', ['run', '--rm', '--platform', values.platform,
   '--read-only', '--tmpfs', '/tmp:uid=1000,gid=1000,mode=700', '--user', '1000:1000',
   '--cap-drop', 'ALL', '--security-opt', 'no-new-privileges:true',
-  '--entrypoint', 'node', values.image, '-e', proof], { encoding: 'utf8', timeout: 120000 });
+  '--entrypoint', 'node', values.image, '-e', proof, values['node-version']], { encoding: 'utf8', timeout: 120000 });
 console.log(output.trim());
