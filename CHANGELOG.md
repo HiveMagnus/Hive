@@ -6,6 +6,9 @@ All notable changes to this project are documented in this file. The format is b
 
 ## [Unreleased]
 
+- Builds Hive ingress and Redis on Chainguard Wolfi. Redis 8.2.12 includes the
+  upstream 8.2 branch fixes and keeps the existing AOF and RDB storage formats.
+
 ## [3.25.4] - 2026-12-06
 
 - Rebuilds Hive Registry 1.8.3 as image 2.0.23 on the hardened HiveMagnus Node 26.14.0 runtime.

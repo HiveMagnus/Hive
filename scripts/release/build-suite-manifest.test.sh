@@ -313,12 +313,22 @@ assert.equal(openssl404['datastore:postgres17'].image, 'ghcr.io/cheftaco/hive-po
 assert.equal(openssl404['datastore:postgres17'].version, openssl3510['datastore:postgres17'].version);
 assert.equal(openssl404['datastore:postgres18'].image, 'ghcr.io/cheftaco/hive-postgres:18.7-4');
 assert.equal(openssl404['datastore:postgres18'].version, openssl3510['datastore:postgres18'].version);
-current('9.9.9', 'runtime-2026-12-openssl404');
+current('3.25.4', 'runtime-2026-12-openssl404');
+assert.throws(() => current('3.25.5', 'runtime-2026-12-openssl404'), /superseded/);
 const organization = references('runtime-2026-12-openssl404-hivemagnus');
 for (const [name, spec] of Object.entries(openssl404)) {
   assert.deepEqual(organization[name], { ...spec, image: spec.image.replace('ghcr.io/cheftaco/', 'ghcr.io/hivemagnus/') });
 }
-current('9.9.9', 'runtime-2026-12-openssl404-hivemagnus');
+current('3.25.4', 'runtime-2026-12-openssl404-hivemagnus');
+assert.throws(() => current('3.25.5', 'runtime-2026-12-openssl404-hivemagnus'), /superseded/);
+const wolfi = references('runtime-2026-12-wolfi');
+const { 'datastore:redis': redis, ...otherDatastores } = organization;
+assert.equal(redis.version, '8.2.10');
+assert.deepEqual(wolfi, {
+  ...otherDatastores,
+  'datastore:redis': { ...redis, image: 'ghcr.io/hivemagnus/hive-redis:8.2.12-1', version: '8.2.12' },
+});
+current('3.25.5', 'runtime-2026-12-wolfi');
 NODE
 jq '.datastoreProfile="runtime-2026-11-xslt"' "$temporary/inputs.json" > "$temporary/xslt-inputs.json"
 jq '.datastoreProfile="runtime-2026-11-pg1712"' "$temporary/inputs.json" > "$temporary/minor-inputs.json"

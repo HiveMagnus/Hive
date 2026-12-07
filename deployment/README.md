@@ -58,9 +58,9 @@ new version.
 |---|---|---|
 | `hive-registry` | `services/hive-registry/Dockerfile`, built with Node 26.13.1 and run on the shared hardened Node 26.13.1 image | Only runtime dependencies and compiled registry artifacts; no npm, yarn or apt |
 | `hive-node-runtime` 26.13.1-3 | `deployment/runtime/node.Dockerfile` | Digest-pinned official Node security binary on the hardened glibc base, with native-addon libraries and package metadata; verified TLS/HTTP2 and embedded SQLite on both architectures |
-| `hive-ingress` 2.0.9 | `deployment/ingress.Dockerfile` | Caddy 2.11.9 compiled from its module with Go 1.27.4, `golang.org/x/net` v0.62.0, go-jose v4.1.9 and `go.opentelemetry.io/otel/sdk/log` 1.47.0 (`deployment/caddy/go.mod` and `go.sum`), on the official Caddy 2.11.9 Alpine image with curl removed and Alpine packages upgraded |
+| `hive-ingress` 2.0.10 | `deployment/ingress.Dockerfile` | Caddy 2.11.9 compiled from its pinned Go modules and run on Wolfi as UID 1000, with the existing certificate, configuration and state paths |
 | `hive-postgres` 17.12-2, 18.7-2 | `deployment/datastores/postgres.Dockerfile` | gosu and apt removed. The suite runs PostgreSQL as its non-root service owner, so the entrypoint never reaches its root-only gosu step; initdb and data checksums are unchanged |
-| `hive-redis` 8.2.10-1 | `deployment/datastores/redis.Dockerfile` | pending Debian security updates applied, apt removed |
+| `hive-redis` 8.2.12-1 | `deployment/datastores/redis.Dockerfile` | Official Redis binaries and modules on Wolfi, with the existing AOF and RDB formats |
 | `hive-qdrant` 1.18.3-2 | `deployment/datastores/qdrant.Dockerfile` | pending Debian security updates applied, apt and the unused web dashboard (`/qdrant/static`) removed; the Qdrant binary and its storage format are upstream's |
 
 To rebuild one locally, pass the base digest from `deployment/images.json`, for example

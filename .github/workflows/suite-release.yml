@@ -77,6 +77,11 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        if: matrix.image == 'hive-ingress'
+        with:
+          node-version-file: .nvmrc
+          package-manager-cache: false
       - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
           registry: ghcr.io
@@ -113,6 +118,19 @@ jobs:
           docker run --rm --platform "linux/$arch" --read-only --user 1000:1000 --cap-drop ALL --security-opt no-new-privileges:true --entrypoint "$(cut -d' ' -f1 <<< '${{ matrix.check }}')" "suite-image-check:$arch" $(cut -s -d' ' -f2- <<< '${{ matrix.check }}')
           if [[ '${{ matrix.image }}' == hive-node-runtime ]]; then
             node scripts/release/check-node-runtime.mjs --image "suite-image-check:$arch" --platform "linux/$arch" --node-version "${IMAGE_VERSION%-*}"
+          fi
+          if [[ '${{ matrix.image }}' == hive-ingress || '${{ matrix.image }}' == hive-redis ]]; then
+            docker run --rm --network none --entrypoint sh "suite-image-check:$arch" -ec '. /etc/os-release; test "$ID" = wolfi'
+          fi
+          if [[ '${{ matrix.image }}' == hive-ingress ]]; then
+            latest=$(find releases -maxdepth 1 -name '*.json' ! -name '*.inputs.json' | sort -V | tail -n 1)
+            HIVEXUI_TEST_IMAGE=$(jq -er '.components.hivexui.image' "$latest")
+            export HIVEXUI_TEST_IMAGE
+            HIVE_INGRESS_TEST_IMAGE="suite-image-check:$arch" node scripts/suite/ingress-roundtrip.mjs
+            HIVE_INGRESS_TEST_IMAGE="suite-image-check:$arch" node scripts/suite/ingress-keepalive.mjs
+          fi
+          if [[ '${{ matrix.image }}' == hive-redis ]]; then
+            bash scripts/release/check-redis-runtime.sh "linux/$arch" "$UPGRADE_FROM" "suite-image-check:$arch"
           fi
           if [[ '${{ matrix.image }}' == hive-postgres ]]; then
             baseline=; major=; version=

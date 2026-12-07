@@ -403,3 +403,8 @@ selectable up to suite 3.21.2.
 
 `runtime-2026-12-openssl404-hivemagnus` uses the same four image tags and digests in
 `ghcr.io/hivemagnus`. The original profile remains valid for rebuilding the earlier releases.
+
+Select `runtime-2026-12-wolfi` for the next suite release. It pins Redis
+8.2.12-1 on Wolfi alongside the existing PostgreSQL and Qdrant images.
+The image workflow tests upgrade and rollback with both RDB and AOF.
+The previous profiles remain selectable through suite 3.25.4.
