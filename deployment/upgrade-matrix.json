@@ -275,7 +275,7 @@
       "from": "3.21.3",
       "flag": "when",
       "when": "Studio is installed and its data is on the earlier format",
-      "note": "Studio applies schema migrations 13\u201317. Retain the pre-upgrade backup for rollback. The new Magnus host agent stages Ardent 3.9.0.",
+      "note": "Studio applies schema migrations 13–17. Retain the pre-upgrade backup for rollback. The new Magnus host agent stages Ardent 3.9.0.",
       "upgrading": "suite-3220-reviewed-agent-workflows-and-studio-schema-17"
     },
     {
@@ -392,6 +392,13 @@
       "flag": "no",
       "note": "Same image digests under HiveMagnus GHCR, with guided full-node enrollment fixes.",
       "upgrading": "suite-3253-installer-and-hivemagnus-images"
+    },
+    {
+      "to": "3.25.4",
+      "from": "3.25.3",
+      "flag": "no",
+      "note": "Registry image 2.0.23, Magnus 4.5.5, and Ardent Project Studio 0.13.2. Run post-upgrade for the host agent.",
+      "upgrading": "suite-3254-registry-node-runtime-magnus-455-and-studio-0132"
     }
   ]
 }
