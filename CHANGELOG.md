@@ -6,8 +6,12 @@ All notable changes to this project are documented in this file. The format is b
 
 ## [Unreleased]
 
-- Builds Hive ingress and Redis on Chainguard Wolfi. Redis 8.2.12 includes the
-  upstream 8.2 branch fixes and keeps the existing AOF and RDB storage formats.
+## [3.25.5] - 2026-12-07
+
+- Builds Hive ingress, Redis and HiveXUI on Chainguard Wolfi.
+- Updates Redis to 8.2.12 and preserves the existing AOF and RDB storage formats.
+- Upgrades from 3.25.4 use the normal suite procedure and require no data migration.
+  See the [3.25.5 upgrade notes](UPGRADING.md#suite-3255-wolfi-ingress-redis-and-hivexui).
 
 ## [3.25.4] - 2026-12-06
 

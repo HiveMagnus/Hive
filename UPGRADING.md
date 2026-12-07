@@ -34,11 +34,17 @@ holds its transaction for recovery, as described in
 delete transaction or runtime receipts to force another attempt. See also
 [the upgrade procedure](deployment/QUICKSTART.md#8-upgrade).
 
-## Wolfi ingress and Redis
+## Suite 3.25.5: Wolfi ingress, Redis and HiveXUI
 
-For a signed release that selects the Wolfi images, follow the normal suite
-upgrade procedure. The controller keeps the existing ingress configuration and
-Redis data directories. Redis 8.2.12 reads the previous image's AOF and RDB files.
+From 3.25.4, use the normal suite upgrade procedure. The controller keeps
+the existing ingress configuration and Redis data directories. Redis 8.2.12
+reads the previous image's AOF and RDB files, and the upgrade needs no
+`--allow-migrations` flag.
+
+```bash
+./hive.sh plan --config ~/.config/hive/ID/installation.json --release 3.25.5
+./hive.sh upgrade --config ~/.config/hive/ID/installation.json --release 3.25.5
+```
 
 ## GitHub repository move
 
