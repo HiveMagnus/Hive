@@ -399,6 +399,13 @@
       "flag": "no",
       "note": "Registry image 2.0.23, Magnus 4.5.5, and Ardent Project Studio 0.13.2. Run post-upgrade for the host agent.",
       "upgrading": "suite-3254-registry-node-runtime-magnus-455-and-studio-0132"
+    },
+    {
+      "to": "3.25.5",
+      "from": "3.25.4",
+      "flag": "no",
+      "note": "Wolfi ingress, Redis 8.2.12 and HiveXUI 0.22.2.",
+      "upgrading": "suite-3255-wolfi-ingress-redis-and-hivexui"
     }
   ]
 }
