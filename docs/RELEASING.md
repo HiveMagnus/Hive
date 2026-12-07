@@ -34,8 +34,10 @@ release's bytes only from the controller source of that release's tag.
 
 1. **Release the products.** Each product repository publishes its own multi-architecture image
    from its own version tag. Record the exact tags in `releases/X.Y.Z.inputs.json`. The input file
-   lists the platforms each image must provide. Set `"datastoreProfile"` to the newest profile in
-   `DATASTORE_PROFILES` (`scripts/suite/release-contracts.mjs`). It selects the reviewed Redis,
+   lists the platforms each image must provide. Use `ghcr.io/hivemagnus` for new images and
+   confirm the exact digest is available anonymously before signing. Set `"datastoreProfile"`
+   to the newest profile in `DATASTORE_RELEASE_PROFILES` (`scripts/suite/release-contracts.mjs`).
+   It selects the reviewed Redis,
    Qdrant and PostgreSQL tags; older inputs retain their historical pins, and
    `DATASTORE_PROFILE_LAST_RELEASE` refuses a superseded profile in any release after the last one
    allowed to select it. A profile that changes a storage format (as the PostgreSQL collation
@@ -78,7 +80,7 @@ release's bytes only from the controller source of that release's tag.
    Optional products (`OPTIONAL_PRODUCTS` in `scripts/suite/release-contracts.mjs`) are offered
    only when the inputs name their image and no profile selects them. Ardent Project Studio is
    one: after its first image is published, add
-   `"ardentstudio": {"image": "ghcr.io/cheftaco/ardent-studio:X.Y.Z", "version": "X.Y.Z", ...}`,
+   `"ardentstudio": {"image": "ghcr.io/hivemagnus/ardent-studio:X.Y.Z", "version": "X.Y.Z", ...}`,
    with a Magnus that links service identities and an Oathweave with browser-issued machine
    clients.
 2. **Publish the suite images.** The Hive Registry, the ingress and the hardened datastores are built
@@ -398,3 +400,6 @@ format and the Redis and Qdrant data formats are unchanged, so an upgrade from
 `runtime-2026-11-pg1712-zstd-openssl3510` changes only the images, with no storage transition.
 `runtime-2026-11-pg1712-zstd-openssl3510` never shipped in a published release and remains
 selectable up to suite 3.21.2.
+
+`runtime-2026-12-openssl404-hivemagnus` uses the same four image tags and digests in
+`ghcr.io/hivemagnus`. The original profile remains valid for rebuilding the earlier releases.

@@ -204,6 +204,7 @@ hive_setup_record_done() {
 
 hive_setup_finish() {
   [[ ${HIVE_GUIDED_SETUP:-false} == true && ${HIVE_SETUP_LOCAL:-no} == yes ]] || return 0
+  local enrollment_status
   local -a release_arguments=(--release "$HIVE_VERSION" --manifest "$HIVE_MANIFEST" --signature "$HIVE_SIGNATURE" --trust-key "$HIVE_TRUST_KEY")
   if [[ ${HIVE_SETUP_TAILSCALE:-false} == true ]] && hive_setup_ask 'Keep the HTTPS certificate current with a weekly renewal timer?'; then
     hive_setup_sudo bash "$HIVE_ROOT/scripts/console-certificate.sh" schedule --config "$HIVE_CONFIG"
@@ -214,7 +215,13 @@ hive_setup_finish() {
     bash "$HIVE_ROOT/hive.sh" magnus-agent install --config "$HIVE_CONFIG" "${release_arguments[@]}" --install-node --trust --yes
     hive_setup_record_done magnus-agent-enrolled
     if hive_setup_ask 'Enroll this host as a full Magnus node, with commands, managed cron and web terminals? Hive updates the pinned host agent and supervisor, enables cron and briefly pauses owned Ardent profiles, then shows the review for your approval.'; then
-      HIVE_SETUP_ENROLL_CONFIRMED=true bash "$HIVE_ROOT/hive.sh" magnus-agent enroll --config "$HIVE_CONFIG" "${release_arguments[@]}"
+      HIVE_SETUP_ENROLL_CONFIRMED=true bash "$HIVE_ROOT/hive.sh" magnus-agent enroll --config "$HIVE_CONFIG" "${release_arguments[@]}" || {
+        enrollment_status=$?
+        printf 'Hive: The suite and its Magnus agent are installed. After addressing the enrollment error, retry with:\n  ' >&2
+        printf '%q ' bash "$HIVE_ROOT/hive.sh" magnus-agent enroll --config "$HIVE_CONFIG" "${release_arguments[@]}" >&2
+        printf '\n' >&2
+        return "$enrollment_status"
+      }
       if jq -e '.components.hivemem!=null and .components.oathweave!=null' "$HIVE_CONFIG" >/dev/null &&
           hive_setup_ask 'Set up Ardent and create its default assistant profile?'; then
         bash "$HIVE_ROOT/hive.sh" ardent setup --config "$HIVE_CONFIG" "${release_arguments[@]}"

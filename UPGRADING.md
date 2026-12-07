@@ -34,6 +34,31 @@ holds its transaction for recovery, as described in
 delete transaction or runtime receipts to force another attempt. See also
 [the upgrade procedure](deployment/QUICKSTART.md#8-upgrade).
 
+## GitHub repository move
+
+Update a development clone with `git remote set-url origin https://github.com/HiveMagnus/Hive.git`.
+The launcher accepts existing signed release caches from before the move and fetches new ones
+from HiveMagnus. Existing installations need no configuration or data migration for this move.
+
+Newly signed releases may select the HiveMagnus GHCR images. Keep the original signed
+release and its image locations available for backups and rollbacks.
+
+## Suite 3.25.3: installer and HiveMagnus images
+
+From 3.25.2, use the normal upgrade procedure without `--allow-migrations`. All product
+versions and image digests are unchanged. The image URLs now use `ghcr.io/hivemagnus`,
+and Docker pulls those references on upgrade. Keep the prior signed release and its original
+image references available for rollback.
+
+The Registry keeps historical catalog rows for the original image references. The active
+installation records the HiveMagnus references, which `hive doctor` checks against the deployment.
+
+If guided setup has installed the suite and its host agent, resume with `hive magnus-agent enroll`
+after upgrading to a release with the authenticated terminal check. If you have multiple
+installations, pass `--config` with the installation file. Use the same verified release checkout
+if the `hive` command is not installed. After enrollment, run `hive ardent setup` if you want to
+create the default assistant.
+
 ## Suite 3.25.2: Magnus 4.5.4 and optional Hermes health
 
 New installations with Magnus use the 4.5.4 server, fleet gateway and host agent package.
@@ -3238,7 +3263,7 @@ Do not edit transaction or runtime receipts, or refresh collation metadata manua
 The npm 1.x line (`@hivemagnus/hive`, `hive-router`, `hive-iam-server`, `hivemem-server`,
 `hive-skills` and `hive-iam-sdk`) is retired. 1.2.2 was its last release, and it receives no more
 fixes. Its source and its upgrade, adoption and recovery documentation remain at the
-[`v1.2.2` tag](https://github.com/ChefTaco/hive/blob/v1.2.2/UPGRADING.md).
+[`v1.2.2` tag](https://github.com/HiveMagnus/Hive/blob/v1.2.2/UPGRADING.md).
 
 - **Native systemd installations** (Router, IAM, HiveMem and optional Skills as system services)
   move onto the suite with [`hive.sh migrate-native`](deployment/MIGRATE_NATIVE.md). It keeps every
@@ -3248,8 +3273,8 @@ fixes. Its source and its upgrade, adoption and recovery documentation remain at
   `hive.sh adopt` takes over existing suite Compose stacks only. Install the suite fresh and move
   agents and clients to it deliberately; never run suite initialization over the launcher's data.
 - **SDK consumers**: `@hivemagnus/hivemem-sdk` continues in the
-  [HiveMem repository](https://github.com/ChefTaco/HiveMem). The IAM SDK continues in the
-  [Oathweave repository](https://github.com/ChefTaco/Oathweave).
+  [HiveMem repository](https://github.com/HiveMagnus/HiveMem). The IAM SDK continues in the
+  [Oathweave repository](https://github.com/HiveMagnus/Oathweave).
 
 ## Release conventions
 

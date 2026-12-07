@@ -385,6 +385,13 @@
       "flag": "no",
       "note": "Magnus 4.5.4 makes Hermes CLI health checks opt-in. Run post-upgrade for the host agent.",
       "upgrading": "suite-3252-magnus-454-and-optional-hermes-health"
+    },
+    {
+      "to": "3.25.3",
+      "from": "3.25.2",
+      "flag": "no",
+      "note": "Same image digests under HiveMagnus GHCR, with guided full-node enrollment fixes.",
+      "upgrading": "suite-3253-installer-and-hivemagnus-images"
     }
   ]
 }

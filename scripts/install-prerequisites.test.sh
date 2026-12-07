@@ -134,9 +134,14 @@ expect 'Ready'
 
 # Guided mode prepares the same host and leaves the follow-up to the installer.
 machine ubuntu 24.04 noble
+run --dry-run --guided || fail 'guided preview failed'
+expect 'Planned changes'
+expect 'docker-ce docker-ce-cli containerd.io docker-compose-plugin'
+[[ ! -s "$box/log" ]] || fail 'guided preview changed something'
 run --yes --guided || { cat "$box/out" >&2; fail 'guided apply failed'; }
 logged "usermod -aG docker $(id -un)"
 expect 'Hive prerequisites are ready.'
+if grep -q 'Planned changes' "$box/out"; then fail 'guided apply repeated the preview'; fi
 if grep -Eq 'next login|Log out|Done\. Next' "$box/out"; then fail 'guided apply printed manual steps'; fi
 
 # Debian 12 uses Docker's Debian repository; a key with another fingerprint is refused.

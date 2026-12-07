@@ -279,6 +279,12 @@ hive_registry_compare() {
   jq -n --slurpfile observed <(printf '%s' "$observed") --slurpfile summary <(printf '%s' "$summary") --slurpfile list <(printf '%s' "$list") \
       --argjson external "$(jq -c '.external // {}|keys' "$HIVE_CONFIG")" '
     def drift($code;$detail): {code:$code,detail:$detail};
+    # The Registry records one catalog row per product version and image digest.
+    # A mirror can change the reference of the installed image without adding a catalog row.
+    def catalog_pin($signed):
+      .storageFormat==$signed.storageFormat and
+      (.image==$signed.image or ($signed.version!=null and .version==$signed.version and
+        ((.image|strings // "")|split("@")[1])==($signed.image|split("@")[1])));
     $observed[0] as $observed | $summary[0] as $summary | $list[0] as $list |
     ($observed|map(select(.active))) as $active |
     ($observed|map(.host as $host|.services[]|.+{host:$host})) as $actual |
@@ -293,17 +299,21 @@ hive_registry_compare() {
       ([$active[]|select(.transactionPhase!=null and .transactionPhase!="complete" and .transactionPhase!="aborted")|drift("incomplete-transaction";.host+" is in phase "+.transactionPhase)] +
        [$active[].receipt|select(.version!=$summary.release.version or .digest!=$summary.release.manifestDigest)|drift("release-mismatch";"Registry records "+($summary.release.version // "no release")+"; a host runs "+.version)] +
        [$managed[]|select(.installation.status!="installed")|drift("not-installed";.id+" is recorded as "+.installation.status)] +
+       [$active[]|. as $host|(.catalog // []|map({key:.id,value:.image})|from_entries) as $pins|
+          .services[]|select($pins[.service]!=null and .image!=$pins[.service])|
+          drift("image-mismatch";.service+" on "+$host.host+" is deployed with a different reference from the signed release")] +
        ($actual|map(. as $service|select(($managed|any(.id==$service.service and .installation.inventoryHost==$service.host))|not)|drift("unrecorded";$service.service+" runs on "+$service.host+" but is not recorded"))) +
        ($managed|map(. as $entry|select(($actual|any(.service==$entry.id and .host==$entry.installation.inventoryHost))|not)|drift("not-deployed";$entry.id+" is recorded on "+$entry.installation.inventoryHost+" but is not in its deployment"))) +
        ($actual|map(. as $service|($managed|map(select(.id==$service.service))|first) as $entry|select($entry)|
           (if $service.state!="running" then [drift("not-running";$service.service+" on "+$service.host+" is "+$service.state)] else [] end) +
           (if ($service.health|IN("","healthy")|not) then [drift("unhealthy";$service.service+" on "+$service.host+" is "+$service.health)] else [] end) +
           (if $service.state!="missing" and $service.imageMatches!=true then [drift("image-mismatch";$service.service+" on "+$service.host+" does not run its deployed image")] else [] end) +
+          (if $entry.installation.image!=null and $service.image!=$entry.installation.image then [drift("image-reference-mismatch";$service.service+" is recorded with a different deployed image reference")] else [] end) +
           (if ($service.image|split("@")[1])!=$entry.installation.imageDigest then [drift("digest-mismatch";$service.service+" is recorded with a different image digest")] else [] end))|add // []) +
        [$external[]|select(. as $name|$used|index($name)|not)|drift("external-not-recorded";.+" is configured as external but not recorded as external")] +
        [$used[]|select(. as $name|$external|index($name)|not)|drift("external-not-configured";.+" is recorded as external but the configuration does not name it")] +
        [$active[]|select(.catalog!=null)|.catalog[]|. as $signed|($catalog|map(select(.id==$signed.id))|first) as $entry|
-          select(($entry|not) or ($entry.offered!=true) or (($entry.versions|any(.image==$signed.image and .storageFormat==$signed.storageFormat))|not))|drift("catalog-mismatch";$signed.id+" differs from the signed release catalog")]) as $drift |
+          select(($entry|not) or ($entry.offered!=true) or (($entry.versions|any(catalog_pin($signed)))|not))|drift("catalog-mismatch";$signed.id+" differs from the signed release catalog")]) as $drift |
       {state:(if ($drift|length)==0 then "in-sync" else "drift" end),release:$summary.release.version,products:($recorded|length),externallyManaged:($recorded|map(select(.source=="external" or .installation.status=="external")|.id)),drift:($drift|unique)} +
       (if $summary.setup then {setup:{items:$summary.setup.items,pending:($summary.setup.items|map(select(.status=="pending")|.id))}} else {} end)
     end'

@@ -305,7 +305,7 @@ reset_fixture() {
   jq '.services|with_entries(.value="running|healthy|"+.value.image+"|id-same")' "$directory/compose.json" > "$HIVE_FIXTURE/containers.json"
   jq '{images:(.services|map({key:.image,value:"id-same"})|from_entries)}' "$directory/compose.json" > "$HIVE_FIXTURE/images.json"
   jq --arg digest "$(jq -r '.release.manifestDigest' "$temporary/body.json")" '{schema:1,id:"example-suite",release:{version:"0.1.0",manifestDigest:$digest,planDigest:.release.planDigest},phase:"complete"}' "$temporary/body.json" > "$HIVE_FIXTURE/installation.json"
-  jq '{schema:1,products:[.catalog[] as $entry|(.installed|map(select(.id==$entry.id))|first) as $placed|{id:$entry.id,source:"release",offered:true,installed:true,versions:[{version:$entry.version.version,image:$entry.version.image,storageFormat:$entry.version.storageFormat}],installation:{inventoryHost:$placed.inventoryHost,version:$placed.version,imageDigest:$placed.imageDigest,status:"installed"}}]}' "$temporary/body.json" > "$HIVE_FIXTURE/products.json"
+  jq '{schema:1,products:[.catalog[] as $entry|(.installed|map(select(.id==$entry.id))|first) as $placed|{id:$entry.id,source:"release",offered:true,installed:true,versions:[{version:$entry.version.version,image:$entry.version.image,storageFormat:$entry.version.storageFormat}],installation:{inventoryHost:$placed.inventoryHost,version:$placed.version,image:$placed.image,imageDigest:$placed.imageDigest,status:"installed"}}]}' "$temporary/body.json" > "$HIVE_FIXTURE/products.json"
 }
 status() { "$ROOT/hive.sh" status --config "$temporary/config.json" | jq -c .registry; }
 HIVE_MANIFEST_DIGEST=$(sha256sum "$temporary/release.json"|cut -d ' ' -f1)
@@ -337,6 +337,14 @@ grep -q 'GET /v1/products?versions=pinned' "$HIVE_FIXTURE/reads.log" && grep -q 
 cp "$HIVE_FIXTURE/products.json" "$HIVE_FIXTURE/products.saved.json"; cp "$HIVE_FIXTURE/pinned-products.json" "$HIVE_FIXTURE/products.json"
 expect_drift catalog-mismatch
 cp "$HIVE_FIXTURE/products.saved.json" "$HIVE_FIXTURE/products.json"; rm -f "$HIVE_FIXTURE/pinned-products.json" "$HIVE_FIXTURE/products.saved.json"
+# A relocated digest keeps the old catalog row while the installed reference follows the manifest.
+jq '(.products[]|select(.id=="emberpath")|.versions[0].image)|="old.example.com/emberpath@"+split("@")[1]' "$HIVE_FIXTURE/products.json" > "$HIVE_FIXTURE/next"
+mv "$HIVE_FIXTURE/next" "$HIVE_FIXTURE/products.json"
+[[ $(status | jq -r .state) == in-sync ]] || fail 'The old catalog reference for the exact signed artifact reported drift'
+jq '(.products[]|select(.id=="emberpath")|.installation.image)|="old.example.com/emberpath@"+split("@")[1]' "$HIVE_FIXTURE/products.json" > "$HIVE_FIXTURE/next"
+mv "$HIVE_FIXTURE/next" "$HIVE_FIXTURE/products.json"
+expect_drift image-reference-mismatch
+reset_fixture
 # Status lists the pending setup checklist items for the operator on stderr, and in the JSON.
 "$ROOT/hive.sh" status --config "$temporary/config.json" 2> "$temporary/status.err" | jq -e '.registry|has("setup")|not' >/dev/null || fail 'A registry without a checklist reported one'
 ! grep -q 'Setup checklist' "$temporary/status.err" || fail 'Status listed a checklist the registry does not have'

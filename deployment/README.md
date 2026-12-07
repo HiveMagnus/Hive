@@ -16,18 +16,18 @@ reference fragment. The local `candidate` image checks below change no installat
 Each suite release is a tag `vX.Y.Z` (2.0.0 and later) whose tree holds the signed manifest
 `releases/X.Y.Z.json`, its detached Ed25519 signature `releases/X.Y.Z.json.sig` and the publisher
 key `trust/publisher.pub`; the same three files are attached to its
-[GitHub release](https://github.com/ChefTaco/hive/releases). The manifest pins every product,
+[GitHub release](https://github.com/HiveMagnus/Hive/releases). The manifest pins every product,
 datastore and initialization image by multi-architecture digest (linux/amd64 and linux/arm64),
 lists the `core` and `full` profiles, the mandatory Hive Registry and the optional
 `magnus-gateway`, Ardent Project Studio and [Embermend](EMBERMEND.md), and pins the controller source with `controllerSHA256`, so install it from a
 checkout of the same tag. The launcher downloads that checkout for you:
 
 ```bash
-git clone https://github.com/ChefTaco/hive.git && cd hive
+git clone https://github.com/HiveMagnus/Hive.git hive && cd hive
 ./hive.sh --release latest
 ```
 
-Replace `latest` with an exact version, such as `3.25.2`, to select it explicitly. The launcher
+Replace `latest` with an exact version, such as `3.25.3`, to select it explicitly. The launcher
 resolves `latest` for `install`/`init`, `plan`, `upgrade` and `admin-access`, and reports the exact
 version before starting setup. It retains matching tagged controllers under
 `${XDG_DATA_HOME:-$HOME/.local/share}/hive/releases/`, verifies their clean Git checkout and signed
@@ -49,8 +49,10 @@ The Hive Registry, the ingress and the datastores are built from this repository
 *Suite release* workflow from `deployment/images.json`, which names each image's exact version,
 Dockerfile and upstream base digest. Every image is published for linux/amd64 and linux/arm64
 with an SBOM, maximum provenance and a GitHub build attestation
-(`gh attestation verify oci://ghcr.io/cheftaco/IMAGE@DIGEST --owner ChefTaco`). An image tag is
-never rebuilt; a change takes a new version.
+(`gh attestation verify oci://ghcr.io/hivemagnus/IMAGE@DIGEST --owner HiveMagnus` for images
+built by the organization). Use the original build's image and owner when checking the
+attestation of a mirrored historical image. An image tag is never rebuilt; a change takes a
+new version.
 
 | Image | Built from | Changes from upstream |
 |---|---|---|

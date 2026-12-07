@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { assertFullNodeReview, managedInventoryRequest, stableServiceProcesses } from './node-enrollment.mjs';
+import { assertFullNodeReview, assertManagedTerminal, managedInventoryRequest, stableServiceProcesses } from './node-enrollment.mjs';
 import { assertServiceProcesses as assertArdentServiceProcesses,
   stableServiceProcesses as stableArdentServiceProcesses } from './ardent-enrollment.mjs';
 const fresh = () => ({ freshInstallation: true, initializerSHA256: 'a'.repeat(64),
@@ -115,4 +115,27 @@ test('reads the managed inventory with the shared node secret before Magnus 3, a
     ['fetch', 'https://node-1.example.com:4100/api/v1/cron/managed-inventory', { 'x-node-token': 'obviously-fake-node-token' }, 'error'],
     ['signed', 'https://node-1.example.com:4100/api/v1/cron/managed-inventory', { nodeId: 'node-1' }, undefined, 'error'],
   ]);
+});
+test('full enrollment reads managed terminal capability from an authenticated agent ping', async () => {
+  const url = 'https://node-1.example.com:4100';
+  const agentFetch = async (target, requestUrl, init) => {
+    assert.deepEqual(target, { nodeId: 'node-1' });
+    assert.equal(requestUrl, url + '/api/v1/ping');
+    assert.equal(init.redirect, 'error');
+    return Response.json({ success: true, data: { features: { managedTerminal: 1 } } });
+  };
+  await assertManagedTerminal(url, 'node-1', true, {
+    agentFetch, nodeSecret: () => assert.fail('the shared secret was read'), fetch: () => assert.fail('sent an unsigned ping'),
+  });
+  await assert.rejects(assertManagedTerminal(url, 'node-1', true, {
+    agentFetch: async () => Response.json({ success: true, data: { authenticated: false } }),
+  }), /rejected the capability check credentials/);
+  await assert.rejects(assertManagedTerminal(url, 'node-1', false, {
+    nodeSecret: () => 'obviously-fake-node-token',
+    fetch: async (requestUrl, init) => {
+      assert.equal(requestUrl, url + '/api/v1/ping');
+      assert.equal(init.headers['x-node-token'], 'obviously-fake-node-token');
+      return Response.json({ success: true, data: { features: { managedTerminal: 0 } } });
+    },
+  }), /Configure the released agent managed terminal capability/);
 });

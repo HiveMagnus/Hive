@@ -4,6 +4,26 @@ All notable changes to this project are documented in this file. The format is b
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project follows
 [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+## [3.25.3] - 2026-12-06
+
+- The signed manifest uses HiveMagnus GHCR URLs for all suite images. Image digests and
+  product versions are identical to 3.25.2. No data migration is needed. See the
+  [3.25.3 upgrade notes](UPGRADING.md#suite-3253-installer-and-hivemagnus-images).
+- The installation guides start with the hosted installer. Guided prerequisite setup shows
+  its change plan once before confirmation.
+- Registry checks recognize mirrored images by artifact digest while verifying the active
+  deployment and its Registry record against the signed image reference.
+- Full Magnus node enrollment authenticates its web-terminal capability check and verifies
+  the installed checkout's retention schedule when the review runs from another checkout.
+  If enrollment stops, guided setup prints the command to retry it.
+- Suite images publish under the HiveMagnus GHCR namespace. Release inputs can select
+  the reviewed HiveMagnus datastore images by name. Recovery pulls its pinned Node runtime
+  from HiveMagnus as well.
+- The release launcher, installation links and suite catalog use the canonical HiveMagnus
+  repositories. Previously verified release caches remain usable.
+
 ## [3.25.2] - 2026-12-05
 
 - Pins Magnus 4.5.4 for the server, fleet gateway and host agent.
@@ -3776,6 +3796,6 @@ The first public release.
   server yourself, pass `--allow-scripts=better-sqlite3,argon2` to `npx` or `npm install -g`, or
   list them under `allowScripts` in your project's `package.json`.
 
-[2.0.0]: https://github.com/ChefTaco/hive/releases/tag/v2.0.0
-[1.0.1]: https://github.com/ChefTaco/hive/compare/v1.0.0...v1.0.1
-[1.0.0]: https://github.com/ChefTaco/hive/releases/tag/v1.0.0
+[2.0.0]: https://github.com/HiveMagnus/Hive/releases/tag/v2.0.0
+[1.0.1]: https://github.com/HiveMagnus/Hive/compare/v1.0.0...v1.0.1
+[1.0.0]: https://github.com/HiveMagnus/Hive/releases/tag/v1.0.0
