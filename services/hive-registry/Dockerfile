@@ -1,4 +1,4 @@
-ARG NODE_RUNTIME_IMAGE=ghcr.io/cheftaco/hive-node-runtime:26.13.1-3@sha256:35f30d3e15c1178dc2cae05e8a996f225aa3ec3016d7b6e3ad582deca7420a45
+ARG NODE_RUNTIME_IMAGE=ghcr.io/hivemagnus/hive-node-runtime:26.14.0-1@sha256:1f61f7e4f77c9e4435f47c155270ea58c778f6ac6271da1515cd3cae18a028a4
 # Hive Registry: the per-installation install catalog and lookup API.
 # Build with services/hive-registry as the context. Runs under any non-root UID the
 # release manifest selects, with a read-only root filesystem; only /data is written.
