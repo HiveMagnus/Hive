@@ -34,6 +34,12 @@ holds its transaction for recovery, as described in
 delete transaction or runtime receipts to force another attempt. See also
 [the upgrade procedure](deployment/QUICKSTART.md#8-upgrade).
 
+## Wolfi ingress and Redis
+
+For a signed release that selects the Wolfi images, follow the normal suite
+upgrade procedure. The controller keeps the existing ingress configuration and
+Redis data directories. Redis 8.2.12 reads the previous image's AOF and RDB files.
+
 ## GitHub repository move
 
 Update a development clone with `git remote set-url origin https://github.com/HiveMagnus/Hive.git`.

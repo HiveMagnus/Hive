@@ -14,7 +14,7 @@
     },
     {
       "image": "hive-ingress",
-      "version": "2.0.9",
+      "version": "2.0.10",
       "context": "deployment",
       "file": "deployment/ingress.Dockerfile",
       "check": [
@@ -58,7 +58,8 @@
     },
     {
       "image": "hive-redis",
-      "version": "8.2.10-4",
+      "version": "8.2.12-1",
+      "upgradeFrom": "ghcr.io/hivemagnus/hive-redis@sha256:66a8a60f71746a8fbd81b57014ec7a5ce9a4a0abcdfe740b6de7075f9605ec2e",
       "context": "deployment/datastores",
       "file": "deployment/datastores/redis.Dockerfile",
       "check": [
@@ -66,7 +67,7 @@
         "--version"
       ],
       "buildArgs": {
-        "REDIS_IMAGE": "redis:8.2.10-alpine@sha256:cead8b06d60a363832e64f5007101ae917fe8a77ec354dfb3be3655a2a351018"
+        "REDIS_IMAGE": "redis:8.2.12-bookworm@sha256:b5f8ef9acac81e0c2fde20f83f69e9c7dc6491f9a8e21c1f7e2cad20605edfa3"
       }
     },
     {
