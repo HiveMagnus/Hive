@@ -84,7 +84,7 @@
     },
     {
       "image": "hive-node-runtime",
-      "version": "26.13.1-3",
+      "version": "26.14.0-1",
       "context": "deployment/runtime",
       "file": "deployment/runtime/node.Dockerfile",
       "check": [
