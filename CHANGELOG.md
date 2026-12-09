@@ -6,6 +6,8 @@ All notable changes to this project are documented in this file. The format is b
 
 ## [Unreleased]
 
+- Builds the hardened Node 26.15.0 runtime with the December Node.js security fixes.
+
 ## [3.25.6] - 2026-12-09
 
 - Rebuilds Hive ingress with Go 1.27.5 for the HTTP/2 security fix (CVE-2026-97047)
