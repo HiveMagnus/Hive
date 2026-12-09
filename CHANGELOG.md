@@ -6,8 +6,12 @@ All notable changes to this project are documented in this file. The format is b
 
 ## [Unreleased]
 
+## [3.25.6] - 2026-12-09
+
 - Rebuilds Hive ingress with Go 1.27.5 for the HTTP/2 security fix (CVE-2026-97047)
   and updates the bundled OpenTelemetry OTLP exporters.
+  Ingress image 2.0.11 includes OTLP trace and metric exporters 1.48.0 and log exporters 0.24.0.
+- From 3.25.5, use the [standard upgrade](UPGRADING.md#suite-3256-ingress-security-update).
 
 ## [3.25.5] - 2026-12-07
 

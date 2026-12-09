@@ -406,6 +406,13 @@
       "flag": "no",
       "note": "Wolfi ingress, Redis 8.2.12 and HiveXUI 0.22.2.",
       "upgrading": "suite-3255-wolfi-ingress-redis-and-hivexui"
+    },
+    {
+      "to": "3.25.6",
+      "from": "3.25.5",
+      "flag": "no",
+      "note": "Ingress 2.0.11 with Go 1.27.5 and patched OTLP exporters.",
+      "upgrading": "suite-3256-ingress-security-update"
     }
   ]
 }

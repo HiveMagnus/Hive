@@ -34,6 +34,17 @@ holds its transaction for recovery, as described in
 delete transaction or runtime receipts to force another attempt. See also
 [the upgrade procedure](deployment/QUICKSTART.md#8-upgrade).
 
+## Suite 3.25.6: Ingress security update
+
+From 3.25.5, use the normal suite upgrade procedure. Ingress 2.0.11
+includes the Go HTTP/2 security fix and updated OpenTelemetry exporters.
+This release requires no database migration or configuration change.
+
+```bash
+./hive.sh plan --config ~/.config/hive/ID/installation.json --release 3.25.6
+./hive.sh upgrade --config ~/.config/hive/ID/installation.json --release 3.25.6
+```
+
 ## Suite 3.25.5: Wolfi ingress, Redis and HiveXUI
 
 From 3.25.4, use the normal suite upgrade procedure. The controller keeps
