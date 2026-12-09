@@ -6,7 +6,7 @@ All notable changes to this project are documented in this file. The format is b
 
 ## [Unreleased]
 
-- Builds the hardened Node 26.15.0 runtime with the December Node.js security fixes.
+- Rebuilds Hive Registry 1.8.3 with Node 26.15.0 for the December Node.js security fixes.
 
 ## [3.25.6] - 2026-12-09
 
