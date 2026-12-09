@@ -34,6 +34,18 @@ holds its transaction for recovery, as described in
 delete transaction or runtime receipts to force another attempt. See also
 [the upgrade procedure](deployment/QUICKSTART.md#8-upgrade).
 
+## Suite 3.25.7: Registry Node security update
+
+From 3.25.5 or 3.25.6, use the normal suite upgrade procedure. Hive Registry
+1.8.3 runs in image 2.0.24 with Node 26.15.0. The direct upgrade from 3.25.5 also
+applies the ingress fixes shipped in 3.25.6. No database migration or configuration
+change is required from either release.
+
+```bash
+./hive.sh plan --config ~/.config/hive/ID/installation.json --release 3.25.7
+./hive.sh upgrade --config ~/.config/hive/ID/installation.json --release 3.25.7
+```
+
 ## Suite 3.25.6: Ingress security update
 
 From 3.25.5, use the normal suite upgrade procedure. Ingress 2.0.11
