@@ -38,7 +38,7 @@ cd hive
 ```
 
 Run the preparation commands from this checkout. `--release latest` resolves the published
-release once and runs its matching tagged controller; an exact `--release 3.25.6` selects that
+release once and runs its matching tagged controller; an exact `--release 3.25.7` selects that
 version instead. The launcher prints the version and retained checkout path, under
 `${XDG_DATA_HOME:-$HOME/.local/share}/hive/releases/`. The signed release still pins the exact
 controller source. After setup, switch to the retained release checkout printed by the launcher
@@ -183,7 +183,7 @@ questions. Press Enter to accept the default shown in brackets.
 | Deploy the Magnus web terminal gateway | `no`. For `yes`, first create the restricted account and key in [preparing nodes](FULL.md#preparing-nodes-and-the-gateway-key) |
 | Port for Magnus host agents | blank for none (guided setup suggests `4000`; answer `none` there). Give a port, such as `4000`, to let hosts, this one included, join the Magnus fleet and run Ardent agents: a running Magnus cannot get one later. See [Magnus host agents](FULL.md#magnus-host-agents) |
 | Existing external inference HTTPS endpoint | blank to skip; see [external inference](INFERENCE.md). A model server without HTTPS, such as llama.cpp on a private network, can still serve Ardent agents: give its URL to Ardent setup or New Agent instead |
-| Native agent runtime | Release 3.25.6 skips this question because it pins no native runtime artifacts; the guided local setup offers a Magnus host agent after installation, as in [Magnus host agents](FULL.md#magnus-host-agents) |
+| Native agent runtime | Release 3.25.7 skips this question because it pins no native runtime artifacts; the guided local setup offers a Magnus host agent after installation, as in [Magnus host agents](FULL.md#magnus-host-agents) |
 | Prune old backups and rehearsals daily | the default, `yes`: from 3.9.4, a line in your crontab removes old backup and rehearsal pairs every day at 03:40, local time, keeping the newest 5 restorable pairs, everything from the last 14 days and anything a recovery needs. Give another time such as `04:15`, or `no`. Asked only for a single-host installation; see [daily pruning](BACKUPS.md#daily-pruning) |
 | Write protected installation configuration to | the default, `~/.config/hive/hive/installation.json` |
 
@@ -196,10 +196,10 @@ If it stops after writing the configuration file, fix the cause and run `./hive.
 X.Y.Z` again from the retained checkout, replacing `X.Y.Z` with the exact version it reported.
 After the installation name,
 it offers to continue with the saved file instead of asking everything again. Use that exact version for retries and for planning then applying,
-so a new release cannot change the plan between commands. Unattended, for example with 3.25.6:
+so a new release cannot change the plan between commands. Unattended, for example with 3.25.7:
 
 ```bash
-./hive.sh install --config ~/.config/hive/hive/installation.json --release 3.25.6
+./hive.sh install --config ~/.config/hive/hive/installation.json --release 3.25.7
 ```
 
 After setup, change to the retained release checkout path printed by the launcher before
@@ -375,6 +375,7 @@ across several releases needs the flag when any release it crosses does):
 | [3.25.4](../UPGRADING.md#suite-3254-registry-node-runtime-magnus-455-and-studio-0132) | 3.25.3 | No | Registry image 2.0.23, Magnus 4.5.5, and Ardent Project Studio 0.13.2. Run post-upgrade for the host agent. |
 | [3.25.5](../UPGRADING.md#suite-3255-wolfi-ingress-redis-and-hivexui) | 3.25.4 | No | Wolfi ingress, Redis 8.2.12 and HiveXUI 0.22.2. |
 | [3.25.6](../UPGRADING.md#suite-3256-ingress-security-update) | 3.25.5 | No | Ingress 2.0.11 with Go 1.27.5 and patched OTLP exporters. |
+| [3.25.7](../UPGRADING.md#suite-3257-registry-node-security-update) | 3.25.5 or 3.25.6 | No | Registry image 2.0.24 with Node 26.15.0. From 3.25.5, this also applies the 3.25.6 ingress fixes. |
 <!-- upgrade-matrix:end -->
 
 Use an exact version instead of `latest` to review and apply a specific release. Existing
@@ -390,8 +391,8 @@ installation when moving from a release before 3.23.0 to 3.23.0 or later (see
 [UPGRADING](../UPGRADING.md#suite-3230-product-security-releases-the-oathweave-key-store-and-signed-backups)):
 
 ```bash
-./hive.sh plan --config ~/.config/hive/hive/installation.json --release 3.25.6 --allow-migrations
-./hive.sh upgrade --config ~/.config/hive/hive/installation.json --release 3.25.6 --allow-migrations
+./hive.sh plan --config ~/.config/hive/hive/installation.json --release 3.25.7 --allow-migrations
+./hive.sh upgrade --config ~/.config/hive/hive/installation.json --release 3.25.7 --allow-migrations
 ```
 
 An installation that runs Magnus moves from 3.8.1 to 3.9.0 or later, which pin Magnus 3 or later
@@ -443,10 +444,10 @@ this case, so its receipt follows that checkout.
 Then finish maintenance from the retained release checkout with the individual commands:
 
 ```bash
-./hive.sh magnus-agent status --config ~/.config/hive/hive/installation.json --release 3.25.6
-./hive.sh magnus-agent install --config ~/.config/hive/hive/installation.json --release 3.25.6
-./hive.sh console-clients add --config ~/.config/hive/hive/installation.json --release 3.25.6
-./hive.sh doctor --config ~/.config/hive/hive/installation.json --release 3.25.6
+./hive.sh magnus-agent status --config ~/.config/hive/hive/installation.json --release 3.25.7
+./hive.sh magnus-agent install --config ~/.config/hive/hive/installation.json --release 3.25.7
+./hive.sh console-clients add --config ~/.config/hive/hive/installation.json --release 3.25.7
+./hive.sh doctor --config ~/.config/hive/hive/installation.json --release 3.25.7
 ```
 
 Run the Magnus commands only when this installation hosts Magnus and has a host agent to update;
