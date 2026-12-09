@@ -7,6 +7,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { randomBytes } from 'node:crypto';
 import https from 'node:https';
+import { connect } from 'node:http2';
 const caddyImage = process.env.HIVE_INGRESS_TEST_IMAGE || 'hive-ingress:candidate';
 const nodeImage =
   'node:24.22.3-slim@sha256:dc26ae92c9fb15cf6b1d63e20f0944b2efe0f115b20e00be48fb23fceb061c54';
@@ -52,6 +53,7 @@ try {
 const https=require('https'),http=require('http'),fs=require('fs'),crypto=require('crypto');
 const names=['__Host-oathweave_sso','iam_refresh','hive_router_admin','hivemem_dash','hive_skills_session','cindertrace_session','MMSID','MMUSERID','MMCSRF'];
 const server=https.createServer({key:fs.readFileSync('/config/console.key'),cert:fs.readFileSync('/config/console.crt')},(req,res)=>{
+ if(req.url==='/v1/trailers'){res.writeHead(200,{'Content-Type':'text/plain','Trailer':'X-Fixture-Status'});res.write('fixture body');res.addTrailers({'X-Fixture-Status':'complete'});return res.end();}
  if(req.url==='/v1/stream'||req.url==='/api/v1/events/stream'){res.writeHead(200,{'Content-Type':'text/event-stream'});res.write('data: first\\n\\n');setTimeout(()=>res.end('data: last\\n\\n'),350);return;}
  res.setHeader('Set-Cookie',names.map(name=>name+'=obviously-fake-native; Path=/; Secure; HttpOnly'));
  if(req.url.includes('own-policy'))res.setHeader('Content-Security-Policy',"default-src 'self'");
@@ -258,6 +260,29 @@ gateway.listen(4310,'0.0.0.0');
     assert.fail('Ingress did not become ready');
   }
   await waitReady(options);
+  // Caddy must serve trusted TLS over HTTP/2 and forward an ordinary upstream response trailer.
+  const h2 = connect(`https://localhost:${options.port}`, { ca: options.ca });
+  try {
+    const response = await new Promise((resolve, reject) => {
+      h2.once('error', reject);
+      h2.setTimeout(options.timeout, () => h2.destroy(new Error('HTTP/2 request timed out')));
+      const stream = h2.request({ ':path': '/api/hivemem/trailers' });
+      let status;
+      let trailer;
+      let body = '';
+      stream.setEncoding('utf8');
+      stream.on('response', (headers) => { status = headers[':status']; });
+      stream.on('trailers', (headers) => { trailer = headers['x-fixture-status']; });
+      stream.on('data', (chunk) => { body += chunk; });
+      stream.once('error', reject);
+      stream.once('end', () => resolve({ status, trailer, body }));
+      stream.end();
+    });
+    assert.equal(h2.alpnProtocol, 'h2');
+    assert.deepEqual(response, { status: 200, trailer: 'complete', body: 'fixture body' });
+  } finally {
+    h2.destroy();
+  }
   // The ingress answers before its upstream containers do; wait for the console itself.
   let console_ = await request('/');
   for (let attempt = 0; attempt < 100 && console_.status === 503; attempt++) { await delay(100); console_ = await request('/'); }

@@ -14,12 +14,12 @@
     },
     {
       "image": "hive-ingress",
-      "version": "2.0.10",
+      "version": "2.0.11",
       "context": "deployment",
       "file": "deployment/ingress.Dockerfile",
       "check": [
         "caddy",
-        "version"
+        "build-info"
       ]
     },
     {

@@ -6,6 +6,9 @@ All notable changes to this project are documented in this file. The format is b
 
 ## [Unreleased]
 
+- Rebuilds Hive ingress with Go 1.27.5 for the HTTP/2 security fix (CVE-2026-97047)
+  and updates the bundled OpenTelemetry OTLP exporters.
+
 ## [3.25.5] - 2026-12-07
 
 - Builds Hive ingress, Redis and HiveXUI on Chainguard Wolfi.
