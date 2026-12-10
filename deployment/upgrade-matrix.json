@@ -420,6 +420,13 @@
       "flag": "no",
       "note": "Registry image 2.0.24 with Node 26.15.0. From 3.25.5, this also applies the 3.25.6 ingress fixes.",
       "upgrading": "suite-3257-registry-node-security-update"
+    },
+    {
+      "to": "3.25.8",
+      "from": "3.25.7",
+      "flag": "no",
+      "note": "12 product images rebuilt with Node 26.15.0 at their existing application versions.",
+      "upgrading": "suite-3258-product-node-security-update"
     }
   ]
 }

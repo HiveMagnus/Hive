@@ -34,6 +34,18 @@ holds its transaction for recovery, as described in
 delete transaction or runtime receipts to force another attempt. See also
 [the upgrade procedure](deployment/QUICKSTART.md#8-upgrade).
 
+## Suite 3.25.8: Product Node security update
+
+From 3.25.7, use the normal suite upgrade procedure. This release rebuilds
+12 product images with Node.js 26.15.0 and leaves application versions and
+data formats unchanged. No database migration or configuration change is
+required from 3.25.7.
+
+```bash
+./hive.sh plan --config ~/.config/hive/ID/installation.json --release 3.25.8
+./hive.sh upgrade --config ~/.config/hive/ID/installation.json --release 3.25.8
+```
+
 ## Suite 3.25.7: Registry Node security update
 
 From 3.25.5 or 3.25.6, use the normal suite upgrade procedure. Hive Registry

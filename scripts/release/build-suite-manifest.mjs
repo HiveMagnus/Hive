@@ -41,8 +41,11 @@ assert.match(inputs.user, /^[1-9][0-9]*:[1-9][0-9]*$/, 'Inputs need a non-root s
 const products = inputs.products;
 assert.deepEqual(Object.keys(products).filter((name) => !OPTIONAL_PRODUCTS.includes(name)).sort(), [...CORE_PRODUCTS, ...FULL_PRODUCTS].sort(), 'Inputs must name exactly the suite product images, and optionally ' + OPTIONAL_PRODUCTS.join(', '));
 for (const [name, product] of Object.entries(products)) {
-  assert.match(product.image, /^ghcr\.io\/[a-z0-9-]+\/[a-z0-9-]+:\d+\.\d+\.\d+$/, name + ': image must be an exact version tag');
+  const tag = typeof product.image === 'string'
+    && /^ghcr\.io\/[a-z0-9-]+\/[a-z0-9-]+:(\d+\.\d+\.\d+)(-node\d+\.\d+\.\d+)?$/.exec(product.image);
+  assert(tag, name + ': image must be an exact version or Node runtime rebuild tag');
   assert(product.version === undefined || /^\d+\.\d+\.\d+$/.test(product.version), name + ': invalid product version');
+  if (tag[2]) assert.equal(tag[1], product.version, name + ': runtime rebuild tag must match the product version');
   assert(Array.isArray(product.platforms) && product.platforms.includes('linux/amd64'), name + ': platforms must include linux/amd64');
 }
 const datastoreReferences = datastoreProfileReferences(inputs.datastoreProfile);
