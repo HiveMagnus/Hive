@@ -6,8 +6,11 @@ All notable changes to this project are documented in this file. The format is b
 
 ## [Unreleased]
 
+## [3.25.9] - 2026-12-10
+
 - Requires the December 2026 Node.js security fixes for native Magnus agent installation.
 - Runs the backup and recovery helper on Node.js 26.15.0.
+- From 3.25.8, use the [standard upgrade](UPGRADING.md#suite-3259-native-node-security-update).
 
 ## [3.25.8] - 2026-12-09
 

@@ -427,6 +427,13 @@
       "flag": "no",
       "note": "12 product images rebuilt with Node 26.15.0 at their existing application versions.",
       "upgrading": "suite-3258-product-node-security-update"
+    },
+    {
+      "to": "3.25.9",
+      "from": "3.25.8",
+      "flag": "no",
+      "note": "Patched Node.js minimum for the native Magnus agent and Node 26.15.0 for backup and recovery.",
+      "upgrading": "suite-3259-native-node-security-update"
     }
   ]
 }
