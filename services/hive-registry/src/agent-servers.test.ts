@@ -44,7 +44,7 @@ const opsSync = {
 };
 const agentCatalog = [entry('emberpath', 'application', '2.15.0', 'd'), entry('hivemem', 'application', '1.16.0', 'e'), entry('hivemem-qdrant', 'datastore', '1.12.0', 'f'), entry('hivexui', 'static-ui', '0.23.0', 'c')];
 const agentSync = (id: string, revision: number, phase: 'begin' | 'complete' = 'complete', patch: Record<string, unknown> = {}) => ({
-  schema: 1, phase, operation: 'install', actor: 'hive.sh', revision,
+  schema: 1, phase, operation: 'install', actor: 'hive.sh', epoch: 1, revision,
   installation: { id, origin: `https://${id}.example.com`, profile: 'core', kind: 'agents' },
   release: { version: '4.0.0', manifestDigest: 'd'.repeat(64), planDigest: 'e'.repeat(64) },
   catalog: agentCatalog,
@@ -52,8 +52,8 @@ const agentSync = (id: string, revision: number, phase: 'begin' | 'complete' = '
   ...patch,
 });
 const record = (id: string, status = 'active', patch: Record<string, unknown> = {}) => ({ schema: 1, status, origin: `https://${id}.example.com`, linkProtocol: 1, trust: digest('1'), backupKey: digest('2'), ...patch });
-const observations = (revision: number, health = 'healthy') => ({
-  schema: 1, revision,
+const observations = (revision: number, health = 'healthy', epoch = 1) => ({
+  schema: 1, epoch, revision,
   hosts: [{ host: 'agents-host', active: true, services: [{ service: 'emberpath', image: image('emberpath', 'd'), runningImage: image('emberpath', 'd'), imageId: digest('9'), imageMatches: true, state: 'running', health }] }],
 });
 
@@ -163,7 +163,7 @@ describe('Hive Registry Agent servers', async () => {
       for (const [method, path, body] of [
         ['GET', '/v1/agent-servers/agents-2/installation'], ['GET', '/v1/agent-servers/agents-2/products'], ['GET', '/v1/agent-servers/agents-2/inventory'],
         ['POST', '/v1/agent-servers/agents-2/sync', agentSync('agents-2', 1)], ['PUT', '/v1/agent-servers/agents-2/observations', observations(1)],
-        ['PUT', '/v1/agent-servers/agents-2/setup/items/x', { status: 'done', revision: 1 }], ['GET', '/v1/agent-servers/unknown-server/installation'],
+        ['PUT', '/v1/agent-servers/agents-2/setup/items/x', { status: 'done', epoch: 1, revision: 1 }], ['GET', '/v1/agent-servers/unknown-server/installation'],
       ] as const) {
         const response = await call(method, path, { bearer: token, ...(body ? { body } : {}) });
         assert.equal(response.status, 403, `${method} ${path}`);
@@ -317,7 +317,7 @@ describe('Hive Registry Agent servers', async () => {
       // A completed sync of agents-2 removed nothing of agents-1.
       assert.deepEqual((await call('GET', '/v1/agent-servers/agents-1/installation', { bearer: readToken })).body.products, ['emberpath', 'hivemem']);
       assert.deepEqual((await call('GET', '/v1/agent-servers/agents-2/installation', { bearer: readToken })).body.products, ['emberpath']);
-      assert.equal((await call('PUT', '/v1/agent-servers/agents-1/setup/items/agent-step', { bearer: await machine('agents-1'), body: { status: 'done', revision: 2 } })).status, 404);
+      assert.equal((await call('PUT', '/v1/agent-servers/agents-1/setup/items/agent-step', { bearer: await machine('agents-1'), body: { status: 'done', epoch: 1, revision: 2 } })).status, 404);
     });
     it('marks an Ops installation with its kind and tenant, and a v3 one with neither', async () => {
       assert.deepEqual((await call('GET', '/v1/installation')).body, { schema: 1, id: 'ops', kind: 'ops', tenant: 'example', products: ['hive-registry', 'hivexui', 'oathweave'] });
@@ -376,12 +376,36 @@ describe('Hive Registry Agent servers', async () => {
       // A sync is not stale against a newer observation: each kind has its own mark.
       assert.equal((await syncAs('agents-1', agentSync('agents-1', 3, 'complete', { setup: { items: [setupItem('a'), setupItem('b')] } }))).status, 200);
       // A checklist update older than the sync's checklist is stale; a newer one applies.
-      assert.equal((await call('PUT', '/v1/agent-servers/agents-1/setup/items/a', { bearer: token, body: { status: 'done', revision: 2 } })).body.error.code, 'stale_revision');
-      assert.equal((await call('PUT', '/v1/agent-servers/agents-1/setup/items/a', { bearer: token, body: { status: 'done', revision: 6 } })).body.changes, 1);
-      // A sync generated before that update (revision 5) arrives late: applied, but not its older checklist.
+      assert.equal((await call('PUT', '/v1/agent-servers/agents-1/setup/items/a', { bearer: token, body: { status: 'done', epoch: 1, revision: 2 } })).body.error.code, 'stale_revision');
+      assert.equal((await call('PUT', '/v1/agent-servers/agents-1/setup/items/a', { bearer: token, body: { status: 'done', epoch: 1, revision: 6 } })).body.changes, 1);
+      // A late snapshot preserves the newer status of item a.
       assert.equal((await syncAs('agents-1', agentSync('agents-1', 5, 'complete', { setup: { items: [setupItem('a'), setupItem('b')] } }))).status, 200);
       const items = (await call('GET', '/v1/agent-servers/agents-1/installation', { bearer: readToken })).body.setup.items;
       assert.deepEqual(items.map((item: { id: string; status: string }) => [item.id, item.status]), [['a', 'done'], ['b', 'pending']]);
+    });
+    it('applies reordered changes to different items and combines them with late snapshots', async () => {
+      const token = await machine('agents-1');
+      const write = (item: string, revision: number, status = 'done') =>
+        call('PUT', `/v1/agent-servers/agents-1/setup/items/${item}`, { bearer: token, body: { epoch: 1, revision, status } });
+      const syncSetup = (revision: number, items: ReturnType<typeof setupItem>[]) =>
+        syncAs('agents-1', agentSync('agents-1', revision, 'complete', { setup: { items } }));
+      const read = async () => (await call('GET', '/v1/agent-servers/agents-1/installation', { bearer: readToken })).body;
+      assert.equal((await syncSetup(1, [setupItem('a'), setupItem('b')])).status, 200);
+      assert.equal((await write('b', 6)).body.acknowledged, 6);
+      assert.equal((await write('a', 3)).body.acknowledged, 3);
+      assert.equal((await write('a', 3)).body.duplicate, true);
+      assert.equal((await write('a', 3, 'skipped')).body.error.code, 'revision_conflict');
+      assert.equal((await write('a', 2)).body.error.code, 'stale_revision');
+      assert.equal((await read()).link.applied.setup, 6);
+
+      await start(data);
+      assert.equal((await syncSetup(4, [setupItem('a', 'skipped'), setupItem('b'), setupItem('c', 'done')])).status, 200);
+      const state = await read();
+      assert.deepEqual(state.setup.items.map(({ id, status }: { id: string; status: string }) => [id, status]), [['a', 'skipped'], ['b', 'done'], ['c', 'done']]);
+      assert.equal((await write('a', 3)).body.error.code, 'stale_revision');
+      assert.equal((await write('b', 5, 'skipped')).body.error.code, 'stale_revision');
+      assert.equal((await syncSetup(7, [setupItem('b', 'pending')])).status, 200);
+      assert.deepEqual((await read()).setup.items.map(({ id, status }: { id: string; status: string }) => [id, status]), [['b', 'pending']]);
     });
     it('applies nothing of a sync that fails part way, and the corrected retry once', async () => {
       // The Ops installation records an externally managed product whose name the Agent server's
@@ -437,7 +461,31 @@ describe('Hive Registry Agent servers', async () => {
       await link('agents-2');
       const record = (await call('GET', '/v1/agent-servers/agents-2/installation', { bearer: readToken })).body;
       assert.deepEqual([record.link.epoch, record.link.applied.sync, record.products], [2, null, []]);
-      assert.equal((await syncAs('agents-2', agentSync('agents-2', 1))).status, 200);
+      assert.equal((await syncAs('agents-2', agentSync('agents-2', 1, 'complete', { epoch: 2 }))).status, 200);
+    });
+    it('fences every outbox write after a same-origin re-join', async () => {
+      const token = await machine('agents-1');
+      const setup = { items: [setupItem('a')] };
+      const observationsPath = '/v1/agent-servers/agents-1/observations';
+      const setupPath = '/v1/agent-servers/agents-1/setup/items/a';
+      assert.equal((await syncAs('agents-1', agentSync('agents-1', 20, 'complete', { setup }))).status, 200);
+      assert.equal((await call('PUT', setupPath, { bearer: token, body: { epoch: 1, revision: 21, status: 'done' } })).status, 200);
+      await link('agents-1', 'left');
+      await link('agents-1');
+      const historyBefore = agentHistory('agents-1');
+      const refused = await Promise.all([
+        syncAs('agents-1', agentSync('agents-1', 22, 'complete', { setup })),
+        call('PUT', observationsPath, { bearer: token, body: observations(23) }),
+        call('PUT', setupPath, { bearer: token, body: { epoch: 1, revision: 24, status: 'done' } }),
+      ]);
+      for (const result of refused) {
+        assert.deepEqual([result.status, result.body.error.code, result.body.error.epoch], [409, 'link_epoch_mismatch', 2]);
+      }
+      assert.equal(agentHistory('agents-1'), historyBefore);
+      assert.equal((await call('PUT', setupPath, { bearer: token, body: { revision: 24, status: 'done' } })).status, 422);
+      assert.equal((await syncAs('agents-1', agentSync('agents-1', 1, 'complete', { epoch: 2, setup }))).status, 200);
+      assert.equal((await call('PUT', observationsPath, { bearer: token, body: observations(2, 'healthy', 2) })).status, 200);
+      assert.equal((await call('PUT', setupPath, { bearer: token, body: { epoch: 2, revision: 3, status: 'done' } })).status, 200);
     });
     it('starts the record afresh when the server joins again or answers at another origin', async () => {
       const token = await machine('agents-1');
@@ -451,15 +499,15 @@ describe('Hive Registry Agent servers', async () => {
       assert.deepEqual([fresh.release, fresh.phase, fresh.products, fresh.hosts, 'setup' in fresh], [null, null, [], [], false]);
       assert.deepEqual([fresh.link.epoch, fresh.link.applied], [2, { sync: null, observations: null, setup: null }]);
       assert.equal((await call('GET', '/v1/agent-servers/agents-1/inventory', { bearer: readToken })).body.hosts.length, 0);
-      const first = agentSync('agents-1', 1, 'complete', { installation: { id: 'agents-1', origin: 'https://agents-1-new.example.com', profile: 'core' }, installed: [deployed('hivemem', 'installed', '1.16.0', 'e')] });
+      const first = agentSync('agents-1', 1, 'complete', { epoch: 2, installation: { id: 'agents-1', origin: 'https://agents-1-new.example.com', profile: 'core' }, installed: [deployed('hivemem', 'installed', '1.16.0', 'e')] });
       const applied = await syncAs('agents-1', first);
       assert.deepEqual([applied.status, applied.body.acknowledged], [200, 1]);
       assert.deepEqual((await call('GET', '/v1/agent-servers/agents-1/installation', { bearer: readToken })).body.products, ['hivemem']);
-      assert.equal((await call('PUT', '/v1/agent-servers/agents-1/observations', { bearer: token, body: observations(2) })).status, 200);
+      assert.equal((await call('PUT', '/v1/agent-servers/agents-1/observations', { bearer: token, body: observations(2, 'healthy', 2) })).status, 200);
       // A new origin while active (a reinstall elsewhere) starts afresh too.
       await link('agents-1', 'active', { origin: 'https://agents-1-moved.example.com' });
       assert.deepEqual((await call('GET', '/v1/agent-servers/agents-1/installation', { bearer: readToken })).body.link.epoch, 3);
-      const moved = agentSync('agents-1', 1, 'complete', { installation: { id: 'agents-1', origin: 'https://agents-1-moved.example.com', profile: 'core' } });
+      const moved = agentSync('agents-1', 1, 'complete', { epoch: 3, installation: { id: 'agents-1', origin: 'https://agents-1-moved.example.com', profile: 'core' } });
       assert.equal((await syncAs('agents-1', moved)).status, 200);
       // Suspension and resumption keep the record and its marks.
       await link('agents-1', 'suspended', { origin: 'https://agents-1-moved.example.com' });

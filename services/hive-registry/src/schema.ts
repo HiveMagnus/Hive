@@ -207,21 +207,23 @@ export const externalProduct = z.strictObject({
 export type ExternalProduct = z.infer<typeof externalProduct>;
 
 // Suite v4: what an Agent server writes into its own record, live or from its outbox. Each
-// entry carries `revision`, the Agent server's outbox counter: every entry is the whole state
-// of its kind at that revision, so the newest applied one supersedes every older one.
+// entry carries the current link epoch and the Agent server's outbox revision within that epoch.
 const outboxRevision = z.int().min(1).max(Number.MAX_SAFE_INTEGER);
+const agentOutbox = { epoch: outboxRevision, revision: outboxRevision };
 export const agentSyncRequest = z.strictObject({
   ...syncFields,
-  revision: outboxRevision,
+  ...agentOutbox,
   installation: z.strictObject({ ...syncInstallation, id: serverId, kind: z.literal('agents').optional() }),
 }).superRefine(syncConsistency);
 export type AgentSyncRequest = z.infer<typeof agentSyncRequest>;
 export const agentObservationsRequest = z.strictObject({
   schema: z.literal(1),
-  revision: outboxRevision,
+  ...agentOutbox,
   hosts: z.array(observedHost).max(64),
 }).refine((value) => new Set(value.hosts.map((host) => host.host)).size === value.hosts.length, 'Duplicate host');
-export const agentSetupItemUpdate = z.strictObject({ status: setupStatus, revision: outboxRevision });
+export type AgentObservationsRequest = z.infer<typeof agentObservationsRequest>;
+export const agentSetupItemUpdate = z.strictObject({ ...agentOutbox, status: setupStatus });
+export type AgentSetupItemUpdate = z.infer<typeof agentSetupItemUpdate>;
 
 // The Ops controller's copy of an Agent server's link, from the identity service: never written by
 // the Agent server. `trust` is the SHA-256 fingerprint of the CA its endpoints are signed by,

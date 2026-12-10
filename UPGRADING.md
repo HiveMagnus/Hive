@@ -34,6 +34,16 @@ holds its transaction for recovery, as described in
 delete transaction or runtime receipts to force another attempt. See also
 [the upgrade procedure](deployment/QUICKSTART.md#8-upgrade).
 
+## Hive 4 Registry groundwork
+
+The Registry migration `0002_installations` keeps the existing installation and its
+records. For the signed release that first ships this migration, use the standard
+upgrade with migration approval. To roll back to a Registry image that predates
+the migration, restore the verified pre-upgrade backup.
+
+Agent server outbox writes require the current `link.epoch` in the request body. See
+[Registry writes and the outbox](docs/hive-registry-api.md#writes-and-the-outbox).
+
 ## Suite 3.25.9: Native Node security update
 
 From 3.25.8, use the normal suite upgrade procedure. It updates the controller

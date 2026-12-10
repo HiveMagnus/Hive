@@ -759,7 +759,7 @@ describe('Hive Registry API', () => {
     it('pins the checksum of every applied migration', () => {
       assert.deepEqual(migrations.map((entry) => entry.id), ['0001_initial', '0002_installations']);
       assert.equal(checksum(migrations[0]!.sql), 'bd9c1467c17658c969a821a8d454c101e1390bc7b01a34d964363786364673a6');
-      assert.equal(checksum(migrations[1]!.sql), '1699c4ba0abe3477b1fc38a9f0357ca5d174ee462601afc559b8dfb7a32fc848');
+      assert.equal(checksum(migrations[1]!.sql), '98e44c714d1e745bc44585077f5cee773c0aae589c8a43c03eaa14a803342054');
     });
     it('creates the baseline on an empty database with automatic migration off', () => {
       const db = new DatabaseSync(':memory:');

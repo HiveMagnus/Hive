@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { migrate } from './migrations.js';
-import type { AgentServerRecord, AgentSyncRequest, CatalogEntry, Connection, ExternalProduct, InstalledEntry, ObservedHost, SetupItem, SyncRequest } from './schema.js';
+import type { AgentObservationsRequest, AgentServerRecord, AgentSetupItemUpdate, AgentSyncRequest, CatalogEntry, Connection, ExternalProduct, InstalledEntry, ObservedHost, SetupItem, SyncRequest } from './schema.js';
 
 export class Conflict extends Error {}
 export class Missing extends Error {}
@@ -21,7 +21,7 @@ export type InstallationRow = {
   id: string; self: number; kind: InstallationKind; tenant: string | null; origin: string | null; profile: string | null; release_version: string | null;
   manifest_digest: string | null; plan_digest: string | null; phase: 'activating' | 'complete' | null; revision: number; link_protocol: number | null;
   status: InstallationStatus; trust: string | null; backup_key: string | null; sync_revision: number | null; observations_revision: number | null;
-  setup_revision: number | null; sync_digest: string | null; link_epoch: number; history_floor: number; joined_at: string | null; last_seen_at: string | null; updated_at: string;
+  setup_revision: number | null; setup_snapshot_revision: number | null; sync_digest: string | null; link_epoch: number; history_floor: number; joined_at: string | null; last_seen_at: string | null; updated_at: string;
 };
 export type ProductRow = { id: string; added_by: string | null; source: 'release' | 'external'; kind: string; display_name: string; description: string; repository_url: string | null; documentation_url: string | null; license_url: string | null; license_spdx: string | null; console_section: string | null; required: number; dependencies_json: string; public: number; offered: number; updated_at: string };
 export type InstalledRow = { installation_id: string; product_id: string; inventory_host: string | null; version: string | null; image: string | null; image_digest: string | null; status: 'activating' | 'installed' | 'external'; installed_at: string | null; updated_at: string; release_version: string | null; connection_json: string };
@@ -397,9 +397,10 @@ export class RegistryStore implements InstallationReader {
         .run(id, update.status, update.origin, update.linkProtocol, update.trust, update.backupKey, joined, timestamp);
       if (relinked) {
         this.db.prepare('DELETE FROM installed_products WHERE installation_id = ?').run(id);
+        this.db.prepare('DELETE FROM agent_setup_item_updates WHERE installation_id = ?').run(id);
         // History is append-only: the record reads its checklist and observations from after this entry.
         this.db.prepare(`UPDATE installations SET profile = NULL, release_version = NULL, manifest_digest = NULL, plan_digest = NULL, phase = NULL,
-          sync_revision = NULL, observations_revision = NULL, setup_revision = NULL, sync_digest = NULL, link_epoch = link_epoch + 1,
+          sync_revision = NULL, observations_revision = NULL, setup_revision = NULL, setup_snapshot_revision = NULL, sync_digest = NULL, link_epoch = link_epoch + 1,
           history_floor = (SELECT max(sequence) FROM history) WHERE id = ?`).run(id);
       }
     });
@@ -407,16 +408,16 @@ export class RegistryStore implements InstallationReader {
 
   /**
    * An Agent server's sync, as its controller sends it live or from its outbox. Every entry is the
-   * whole state of its kind at `revision`, so the newest applied revision supersedes every older
-   * entry: an older one is refused as stale, the same one again is acknowledged without a change,
+   * whole installation state at `revision`, so the newest applied sync supersedes older syncs.
+   * An older one is refused as stale, the same one again is acknowledged without a change,
    * and the same revision with other content is a conflict. Applied in one transaction, or not at all.
    */
   syncAgentServer(id: string, request: AgentSyncRequest): AgentWriteResult {
     if (request.installation.id !== id) throw new Refusal(409, 'installation_mismatch', 'The sync names another installation than its record');
-    const row = this.writableAgent(id);
+    const row = this.writableAgent(id, request.epoch);
     if (row.origin !== request.installation.origin) throw new Refusal(409, 'origin_mismatch', 'The sync names another origin than the linked one');
     const digest = createHash('sha256').update(JSON.stringify(request)).digest('hex');
-    const duplicate = this.checkRevision(row, 'sync_revision', request.revision, row.sync_digest === digest);
+    const duplicate = this.checkRevision(row, row.sync_revision, request.revision, row.sync_digest === digest);
     if (duplicate) return duplicate;
     const scope: Scope = { key: id, history: id };
     const result = this.transaction(request.actor, request.operation, scope, (record, timestamp) => {
@@ -433,20 +434,18 @@ export class RegistryStore implements InstallationReader {
       // does not know yet, and records the versions it runs under its own ID.
       for (const entry of request.catalog) this.addCatalog(id, entry, request.release.version, timestamp, record);
       for (const entry of request.installed) this.upsertInstalled(id, entry, request.release.version, timestamp, record);
-      // A checklist older than one already applied (by a later item update) is not applied.
-      const setupApplies = request.setup !== undefined && (current.setup_revision === null || request.revision > current.setup_revision);
-      if (request.setup && setupApplies) this.writeSetup(id, request.setup.items, record);
+      if (request.setup) this.applyAgentSetupSnapshot(id, request.setup.items, request.revision, record);
       if (request.phase === 'complete') this.removeAbsent(id, request.installed, record);
-      this.db.prepare('UPDATE installations SET sync_revision = ?, sync_digest = ?, setup_revision = ?, last_seen_at = ? WHERE id = ?')
-        .run(request.revision, digest, setupApplies ? request.revision : current.setup_revision, timestamp, id);
+      this.db.prepare('UPDATE installations SET sync_revision = ?, sync_digest = ?, last_seen_at = ? WHERE id = ?')
+        .run(request.revision, digest, timestamp, id);
     });
     return { ...result, acknowledged: request.revision };
   }
 
   /** An Agent server's host observations, with the same revision rule as its sync. */
-  recordAgentObservations(id: string, hosts: ObservedHost[], revision: number, actor: string): AgentWriteResult {
-    const row = this.writableAgent(id);
-    const duplicate = this.checkRevision(row, 'observations_revision', revision, true);
+  recordAgentObservations(id: string, { hosts, revision, epoch }: AgentObservationsRequest, actor: string): AgentWriteResult {
+    const row = this.writableAgent(id, epoch);
+    const duplicate = this.checkRevision(row, row.observations_revision, revision, true);
     if (duplicate) return duplicate;
     const timestamp = this.now();
     this.db.exec('BEGIN IMMEDIATE');
@@ -463,27 +462,34 @@ export class RegistryStore implements InstallationReader {
   }
 
   /** An Agent server settles one item of its own checklist; ordered with its syncs' checklists. */
-  updateAgentSetupItem(id: string, item: string, status: SetupItem['status'], revision: number, actor: string): AgentWriteResult {
-    const row = this.writableAgent(id);
-    const duplicate = this.checkRevision(row, 'setup_revision', revision, true);
+  updateAgentSetupItem(id: string, item: string, { status, revision, epoch }: AgentSetupItemUpdate, actor: string): AgentWriteResult {
+    const row = this.writableAgent(id, epoch);
+    const prior = this.db.prepare('SELECT revision, status FROM agent_setup_item_updates WHERE installation_id = ? AND item_id = ?')
+      .get(id, item) as { revision: number; status: SetupItem['status'] } | undefined;
+    const applied = Math.max(row.setup_snapshot_revision ?? 0, prior?.revision ?? 0);
+    const duplicate = this.checkRevision(row, applied, revision, prior?.revision !== revision || prior.status === status);
     if (duplicate) return duplicate;
     const result = this.transaction(actor, 'setup', { key: id, history: id }, (record, timestamp) => {
       this.settleSetupItem(id, item, status, record);
-      this.db.prepare('UPDATE installations SET setup_revision = ?, last_seen_at = ? WHERE id = ?').run(revision, timestamp, id);
+      this.db.prepare(`INSERT INTO agent_setup_item_updates (installation_id, item_id, revision, status) VALUES (?, ?, ?, ?)
+        ON CONFLICT (installation_id, item_id) DO UPDATE SET revision = excluded.revision, status = excluded.status`)
+        .run(id, item, revision, status);
+      this.db.prepare('UPDATE installations SET setup_revision = max(COALESCE(setup_revision, 0), ?), last_seen_at = ? WHERE id = ?')
+        .run(revision, timestamp, id);
     });
     return { ...result, acknowledged: revision };
   }
 
-  private writableAgent(id: string): InstallationRow {
+  private writableAgent(id: string, epoch: number): InstallationRow {
     const row = this.agentRow(id);
     if (!row) throw new Refusal(404, 'unknown_agent_server', 'No Agent server with this ID is linked');
     if (row.status !== 'active') throw new Refusal(409, 'agent_server_inactive', `This Agent server is ${row.status}`, { status: row.status });
+    if (epoch !== row.link_epoch) throw new Refusal(409, 'link_epoch_mismatch', 'The write names a different Agent server link epoch', { epoch: row.link_epoch });
     return row;
   }
 
   /** Undefined when the write applies; the acknowledgement of a duplicate; throws for an older or conflicting one. */
-  private checkRevision(row: InstallationRow, column: 'sync_revision' | 'observations_revision' | 'setup_revision', revision: number, sameContent: boolean): AgentWriteResult | undefined {
-    const applied = row[column];
+  private checkRevision(row: InstallationRow, applied: number | null, revision: number, sameContent: boolean): AgentWriteResult | undefined {
     if (applied === null || revision > applied) return undefined;
     if (revision < applied) throw new Refusal(409, 'stale_revision', 'A newer revision of this entry is already applied', { applied });
     if (!sameContent) throw new Refusal(409, 'revision_conflict', 'This revision was applied with other content', { applied });
@@ -492,6 +498,17 @@ export class RegistryStore implements InstallationReader {
   }
 
   // ---------------------------------------------------------------------------------------
+
+  /** A snapshot supplies the checklist and picks up later status edits for the items it contains. */
+  private applyAgentSetupSnapshot(id: string, items: SetupItem[], revision: number, record: Recorder): void {
+    const newer = this.db.prepare('SELECT item_id, status FROM agent_setup_item_updates WHERE installation_id = ? AND revision > ?')
+      .all(id, revision) as Array<{ item_id: string; status: SetupItem['status'] }>;
+    const statuses = new Map(newer.map(({ item_id, status }) => [item_id, status]));
+    this.writeSetup(id, items.map((item) => ({ ...item, status: statuses.get(item.id) ?? item.status })), record);
+    this.db.prepare('DELETE FROM agent_setup_item_updates WHERE installation_id = ? AND revision <= ?').run(id, revision);
+    this.db.prepare('UPDATE installations SET setup_snapshot_revision = ?, setup_revision = max(COALESCE(setup_revision, 0), ?) WHERE id = ?')
+      .run(revision, revision, id);
+  }
 
   /** Records the list only when it differs, so a retried sync adds no history. */
   private writeSetup(scope: string | null, items: SetupItem[], record: Recorder): void {

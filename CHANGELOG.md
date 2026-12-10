@@ -24,7 +24,8 @@ All notable changes to this project are documented in this file. The format is b
     conversion arrives with Hive 4.0.
   - The Hive Registry keeps one record per installation (migration `0002_installations`, one way):
     its own, and one per Agent server under `/v1/agent-servers`, which an Agent server writes with
-    its own Oathweave token only, with ordered, idempotent outbox revisions. A registry with only
+    its own Oathweave token and current link epoch. Outbox ordering preserves independent
+    checklist item updates when they arrive out of order. A registry with only
     its own installation answers every existing route as before. Browser contract version 6 and
     inventory contract version 2 add optional `kind`, `tenant` and an Agent server summary. See
     [Agent servers](docs/hive-registry-api.md#agent-servers-suite-v4).

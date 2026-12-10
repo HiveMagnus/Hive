@@ -224,10 +224,10 @@ export function createApp(options: AppOptions): RequestListener {
     if (rest[0] === 'sync') return { status: 200, body: { schema: 1, ...store.syncAgentServer(id, validated(agentSyncRequest, await readBody(request))) } };
     if (rest[0] === 'observations') {
       const body = validated(agentObservationsRequest, await readBody(request));
-      return { status: 200, body: { schema: 1, ...store.recordAgentObservations(id, body.hosts, body.revision, actor) } };
+      return { status: 200, body: { schema: 1, ...store.recordAgentObservations(id, body, actor) } };
     }
     const update = validated(agentSetupItemUpdate, await readBody(request));
-    return { status: 200, body: { schema: 1, ...store.updateAgentSetupItem(id, rest[2]!, update.status, update.revision, actor) } };
+    return { status: 200, body: { schema: 1, ...store.updateAgentSetupItem(id, rest[2]!, update, actor) } };
   }
 
   async function dispatch(request: IncomingMessage): Promise<Reply> {

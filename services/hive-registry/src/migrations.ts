@@ -99,6 +99,7 @@ CREATE TABLE installations (
   sync_revision INTEGER,
   observations_revision INTEGER,
   setup_revision INTEGER,
+  setup_snapshot_revision INTEGER,
   sync_digest TEXT,
   link_epoch INTEGER NOT NULL DEFAULT 0,
   history_floor INTEGER NOT NULL DEFAULT 0,
@@ -108,6 +109,13 @@ CREATE TABLE installations (
   CHECK ((self = 1 AND kind <> 'agents') OR (self = 0 AND kind = 'agents'))
 ) STRICT;
 CREATE UNIQUE INDEX installations_self ON installations (self) WHERE self = 1;
+CREATE TABLE agent_setup_item_updates (
+  installation_id TEXT NOT NULL REFERENCES installations(id) ON DELETE CASCADE,
+  item_id TEXT NOT NULL,
+  revision INTEGER NOT NULL,
+  status TEXT NOT NULL CHECK (status IN ('pending', 'done', 'skipped')),
+  PRIMARY KEY (installation_id, item_id)
+) STRICT;
 INSERT INTO installations (id, self, kind, origin, profile, release_version, manifest_digest, plan_digest, phase, revision, status, updated_at)
   SELECT id, 1, 'suite', origin, profile, release_version, manifest_digest, plan_digest, phase, revision, 'active', updated_at FROM installation WHERE singleton = 1;
 CREATE TABLE installed_products_scoped (

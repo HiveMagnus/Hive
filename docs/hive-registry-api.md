@@ -452,11 +452,13 @@ carry `"installation":"<id>"`, and the own installation's entries read as before
 
 | Request | Body | Mark |
 | --- | --- | --- |
-| `POST /v1/agent-servers/{id}/sync` | A sync, as `POST /v1/sync`, plus `"revision":N`; `installation.kind` may be `agents` | `sync` |
-| `PUT /v1/agent-servers/{id}/observations` | `{"schema":1,"revision":N,"hosts":[…]}` | `observations` |
-| `PUT /v1/agent-servers/{id}/setup/items/{item}` | `{"status":"done","revision":N}` | `setup` (shared with a sync's checklist) |
+| `POST /v1/agent-servers/{id}/sync` | A sync, as `POST /v1/sync`, plus `"epoch":E,"revision":N`. `installation.kind` may be `agents`. | `sync` |
+| `PUT /v1/agent-servers/{id}/observations` | `{"schema":1,"epoch":E,"revision":N,"hosts":[…]}` | `observations` |
+| `PUT /v1/agent-servers/{id}/setup/items/{item}` | `{"status":"done","epoch":E,"revision":N}` | Per item and full checklist |
 
-Only an `active` record is written (`409 agent_server_inactive` with its `status`). A sync is one
+Only an `active` record is written (`409 agent_server_inactive` with its `status`). Every write
+must name the record's current `link.epoch`. Other epochs receive `409 link_epoch_mismatch`
+with the Registry's current `epoch` before the Registry considers the revision. A sync is one
 transaction: it applies completely or not at all, and a completed sync removes only that
 server's products. An Agent server adds a catalog product the tenant does not know yet, and never
 changes one; the own release's catalog stays the owner of the shared rows. The versions an Agent
@@ -471,32 +473,35 @@ An Agent server writes from its local state, live or later from its outbox when 
 server is unreachable. Its controller keeps the outbox:
 
 - **Spool.** One file per entry, `outbox/<revision>-<kind>.json` (kind `sync`, `observations` or
-  `setup-<item>`), written to a temporary name, synced and renamed. `revision` is one counter per
-  Agent server and link epoch that only grows, written into the body. Every entry holds the whole
-  state of its kind as of that revision: a sync carries the full catalog, installed list and checklist.
+  `setup-<item>`), written to a temporary name, synced and renamed. Each body records the
+  link `epoch` and its increasing `revision` within that epoch. An item entry holds the
+  status of one item. A sync carries the full catalog, installed list and checklist.
 - **Counter.** The counter starts at 1 when the server joins, and the controller keeps the epoch it
   joined under beside it. Before it flushes after a start, a restore or any doubt about its own
   state, it reads its record (`GET /v1/agent-servers/{id}/installation`). If `link.epoch` is newer
   than its own, the record was started afresh: it discards the spool and starts at 1 under the new
-  epoch. Otherwise it continues above the highest of `link.applied` and its own counter. Either way
-  it then spools a fresh sync, observations and checklist of its current state.
+  epoch. If the epochs match, it continues above the highest of `link.applied` and its own counter.
+  In either case it spools a fresh sync, observations and checklist of its current state.
+  If the Registry reports an older epoch, the controller holds the spool and reports the mismatch.
 - **Restored from an older backup.** The restored spool and counter are older than what the
   registry applied, so without the step above every entry would be refused as stale and removed,
   and the record would keep the newer, no longer true state until the next change. The read first
   rule makes the fresh entries newer than anything applied, so the record matches the restored server
   after one flush. A server whose record cannot be read (the Ops server is unreachable) keeps its
   spool and does not flush until it can.
-- **Flush.** Oldest revision first, one at a time, each kind in order. The head entry is retried
-  until it is answered: on success (`200`) it is removed; on a network error or `5xx` it stays and
-  the flush stops; `409 stale_revision` (a newer revision of that kind is already applied) removes
-  it; any other `4xx` keeps it and the controller reports it (`doctor`), since an operator must act.
-  The outbox may drop an entry superseded by a newer one of the same kind before sending.
-- **Idempotency.** The registry keeps, per record and kind, the newest revision applied (`link.applied`
-  in the private view). A lower revision is refused with `409 stale_revision` and `"applied":N`; the
-  same revision again is answered `200` with `"duplicate":true` and changes nothing; the same sync
-  revision with other content is `409 revision_conflict`. A sync's checklist applies only when the
-  sync's revision is newer than the checklist mark, so an item update made after it is never undone
-  by a sync that arrives late. Each success answers `{"schema":1,"changes":N,"revision":R,"acknowledged":N}`,
+- **Flush.** Oldest revision first, one at a time. On success (`200`) or `409 stale_revision`,
+  remove the entry. A network error or `5xx` holds the entry and stops the flush. On
+  `409 link_epoch_mismatch`, read the record and apply the counter rule above before sending
+  another entry. Report other `4xx` responses in `doctor` and keep the entry for the operator.
+  A newer update to the same setup item can supersede an older update to that item.
+- **Idempotency.** The Registry keeps separate revisions for syncs, observations, the full
+  checklist and each item. `link.applied.setup` reports the highest revision it has received
+  for the checklist or any item. An item update older than that item's latest update or the
+  latest full checklist receives `409 stale_revision` with `"applied":N`. A full checklist
+  applies the snapshot and keeps any newer status edits for the items it includes. A retry of
+  the same revision returns `200` with `"duplicate":true`. Reusing a recorded sync or item
+  revision with different content returns `409 revision_conflict`. Each success answers
+  `{"schema":1,"changes":N,"revision":R,"acknowledged":N}`,
   where `revision` is the record's own change counter and `acknowledged` the outbox revision held.
 
 The registry's half of this is tested with duplicated, reordered, stale, conflicting and
