@@ -57,6 +57,7 @@ function check(value, schema, file, path, errors) {
       case 'maxItems': if (kind === 'array' && value.length > rule) errors.push(`${path}: more than ${rule} items`); break;
       case 'items': if (kind === 'array') value.forEach((item, index) => check(item, rule, file, `${path}[${index}]`, errors)); break;
       case 'minProperties': if (kind === 'object' && Object.keys(value).length < rule) errors.push(`${path}: fewer than ${rule} properties`); break;
+      case 'maxProperties': if (kind === 'object' && Object.keys(value).length > rule) errors.push(`${path}: more than ${rule} properties`); break;
       case 'required': if (kind === 'object') for (const name of rule) if (!(name in value)) errors.push(`${path}: missing ${name}`); break;
       case 'properties': if (kind === 'object') for (const [name, sub] of Object.entries(rule)) if (name in value) check(value[name], sub, file, `${path}.${name}`, errors); break;
       case 'additionalProperties':

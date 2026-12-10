@@ -13,14 +13,16 @@ All notable changes to this project are documented in this file. The format is b
   - The installation file accepts `kind` (`ops` or `agents`), `tenant` and, for an Agent server,
     the `ops` link block. A file without `kind` is a suite 3 installation, as before. The
     controller checks the new keys and installs an installation only from the manifest of its
-    kind; it does not yet plan or install an Agent server.
+    kind. An Agent server's offline plan verifies its Agents manifest and checks the configured
+    Ops link protocol. The plan names its kind and Ops origin without adding a local Hive Registry.
   - From suite 4.0.0 the manifest builder writes two manifests from one inputs file: the Ops
     manifest `releases/X.Y.Z.json` and the Agents manifest `releases/agents/X.Y.Z.json`, each with
     `kind`, `link` and `upgrade.minSuiteFrom` and the same controller digest. Both are signed, and
     `--check` and `check-suite-release.sh` check both. The release check runs the Agents core and
     full profiles through the controller's checks, including inference and native Skills client
     validation. The CI release-file scope, the release workflow's image, notes and asset steps,
-    and the image scans read both manifests.
+    and the image scans read both manifests. Reporting and scanning refuse a shared component
+    whose signed definition differs between the two manifests.
   - A suite 3 installation offered a Hive 4 manifest is told that it must be converted first; the
     conversion arrives with Hive 4.0.
   - The Hive Registry keeps one record per installation (migration `0002_installations`, one way):

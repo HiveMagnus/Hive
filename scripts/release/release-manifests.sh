@@ -26,6 +26,11 @@ case "$kind" in
   ops)
     [[ -f "$agents" ]] || { echo "Missing $agents" >&2; exit 1; }
     jq -e --slurpfile ops "$manifest" '.kind=="agents" and .version==$ops[0].version' "$agents" >/dev/null || { echo "$agents is not the Agents manifest of $manifest" >&2; exit 1; }
+    shared_mismatch=$(jq -r --slurpfile ops "$manifest" '
+      $ops[0].components as $shared | .components | to_entries[] |
+      select($shared[.key]!=null and $shared[.key]!=.value) | .key
+    ' "$agents")
+    [[ -z "$shared_mismatch" ]] || { printf 'Shared components differ between the Ops and Agents manifests:\n%s\n' "$shared_mismatch" >&2; exit 1; }
     manifests+=("$agents");;
   *) echo "$manifest is of kind $kind; a release is read from its Ops manifest" >&2; exit 1;;
 esac

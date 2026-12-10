@@ -11,9 +11,8 @@
 #   - a release of two kinds (suite 4, "kind" in the manifest): the Agents manifest
 #     releases/agents/VERSION.json is signed and rebuilt in the same way, and pins the same
 #     controller, link and upgrade floor as the Ops manifest. The controller's hive_manifest checks
-#     accept the Ops core profile (hive.sh plan) and the Agents core and full profiles, each
-#     for a generated installation file of its kind. The Agents profiles call hive_validate and
-#     hive_manifest directly: the controller does not plan or install an Agent server yet.
+#     accept the Ops core profile and the Agents core and full profiles with hive.sh plan, each
+#     for a generated installation file of its kind.
 # Usage: scripts/release/check-suite-release.sh VERSION [--registry]
 #   --registry also checks that every pinned image digest resolves in its registry, and that every
 #   reviewed extension's integrity is the one the npm registry publishes for that version.
@@ -75,25 +74,16 @@ for profile in "${profiles[@]}"; do
   jq -e --arg version "$version" '.release==$version and (.planDigest|test("^[a-f0-9]{64}$"))' "$temporary/$profile.plan" >/dev/null
   echo "hive_manifest: ${kind:+$kind }$profile profile accepted ($(jq '.components|length' "$temporary/$profile.plan") components)"
 done
-# The Agents manifest: hive.sh plan refuses an installation without a Hive Registry, which an Agent
-# server does not run, so the controller's two checks are called directly. hive_validate takes the
-# generated Agent server installation file and hive_manifest the signed manifest with it: the
-# signature, every component's contract, the kind, the selection and the controller digest.
 if [[ -n "$kind" ]]; then
   for profile in core full; do
     installation "$agents" "$profile" > "$temporary/agents-$profile.json"
-    ( export HIVE_ROOT=$root HIVE_VERSION=$version HIVE_MANIFEST=$agents HIVE_SIGNATURE=$agents.sig HIVE_TRUST_KEY=$trust HIVE_CONFIG=$temporary/agents-$profile.json HIVE_OPERATION=plan
-      # shellcheck source=scripts/suite/controller.sh
-      source "$root/scripts/suite/controller.sh"
-      # Load the same adapter and Skills validators used by hive.sh plan.
-      # shellcheck source=scripts/suite/adapters.sh
-      source "$root/scripts/suite/adapters.sh"
-      # shellcheck source=scripts/suite/skills-integration.sh
-      source "$root/scripts/suite/skills-integration.sh"
-      hive_validate; hive_manifest
-      [[ "$HIVE_PLAN_DIGEST" =~ ^[a-f0-9]{64}$ && "$HIVE_CONTROLLER_DIGEST" == "$(jq -r .controllerSHA256 "$agents")" ]] ) ||
+    "$root/hive.sh" plan --config "$temporary/agents-$profile.json" --release "$version" --manifest "$agents" --signature "$agents.sig" --trust-key "$trust" --non-interactive > "$temporary/agents-$profile.plan" &&
+      jq -e --arg version "$version" --slurpfile manifest "$agents" '
+        .release==$version and .kind=="agents" and (.components|has("hive-registry")|not) and
+        (.planDigest|test("^[a-f0-9]{64}$")) and .controllerSourceSHA256==$manifest[0].controllerSHA256
+      ' "$temporary/agents-$profile.plan" >/dev/null ||
       { echo "The controller refused the Agents manifest for the $profile profile" >&2; exit 1; }
-    echo "hive_manifest: agents $profile profile accepted ($(jq '.components|length' "$temporary/agents-$profile.json") components)"
+    echo "hive_manifest: agents $profile profile accepted ($(jq '.components|length' "$temporary/agents-$profile.plan") components)"
   done
 fi
 

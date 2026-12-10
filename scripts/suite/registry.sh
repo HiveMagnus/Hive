@@ -21,6 +21,11 @@ hive_registry_configuration() {
   local command=$1
   [[ -f "$HIVE_CONFIG" && ! -L "$HIVE_CONFIG" ]] || hive_die 'Configuration must be a regular file'
   jq -e . "$HIVE_CONFIG" >/dev/null 2>&1 || hive_die 'Invalid installation configuration'
+  if jq -e '.kind=="agents"' "$HIVE_CONFIG" >/dev/null; then
+    if hive_registry_placed; then hive_die 'An Agent server uses the Hive Registry on Ops and cannot run a local one'; fi
+    [[ "$command" == plan ]] || hive_die 'Agent server lifecycle requires the linked controller workflow'
+    return 0
+  fi
   hive_registry_placed && return 0
   # Commands that create an installation refuse. On an existing one, the placement is
   # derived; status and doctor then report whether the registry really runs there.
@@ -43,7 +48,10 @@ hive_registry_validate() {
 # Runs after the signature check. Only a rollback, or an operation that deploys nothing,
 # may use a release from before the registry existed.
 hive_registry_release() {
-  if ! jq -e '.components["hive-registry"]!=null' "$HIVE_MANIFEST" >/dev/null; then
+  if jq -e '.kind=="agents"' "$HIVE_MANIFEST" >/dev/null; then
+    jq -e '(.components|has("hive-registry")|not)' "$HIVE_MANIFEST" >/dev/null ||
+      hive_die 'An Agents release cannot contain the Hive Registry'
+  elif ! jq -e '.components["hive-registry"]!=null' "$HIVE_MANIFEST" >/dev/null; then
     case "${HIVE_OPERATION:-}" in
       rollback|status|backup|restore|rehearse|agents-accept|skills-prepare) ;;
       *) hive_die 'This release has no Hive Registry. The registry is mandatory: use a release whose signed manifest includes hive-registry.';;
@@ -55,12 +63,13 @@ hive_registry_release() {
       HIVE_CONFIG=$HIVE_REGISTRY_TEMPORARY
     fi
     return 0
+  else
+    jq -e '
+      (.components["hive-registry"].kind // "application")=="application" and
+      (.components["hive-registry"].storageFormat|type=="string") and
+      ((.profiles.core|index("hive-registry"))!=null) and ((.profiles.full|index("hive-registry"))!=null)
+    ' "$HIVE_MANIFEST" >/dev/null || hive_die 'The Hive Registry is mandatory in every release profile: the signed manifest must list hive-registry as an application with a storage format in the core and full profiles'
   fi
-  jq -e '
-    (.components["hive-registry"].kind // "application")=="application" and
-    (.components["hive-registry"].storageFormat|type=="string") and
-    ((.profiles.core|index("hive-registry"))!=null) and ((.profiles.full|index("hive-registry"))!=null)
-  ' "$HIVE_MANIFEST" >/dev/null || hive_die 'The Hive Registry is mandatory in every release profile: the signed manifest must list hive-registry as an application with a storage format in the core and full profiles'
   jq -e '
     def url: type=="string" and test("^https://[^ ?#@]+$");
     def nullable_url: .==null or url;
@@ -83,7 +92,7 @@ hive_registry_release() {
       ($meta.connection.browserPrefix|local_path) and ($meta.connection.consolePath|local_path) and
       ($meta.connection.nativeApis|map_of(type=="string" and startswith("/"))) and
       ($meta.connection.internalEndpoints|map_of(type=="string" and test("^https?://[A-Za-z0-9.-]+:[0-9]+$"))))
-  ' "$HIVE_MANIFEST" >/dev/null || hive_die 'Every component in a release with the Hive Registry needs valid catalog metadata in the signed manifest; generate it from scripts/suite/suite-catalog.json'
+  ' "$HIVE_MANIFEST" >/dev/null || hive_die 'Every component needs valid catalog metadata in the signed manifest; generate it from scripts/suite/suite-catalog.json'
   # The registry starts first and records the rest; nothing it records may be required by it.
   jq -e '((.components["hive-registry"].requiresLocal // [])|length)==0' "$HIVE_MANIFEST" >/dev/null || hive_die 'The Hive Registry must not depend on the products it records'
 }

@@ -476,6 +476,20 @@
     {
       "if": {
         "required": [
+          "kind"
+        ]
+      },
+      "then": {
+        "properties": {
+          "hosts": {
+            "maxProperties": 1
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "required": [
           "ops"
         ]
       },
@@ -518,7 +532,7 @@
           "type": "string",
           "maxLength": 262,
           "pattern": "^https://[A-Za-z0-9.-]+(:[0-9]{1,5})?$",
-          "description": "The Ops server's HTTPS origin; no path."
+          "description": "The Ops server's HTTPS origin, distinct from this Agent server's origin and with no path."
         },
         "installation": {
           "$ref": "#/$defs/id",
