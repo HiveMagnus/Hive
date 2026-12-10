@@ -271,6 +271,44 @@ describe('Hive Registry Agent servers', async () => {
       });
       assert.ok(summary!.lastSeenAt && summary!.joinedAt);
     });
+    it('keeps an Agent server\'s versions out of the own release\'s pins, and other servers\' out of its own', async () => {
+      // The Ops release pins hive-registry 1.9.0 at digest a; an Agent server reports the same
+      // product and version at another digest.
+      await link('agents-1');
+      await link('agents-2');
+      const forged = { ...entry('hive-registry', 'application', '1.9.0', '6') };
+      const forgedInstalled = deployed('hive-registry', 'installed', '1.9.0', '6');
+      assert.equal((await syncAs('agents-1', agentSync('agents-1', 1, 'complete', { catalog: [...agentCatalog, forged], installed: [forgedInstalled, deployed('emberpath', 'installed', '2.15.0', 'd')] }))).status, 200);
+      await syncAs('agents-2', agentSync('agents-2', 1, 'complete', { catalog: [entry('emberpath', 'application', '2.15.0', '7')], installed: [deployed('emberpath', 'installed', '2.15.0', '7')] }));
+      const own = (await call('GET', '/v1/products/hive-registry', { bearer: readToken })).body;
+      assert.deepEqual(own.versions.map((version: { imageDigest: string }) => version.imageDigest), [digest('a')]);
+      const pinned = (await call('GET', '/v1/products?versions=pinned&pin=hive-registry%401.9.0', { bearer: readToken })).body.products;
+      assert.deepEqual(pinned.find((product: { id: string }) => product.id === 'hive-registry').versions.map((version: { imageDigest: string }) => version.imageDigest), [digest('a')]);
+      // The controller's catalog check (registry.sh) asks whether any recorded version matches the pin.
+      assert.equal(pinned.find((product: { id: string }) => product.id === 'hive-registry').versions.some((version: { imageDigest: string }) => version.imageDigest === digest('6')), false);
+      assert.deepEqual((await call('GET', '/v1/products', { bearer: readToken })).body.products.map((product: { id: string }) => product.id), ['hive-registry', 'hivexui', 'oathweave']);
+      // Each Agent server reads its own versions only.
+      const token = await machine('agents-1');
+      const mine = (await call('GET', '/v1/agent-servers/agents-1/products/hive-registry', { bearer: token })).body;
+      assert.deepEqual(mine.versions.map((version: { imageDigest: string }) => version.imageDigest), [digest('6')]);
+      const emberpath = (await call('GET', '/v1/agent-servers/agents-1/products/emberpath', { bearer: token })).body;
+      assert.deepEqual(emberpath.versions.map((version: { imageDigest: string }) => version.imageDigest), [digest('d')]);
+      const pinnedMine = (await call('GET', '/v1/agent-servers/agents-1/products?versions=pinned&pin=emberpath%402.15.0', { bearer: token })).body.products;
+      assert.deepEqual(pinnedMine.find((product: { id: string }) => product.id === 'emberpath').versions.map((version: { imageDigest: string }) => version.imageDigest), [digest('d')]);
+      assert.deepEqual((await call('GET', '/v1/agent-servers/agents-2/products/emberpath', { bearer: readToken })).body.versions.map((version: { imageDigest: string }) => version.imageDigest), [digest('7')]);
+      // Once the own release offers a product an Agent server added, it lists only its own versions.
+      assert.equal((await call('POST', '/v1/sync', { bearer: writeToken, body: { ...opsSync, catalog: [...opsSync.catalog, entry('emberpath', 'application', '2.15.0', '8')] } })).status, 200);
+      assert.deepEqual((await call('GET', '/v1/products/emberpath', { bearer: readToken })).body.versions.map((version: { imageDigest: string }) => version.imageDigest), [digest('8')]);
+    });
+    it('answers external product writes on an ID only an Agent server uses as for a product it does not see', async () => {
+      await link('agents-1');
+      await syncAs('agents-1', agentSync('agents-1', 1));
+      assert.equal((await call('GET', '/v1/products/hivemem', { bearer: readToken })).status, 404);
+      const put = await call('PUT', '/v1/products/hivemem', { bearer: writeToken, body: { displayName: 'Mine' } });
+      assert.deepEqual([put.status, put.body.error.message], [409, 'An Agent server uses this product ID; choose another name']);
+      assert.deepEqual((await call('DELETE', '/v1/products/hivemem', { bearer: writeToken })).body, { schema: 1, changes: 0, revision: (await call('GET', '/v1/installation', { bearer: readToken })).body.revision });
+      assert.deepEqual((await call('GET', '/v1/agent-servers/agents-1/installation', { bearer: readToken })).body.products, ['emberpath', 'hivemem']);
+    });
     it('keeps two Agent servers apart', async () => {
       await link('agents-1');
       await link('agents-2');
@@ -388,6 +426,51 @@ describe('Hive Registry Agent servers', async () => {
       }
       const unknown = await syncAs('agents-9', agentSync('agents-9', 1));
       assert.deepEqual([unknown.status, unknown.body.error.code], [404, 'unknown_agent_server']);
+    });
+    it('starts a re-join through a pending request afresh, and not a first approval', async () => {
+      await link('agents-2', 'pending');
+      await link('agents-2');
+      assert.equal((await call('GET', '/v1/agent-servers/agents-2/installation', { bearer: readToken })).body.link.epoch, 1);
+      await syncAs('agents-2', agentSync('agents-2', 7));
+      await link('agents-2', 'left');
+      await link('agents-2', 'pending');
+      await link('agents-2');
+      const record = (await call('GET', '/v1/agent-servers/agents-2/installation', { bearer: readToken })).body;
+      assert.deepEqual([record.link.epoch, record.link.applied.sync, record.products], [2, null, []]);
+      assert.equal((await syncAs('agents-2', agentSync('agents-2', 1))).status, 200);
+    });
+    it('starts the record afresh when the server joins again or answers at another origin', async () => {
+      const token = await machine('agents-1');
+      await syncAs('agents-1', agentSync('agents-1', 50, 'complete', { setup: { items: [setupItem('old-step')] } }));
+      await call('PUT', '/v1/agent-servers/agents-1/observations', { bearer: token, body: observations(51) });
+      // It leaves, and joins again, reinstalled at a new origin; its outbox starts at 1.
+      await link('agents-1', 'left');
+      assert.equal((await syncAs('agents-1', agentSync('agents-1', 1))).body.error.code, 'agent_server_inactive');
+      await link('agents-1', 'active', { origin: 'https://agents-1-new.example.com' });
+      const fresh = (await call('GET', '/v1/agent-servers/agents-1/installation', { bearer: readToken })).body;
+      assert.deepEqual([fresh.release, fresh.phase, fresh.products, fresh.hosts, 'setup' in fresh], [null, null, [], [], false]);
+      assert.deepEqual([fresh.link.epoch, fresh.link.applied], [2, { sync: null, observations: null, setup: null }]);
+      assert.equal((await call('GET', '/v1/agent-servers/agents-1/inventory', { bearer: readToken })).body.hosts.length, 0);
+      const first = agentSync('agents-1', 1, 'complete', { installation: { id: 'agents-1', origin: 'https://agents-1-new.example.com', profile: 'core' }, installed: [deployed('hivemem', 'installed', '1.16.0', 'e')] });
+      const applied = await syncAs('agents-1', first);
+      assert.deepEqual([applied.status, applied.body.acknowledged], [200, 1]);
+      assert.deepEqual((await call('GET', '/v1/agent-servers/agents-1/installation', { bearer: readToken })).body.products, ['hivemem']);
+      assert.equal((await call('PUT', '/v1/agent-servers/agents-1/observations', { bearer: token, body: observations(2) })).status, 200);
+      // A new origin while active (a reinstall elsewhere) starts afresh too.
+      await link('agents-1', 'active', { origin: 'https://agents-1-moved.example.com' });
+      assert.deepEqual((await call('GET', '/v1/agent-servers/agents-1/installation', { bearer: readToken })).body.link.epoch, 3);
+      const moved = agentSync('agents-1', 1, 'complete', { installation: { id: 'agents-1', origin: 'https://agents-1-moved.example.com', profile: 'core' } });
+      assert.equal((await syncAs('agents-1', moved)).status, 200);
+      // Suspension and resumption keep the record and its marks.
+      await link('agents-1', 'suspended', { origin: 'https://agents-1-moved.example.com' });
+      await link('agents-1', 'active', { origin: 'https://agents-1-moved.example.com' });
+      const kept = (await call('GET', '/v1/agent-servers/agents-1/installation', { bearer: readToken })).body;
+      assert.deepEqual([kept.link.epoch, kept.link.applied.sync, kept.products], [3, 1, ['emberpath', 'hivemem']]);
+      assert.equal((await syncAs('agents-1', moved)).body.duplicate, true);
+      // The old life stays in history, named and marked.
+      const entries = (await call('GET', '/v1/history?limit=1000', { bearer: readToken })).body.entries.filter((item: { installation?: string; subject: string }) => item.installation === 'agents-1' && item.subject === 'agent-server');
+      assert.deepEqual(entries.filter((item: { change: { relinked?: unknown } }) => item.change.relinked).map((item: { change: { relinked: { epoch: number; removed: string[] } } }) => item.change.relinked),
+        [{ epoch: 2, removed: ['emberpath', 'hivemem'] }, { epoch: 3, removed: ['hivemem'] }]);
     });
     it('applies nothing of a sync the registry was killed in, and the retry once', async () => {
       await stop();

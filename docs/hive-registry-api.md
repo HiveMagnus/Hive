@@ -415,6 +415,13 @@ signed with (both optional). The Agent server never writes these fields, and its
 the recorded origin. `{id}` is a server ID (an installation ID without `--` or a trailing `-`)
 and never the registry's own installation.
 
+Each link has an epoch (`link.epoch`, 1 when the record is created). A server that left and is
+made `active` again (directly or after a `pending` request), or a record given another origin (a
+reinstall elsewhere), starts a new epoch: its release, products, checklist, observations and
+applied outbox revisions are cleared, and its next outbox starts at revision 1. The old link's
+entries stay in history; the `agent-server` entry that starts the epoch lists the products it
+cleared. A first approval of a `pending` record, and a suspension and resumption, keep everything.
+
 ### Access
 
 | Caller | How | Reaches |
@@ -433,7 +440,7 @@ unknown credential. Without an anonymous caller (`401`), no route here is public
 | Request | Answer |
 | --- | --- |
 | `GET /v1/agent-servers[?status=active]` | `{"schema":1,"tenant":"…","agentServers":[…]}`, one summary each (inventory contract `registryAgentServerSummarySchema`) |
-| `GET /v1/agent-servers/{id}/installation` | The record in the shape of `GET /v1/installation`. The private view adds `link`: status, protocol, fingerprints, join and last-seen times and the applied outbox revisions |
+| `GET /v1/agent-servers/{id}/installation` | The record in the shape of `GET /v1/installation`. The private view adds `link`: status, protocol, epoch, fingerprints, join and last-seen times and the applied outbox revisions |
 | `GET /v1/agent-servers/{id}/inventory` | The record's inventory, in the shape of `GET /v1/inventory`: the products that server runs and its own observations |
 | `GET /v1/agent-servers/{id}/products[/{product}[/connection]]` | As the own routes, with the private fields, listing only the products that server runs |
 
@@ -451,17 +458,34 @@ carry `"installation":"<id>"`, and the own installation's entries read as before
 
 Only an `active` record is written (`409 agent_server_inactive` with its `status`). A sync is one
 transaction: it applies completely or not at all, and a completed sync removes only that
-server's products. An Agent server adds a catalog product the tenant does not know yet; the own
-release's catalog stays the owner of the shared rows, and the own installation's views do not
-list a product only an Agent server added.
+server's products. An Agent server adds a catalog product the tenant does not know yet, and never
+changes one; the own release's catalog stays the owner of the shared rows. The versions an Agent
+server reports are recorded under its ID: the own installation's product views and pins list only
+the own release's versions, and an Agent server's views only its own, so a server cannot add an
+image to another installation's history or to the pins the controller checks. The own
+installation's views do not list a product only an Agent server added; for such an ID,
+`DELETE /v1/products/{id}` changes nothing and `PUT /v1/products/{id}` answers `409`, since the
+tenant's catalog already uses the name.
 
 An Agent server writes from its local state, live or later from its outbox when the Ops
 server is unreachable. Its controller keeps the outbox:
 
 - **Spool.** One file per entry, `outbox/<revision>-<kind>.json` (kind `sync`, `observations` or
   `setup-<item>`), written to a temporary name, synced and renamed. `revision` is one counter per
-  Agent server that only grows, written into the body. Every entry holds the whole state of its
-  kind as of that revision: a sync carries the full catalog, installed list and checklist.
+  Agent server and link epoch that only grows, written into the body. Every entry holds the whole
+  state of its kind as of that revision: a sync carries the full catalog, installed list and checklist.
+- **Counter.** The counter starts at 1 when the server joins, and the controller keeps the epoch it
+  joined under beside it. Before it flushes after a start, a restore or any doubt about its own
+  state, it reads its record (`GET /v1/agent-servers/{id}/installation`). If `link.epoch` is newer
+  than its own, the record was started afresh: it discards the spool and starts at 1 under the new
+  epoch. Otherwise it continues above the highest of `link.applied` and its own counter. Either way
+  it then spools a fresh sync, observations and checklist of its current state.
+- **Restored from an older backup.** The restored spool and counter are older than what the
+  registry applied, so without the step above every entry would be refused as stale and removed,
+  and the record would keep the newer, no longer true state until the next change. The read first
+  rule makes the fresh entries newer than anything applied, so the record matches the restored server
+  after one flush. A server whose record cannot be read (the Ops server is unreachable) keeps its
+  spool and does not flush until it can.
 - **Flush.** Oldest revision first, one at a time, each kind in order. The head entry is retried
   until it is answered: on success (`200`) it is removed; on a network error or `5xx` it stays and
   the flush stops; `409 stale_revision` (a newer revision of that kind is already applied) removes
@@ -477,7 +501,8 @@ server is unreachable. Its controller keeps the outbox:
 
 The registry's half of this is tested with duplicated, reordered, stale, conflicting and
 partially applied entries, a sync naming another installation, another origin or an inactive
-record, and a registry process killed before its commit (`src/agent-servers.test.ts`).
+record, a re-join and a reinstall at another origin, and a registry process killed before its
+commit (`src/agent-servers.test.ts`).
 
 ### Ingress
 

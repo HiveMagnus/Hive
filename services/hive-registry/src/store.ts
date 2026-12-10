@@ -21,11 +21,11 @@ export type InstallationRow = {
   id: string; self: number; kind: InstallationKind; tenant: string | null; origin: string | null; profile: string | null; release_version: string | null;
   manifest_digest: string | null; plan_digest: string | null; phase: 'activating' | 'complete' | null; revision: number; link_protocol: number | null;
   status: InstallationStatus; trust: string | null; backup_key: string | null; sync_revision: number | null; observations_revision: number | null;
-  setup_revision: number | null; sync_digest: string | null; joined_at: string | null; last_seen_at: string | null; updated_at: string;
+  setup_revision: number | null; sync_digest: string | null; link_epoch: number; history_floor: number; joined_at: string | null; last_seen_at: string | null; updated_at: string;
 };
 export type ProductRow = { id: string; added_by: string | null; source: 'release' | 'external'; kind: string; display_name: string; description: string; repository_url: string | null; documentation_url: string | null; license_url: string | null; license_spdx: string | null; console_section: string | null; required: number; dependencies_json: string; public: number; offered: number; updated_at: string };
 export type InstalledRow = { installation_id: string; product_id: string; inventory_host: string | null; version: string | null; image: string | null; image_digest: string | null; status: 'activating' | 'installed' | 'external'; installed_at: string | null; updated_at: string; release_version: string | null; connection_json: string };
-export type VersionRow = { product_id: string; version: string; image: string; image_digest: string; storage_format: string | null; release_version: string; recorded_at: string };
+export type VersionRow = { product_id: string; version: string; image: string; image_digest: string; storage_format: string | null; release_version: string; recorded_at: string; added_by: string | null };
 export type HistoryRow = { sequence: number; recorded_at: string; actor: string; operation: string; subject: string; change_json: string; installation_id: string | null };
 export type WriteResult = { changes: number; revision: number };
 /** An Agent server's write: `acknowledged` is the outbox revision the registry now holds for that kind of entry. */
@@ -158,12 +158,23 @@ export class RegistryStore implements InstallationReader {
   // Every recorded image of each pinned version: a version keeps one row per image digest, as a
   // rebuilt image (a datastore's security rebuild, for example) records the same version again.
   pinnedVersions(id: string, versions: ReadonlySet<string>): VersionRow[] {
-    const read = this.db.prepare('SELECT * FROM catalog_versions WHERE product_id = ? AND version = ? ORDER BY recorded_at, image_digest');
-    return [...versions].flatMap((version) => read.all(id, version) as VersionRow[]);
+    return this.pinnedVersionsIn(null, id, versions);
   }
 
   versions(id: string): VersionRow[] {
-    return this.db.prepare('SELECT * FROM catalog_versions WHERE product_id = ? ORDER BY recorded_at, version').all(id) as VersionRow[];
+    return this.versionsIn(null, id);
+  }
+
+  // Versions are recorded per installation: the own release's (NULL), or what one Agent server runs.
+  // A version an Agent server reports never reaches the own installation's views, so it cannot
+  // stand in for a pin of the signed release.
+  private pinnedVersionsIn(scope: string | null, id: string, versions: ReadonlySet<string>): VersionRow[] {
+    const read = this.db.prepare('SELECT * FROM catalog_versions WHERE product_id = ? AND version = ? AND added_by IS ? ORDER BY recorded_at, image_digest');
+    return [...versions].flatMap((version) => read.all(id, version, scope) as VersionRow[]);
+  }
+
+  private versionsIn(scope: string | null, id: string): VersionRow[] {
+    return this.db.prepare('SELECT * FROM catalog_versions WHERE product_id = ? AND added_by IS ? ORDER BY recorded_at, version').all(id, scope) as VersionRow[];
   }
 
   /**
@@ -177,8 +188,13 @@ export class RegistryStore implements InstallationReader {
     return this.setupIn(null);
   }
 
+  /** An Agent server's entries count from its current link on: a re-join starts it afresh. */
+  private floor(scope: string | null): number {
+    return scope === null ? 0 : this.agentRow(scope)?.history_floor ?? 0;
+  }
+
   private setupIn(scope: string | null): SetupState | undefined {
-    const row = this.db.prepare("SELECT recorded_at, change_json FROM history WHERE subject = 'setup' AND installation_id IS ? ORDER BY sequence DESC LIMIT 1").get(scope) as { recorded_at: string; change_json: string } | undefined;
+    const row = this.db.prepare("SELECT recorded_at, change_json FROM history WHERE subject = 'setup' AND installation_id IS ? AND sequence > ? ORDER BY sequence DESC LIMIT 1").get(scope, this.floor(scope)) as { recorded_at: string; change_json: string } | undefined;
     if (!row) return undefined;
     return { items: (JSON.parse(row.change_json) as { after: { items: SetupItem[] } }).after.items, updatedAt: row.recorded_at };
   }
@@ -203,7 +219,7 @@ export class RegistryStore implements InstallationReader {
   }
 
   private observationsIn(scope: string | null): ObservationState | undefined {
-    const row = this.db.prepare("SELECT recorded_at, change_json FROM history WHERE subject = 'observations' AND installation_id IS ? ORDER BY sequence DESC LIMIT 1").get(scope) as { recorded_at: string; change_json: string } | undefined;
+    const row = this.db.prepare("SELECT recorded_at, change_json FROM history WHERE subject = 'observations' AND installation_id IS ? AND sequence > ? ORDER BY sequence DESC LIMIT 1").get(scope, this.floor(scope)) as { recorded_at: string; change_json: string } | undefined;
     if (!row) return undefined;
     return { hosts: (JSON.parse(row.change_json) as { after: { hosts: ObservedHost[] } }).after.hosts, observedAt: row.recorded_at };
   }
@@ -280,6 +296,8 @@ export class RegistryStore implements InstallationReader {
   putExternal(id: string, product: ExternalProduct, actor: string): WriteResult {
     return this.transaction(actor, 'external', this.own, (record, timestamp) => {
       const existing = this.catalogProduct(id);
+      // The own installation does not see it, but the tenant's catalog has that ID.
+      if (existing?.added_by) throw new Conflict('An Agent server uses this product ID; choose another name');
       if (existing?.source === 'release') throw new Conflict('This product is owned by the release manifest; the installer records it');
       const links = product.links;
       const row = {
@@ -310,7 +328,8 @@ export class RegistryStore implements InstallationReader {
   deleteExternal(id: string, actor: string): WriteResult {
     return this.transaction(actor, 'external', this.own, (record) => {
       const existing = this.catalogProduct(id);
-      if (!existing) return;
+      // A product only an Agent server added is not the own installation's: as absent.
+      if (!existing || existing.added_by) return;
       if (existing.source === 'release') throw new Conflict('This product is owned by the release manifest; the installer records it');
       this.db.prepare('DELETE FROM catalog_products WHERE id = ?').run(id);
       record(`catalog:${id}`, { removed: true });
@@ -337,8 +356,8 @@ export class RegistryStore implements InstallationReader {
       observations: () => this.observationsIn(id),
       products: () => this.catalog(),
       product: (product) => this.catalogProduct(product),
-      versions: (product) => this.versions(product),
-      pinnedVersions: (product, versions) => this.pinnedVersions(product, versions),
+      versions: (product) => this.versionsIn(id, product),
+      pinnedVersions: (product, versions) => this.pinnedVersionsIn(id, product, versions),
     };
   }
 
@@ -358,16 +377,31 @@ export class RegistryStore implements InstallationReader {
       const current = this.agentRow(id);
       const next = { status: update.status, origin: update.origin, link_protocol: update.linkProtocol, trust: update.trust, backup_key: update.backupKey };
       if (current && (Object.keys(next) as Array<keyof typeof next>).every((key) => current[key] === next[key])) return;
+      // A new link: a server that left joins again (directly or through a pending request), or it answers at
+      // another origin (a reinstall). Its outbox starts again at revision 1, so the record starts
+      // afresh: no applied revisions, no release, no products, checklist or observations.
+      // Suspension and resumption keep everything.
+      // A record that was never active (a first approval) has nothing to clear.
+      const relinked = current !== undefined && ((update.status === 'active' && (current.status === 'left' || current.status === 'pending') && current.joined_at !== null) || current.origin !== update.origin);
+      const removed = relinked ? this.installedIn(id).map((row) => row.product_id) : [];
       record('agent-server', {
         before: current ? { status: current.status, origin: current.origin, linkProtocol: current.link_protocol, trust: current.trust, backupKey: current.backup_key } : null,
         after: update,
+        ...(relinked ? { relinked: { epoch: current.link_epoch + 1, removed } } : {}),
       });
-      const joined = current?.joined_at ?? (update.status === 'active' ? timestamp : null);
-      this.db.prepare(`INSERT INTO installations (id, self, kind, status, origin, link_protocol, trust, backup_key, joined_at, revision, updated_at)
-        VALUES (?, 0, 'agents', ?, ?, ?, ?, ?, ?, 0, ?)
+      const joined = relinked ? (update.status === 'active' ? timestamp : null) : current?.joined_at ?? (update.status === 'active' ? timestamp : null);
+      this.db.prepare(`INSERT INTO installations (id, self, kind, status, origin, link_protocol, trust, backup_key, joined_at, revision, link_epoch, updated_at)
+        VALUES (?, 0, 'agents', ?, ?, ?, ?, ?, ?, 0, 1, ?)
         ON CONFLICT (id) DO UPDATE SET status = excluded.status, origin = excluded.origin, link_protocol = excluded.link_protocol, trust = excluded.trust,
           backup_key = excluded.backup_key, joined_at = excluded.joined_at, updated_at = excluded.updated_at`)
         .run(id, update.status, update.origin, update.linkProtocol, update.trust, update.backupKey, joined, timestamp);
+      if (relinked) {
+        this.db.prepare('DELETE FROM installed_products WHERE installation_id = ?').run(id);
+        // History is append-only: the record reads its checklist and observations from after this entry.
+        this.db.prepare(`UPDATE installations SET profile = NULL, release_version = NULL, manifest_digest = NULL, plan_digest = NULL, phase = NULL,
+          sync_revision = NULL, observations_revision = NULL, setup_revision = NULL, sync_digest = NULL, link_epoch = link_epoch + 1,
+          history_floor = (SELECT max(sequence) FROM history) WHERE id = ?`).run(id);
+      }
     });
   }
 
@@ -395,8 +429,8 @@ export class RegistryStore implements InstallationReader {
         this.db.prepare('UPDATE installations SET profile = ?, release_version = ?, manifest_digest = ?, plan_digest = ?, phase = ?, updated_at = ? WHERE id = ?')
           .run(next.profile, next.release_version, next.manifest_digest, next.plan_digest, next.phase, timestamp, id);
       }
-      // The catalog is the tenant's, owned by the Ops release: an Agent server only adds what it
-      // does not know yet and the versions it runs.
+      // The catalog is the tenant's, owned by the Ops release: an Agent server only adds products it
+      // does not know yet, and records the versions it runs under its own ID.
       for (const entry of request.catalog) this.addCatalog(id, entry, request.release.version, timestamp, record);
       for (const entry of request.installed) this.upsertInstalled(id, entry, request.release.version, timestamp, record);
       // A checklist older than one already applied (by a later item update) is not applied.
@@ -504,8 +538,9 @@ export class RegistryStore implements InstallationReader {
   }
 
   /**
-   * An Agent server's catalog entry: added when unknown, never changed. It is the tenant's, not
-   * offered by the own release, and the own installation's views do not list it (`added_by`).
+   * An Agent server's catalog entry: the product is added when unknown and never changed; it is the
+   * tenant's, not offered by the own release, and the own installation's views do not list it
+   * (`added_by`). Its versions are that server's own.
    */
   private addCatalog(installation: string, entry: CatalogEntry, release: string, timestamp: string, record: Recorder): void {
     const existing = this.catalogProduct(entry.id);
@@ -516,12 +551,14 @@ export class RegistryStore implements InstallationReader {
         VALUES (?, ?, 'release', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?)`)
         .run(entry.id, installation, entry.kind, entry.displayName, entry.description, entry.links.repository, entry.links.documentation, entry.links.license, entry.links.licenseSpdx, entry.consoleSection, entry.required ? 1 : 0, JSON.stringify(entry.dependencies), entry.kind === 'datastore' ? 0 : 1, timestamp);
     }
-    this.addVersion(entry, release, timestamp, record);
+    // The versions it runs are its own: recorded under its ID, never in the own release's list.
+    this.addVersion(entry, release, timestamp, record, installation);
   }
 
-  private addVersion(entry: CatalogEntry, release: string, timestamp: string, record: Recorder): void {
+  private addVersion(entry: CatalogEntry, release: string, timestamp: string, record: Recorder, scope: string | null = null): void {
     const version = entry.version;
-    const inserted = this.db.prepare('INSERT OR IGNORE INTO catalog_versions VALUES (?, ?, ?, ?, ?, ?, ?)').run(entry.id, version.version, version.image, version.imageDigest, version.storageFormat, release, timestamp);
+    const inserted = this.db.prepare('INSERT OR IGNORE INTO catalog_versions (product_id, version, image, image_digest, storage_format, release_version, recorded_at, added_by) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
+      .run(entry.id, version.version, version.image, version.imageDigest, version.storageFormat, release, timestamp, scope);
     if (inserted.changes) record(`catalog:${entry.id}`, { versionAdded: version.version, imageDigest: version.imageDigest, storageFormat: version.storageFormat, release });
   }
 

@@ -113,7 +113,9 @@ describe('migration 0002 on a populated 1.x database', () => {
       const catalog = db.prepare('SELECT * FROM catalog_products ORDER BY rowid').all() as Array<Record<string, unknown>>;
       assert.deepEqual(catalog.map(({ added_by: _by, ...row }) => row), fixture.rows['catalog_products']);
       assert.ok(catalog.every((row) => row['added_by'] === null));
-      assert.deepEqual(db.prepare('SELECT * FROM catalog_versions ORDER BY rowid').all().map((row) => ({ ...row })), fixture.rows['catalog_versions']);
+      const versions = db.prepare('SELECT * FROM catalog_versions ORDER BY rowid').all() as Array<Record<string, unknown>>;
+      assert.deepEqual(versions.map(({ added_by: _by, ...row }) => row), fixture.rows['catalog_versions']);
+      assert.ok(versions.every((row) => row['added_by'] === null));
       assert.equal(db.prepare("SELECT count(*) AS count FROM sqlite_master WHERE name = 'installation'").get()!['count'], 0);
       assert.equal(db.prepare('PRAGMA integrity_check').get()!['integrity_check'], 'ok');
       assert.deepEqual(db.prepare('PRAGMA foreign_key_check').all(), []);

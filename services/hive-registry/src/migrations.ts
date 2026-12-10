@@ -75,7 +75,8 @@ CREATE TRIGGER history_append_only_delete BEFORE DELETE ON history BEGIN SELECT 
     // installation (self = 1) is the former singleton, unchanged; every other record is an Agent
     // server. Installed products are keyed by installation; history rows of an Agent server carry
     // its ID (NULL is the registry's own installation, so every existing row keeps its meaning).
-    // The catalog stays global. The own installation's ID comes from the singleton, or from the
+    // The catalog stays global; a product or version an Agent server added names it (`added_by`),
+    // and the own installation's views read only its own (NULL). The own installation's ID comes from the singleton, or from the
     // configured installation (temp.registry_migration_context) when it never synced.
     id: '0002_installations',
     sql: `
@@ -99,6 +100,8 @@ CREATE TABLE installations (
   observations_revision INTEGER,
   setup_revision INTEGER,
   sync_digest TEXT,
+  link_epoch INTEGER NOT NULL DEFAULT 0,
+  history_floor INTEGER NOT NULL DEFAULT 0,
   joined_at TEXT,
   last_seen_at TEXT,
   updated_at TEXT NOT NULL,
@@ -129,6 +132,21 @@ DROP TABLE installed_products;
 ALTER TABLE installed_products_scoped RENAME TO installed_products;
 DROP TABLE installation;
 ALTER TABLE catalog_products ADD COLUMN added_by TEXT;
+CREATE TABLE catalog_versions_scoped (
+  product_id TEXT NOT NULL REFERENCES catalog_products(id) ON DELETE CASCADE,
+  version TEXT NOT NULL,
+  image TEXT NOT NULL,
+  image_digest TEXT NOT NULL,
+  storage_format TEXT,
+  release_version TEXT NOT NULL,
+  recorded_at TEXT NOT NULL,
+  added_by TEXT
+) STRICT;
+INSERT INTO catalog_versions_scoped (product_id, version, image, image_digest, storage_format, release_version, recorded_at)
+  SELECT product_id, version, image, image_digest, storage_format, release_version, recorded_at FROM catalog_versions ORDER BY rowid;
+DROP TABLE catalog_versions;
+ALTER TABLE catalog_versions_scoped RENAME TO catalog_versions;
+CREATE UNIQUE INDEX catalog_versions_identity ON catalog_versions (product_id, version, image_digest, COALESCE(added_by, ''));
 ALTER TABLE history ADD COLUMN installation_id TEXT;
 CREATE INDEX history_scope ON history (installation_id, subject, sequence);
 `,

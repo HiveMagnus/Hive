@@ -217,7 +217,7 @@ describe('Hive Registry API', () => {
       assert.equal((await call('POST', '/v1/sync', { token: writeToken, body: syncBody('complete', 'installed') })).status, 200);
       const db = new DatabaseSync(join(data, 'registry.sqlite'));
       try {
-        db.prepare(`INSERT INTO catalog_versions
+        db.prepare(`INSERT INTO catalog_versions (product_id, version, image, image_digest, storage_format, release_version, recorded_at)
           SELECT 'emberpath', '0.1.' || value, ?, ?, 'emberpath-v1', '1.0.0', '2026-01-01T00:00:00Z'
           FROM json_each(?)`).run('registry.example.com/emberpath@' + digest('a'), digest('a'), JSON.stringify(Array.from({ length: 1500 }, (_, n) => n)));
       } finally { db.close(); }
@@ -241,7 +241,7 @@ describe('Hive Registry API', () => {
       assert.equal((await call('POST', '/v1/sync', { token: writeToken, body: syncBody('complete', 'installed') })).status, 200);
       const db = new DatabaseSync(join(data, 'registry.sqlite'));
       try {
-        db.prepare(`INSERT INTO catalog_versions VALUES ('emberpath', '1.0.0', ?, ?, 'emberpath-v1', '0.9.0', '2000-01-01T00:00:00Z')`)
+        db.prepare(`INSERT INTO catalog_versions (product_id, version, image, image_digest, storage_format, release_version, recorded_at) VALUES ('emberpath', '1.0.0', ?, ?, 'emberpath-v1', '0.9.0', '2000-01-01T00:00:00Z')`)
           .run('registry.example.com/emberpath@' + digest('e'), digest('e'));
       } finally { db.close(); }
       const all = (await call('GET', '/v1/products/emberpath', { token: readToken })).body.versions;
@@ -759,7 +759,7 @@ describe('Hive Registry API', () => {
     it('pins the checksum of every applied migration', () => {
       assert.deepEqual(migrations.map((entry) => entry.id), ['0001_initial', '0002_installations']);
       assert.equal(checksum(migrations[0]!.sql), 'bd9c1467c17658c969a821a8d454c101e1390bc7b01a34d964363786364673a6');
-      assert.equal(checksum(migrations[1]!.sql), '82114b4cc92ee297aea3b739001a6b192fe4e23339f18dc8601b418f2b09291d');
+      assert.equal(checksum(migrations[1]!.sql), '1699c4ba0abe3477b1fc38a9f0357ca5d174ee462601afc559b8dfb7a32fc848');
     });
     it('creates the baseline on an empty database with automatic migration off', () => {
       const db = new DatabaseSync(':memory:');

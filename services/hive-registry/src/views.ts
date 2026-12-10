@@ -172,10 +172,14 @@ export function privateInstallation(installation: InstallationRow | undefined, c
   };
 }
 
-/** An Agent server's link as the Ops controller recorded it, and the outbox revisions applied. */
+/**
+ * An Agent server's link as the Ops controller recorded it, and the outbox revisions applied.
+ * `epoch` counts the links: it rises when the server joins again or answers at another origin,
+ * which clears the record and its applied revisions.
+ */
 function linkOf(row: InstallationRow) {
   return {
-    status: row.status, protocol: row.link_protocol, trust: row.trust, backupKey: row.backup_key, joinedAt: row.joined_at, lastSeenAt: row.last_seen_at,
+    status: row.status, protocol: row.link_protocol, epoch: row.link_epoch, trust: row.trust, backupKey: row.backup_key, joinedAt: row.joined_at, lastSeenAt: row.last_seen_at,
     applied: { sync: row.sync_revision, observations: row.observations_revision, setup: row.setup_revision },
   };
 }
