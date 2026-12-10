@@ -6,6 +6,8 @@ All notable changes to this project are documented in this file. The format is b
 
 ## [Unreleased]
 
+- Verifies both native architectures before publishing image-only runtime rebuilds for suite products.
+
 ## [3.25.7] - 2026-12-09
 
 - Rebuilds Hive Registry 1.8.3 with Node 26.15.0 for the December Node.js security fixes.

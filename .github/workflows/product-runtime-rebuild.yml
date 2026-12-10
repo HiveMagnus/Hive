@@ -1,0 +1,185 @@
+name: Rebuild product runtime images
+
+on:
+  workflow_call:
+    inputs:
+      node-version:
+        type: string
+        required: true
+      images:
+        description: JSON array of image names, product versions, Dockerfiles, and optional targets and build arguments
+        type: string
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  plan:
+    runs-on: ubuntu-24.04
+    outputs:
+      images: ${{ steps.plan.outputs.images }}
+      native: ${{ steps.plan.outputs.native }}
+    steps:
+      - id: plan
+        env:
+          IMAGES: ${{ inputs.images }}
+          NODE_RELEASE: ${{ inputs.node-version }}
+        run: |
+          set -euo pipefail
+          [[ "${GITHUB_REPOSITORY_OWNER,,}" == hivemagnus && "$GITHUB_REF" == refs/heads/main ]]
+          [[ "$NODE_RELEASE" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          images=$(jq -ce --arg node "$NODE_RELEASE" '
+            def matches($p): type == "string" and test($p);
+            select(type == "array" and length > 0)
+            | select(all(.[]; type == "object"
+                and (.name | matches("^[a-z][a-z0-9-]+$"))
+                and (.version | matches("^[0-9]+[.][0-9]+[.][0-9]+$"))
+                and (.file | matches("^([a-zA-Z0-9_-]+/)*Dockerfile$"))
+                and ((.target // "") | matches("^[a-zA-Z0-9_-]*$"))
+                and ((.buildArgs // "") | type == "string")
+                and ((.buildMetadata // false) | type == "boolean")))
+            | select((map(.name) | unique | length) == length)
+            | map(. + {tag: (.version + "-node" + $node)})
+          ' <<< "$IMAGES")
+          native=$(jq -c '[.[] as $image | [{arch:"amd64",runner:"ubuntu-24.04"},{arch:"arm64",runner:"ubuntu-24.04-arm"}][] | $image + .]' <<< "$images")
+          printf 'images=%s\nnative=%s\n' "$images" "$native" >> "$GITHUB_OUTPUT"
+
+  native:
+    name: Verify ${{ matrix.name }} on ${{ matrix.arch }}
+    needs: plan
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.plan.outputs.native) }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 45
+    permissions:
+      contents: read
+      packages: write
+    env:
+      IMAGE: ghcr.io/hivemagnus/${{ matrix.name }}
+      ARCH: ${{ matrix.arch }}
+      NODE_RELEASE: ${{ inputs.node-version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+      - name: Read build metadata from the source commit
+        id: metadata
+        if: matrix.buildMetadata == true
+        env:
+          VERSION: ${{ matrix.version }}
+        run: |
+          {
+            echo 'args<<EOF'
+            printf 'VERSION=%s\nREVISION=%s\nCREATED=%s\n' "$VERSION" "$GITHUB_SHA" "$(git log -1 --format=%cI)"
+            echo EOF
+          } >> "$GITHUB_OUTPUT"
+      - id: build
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          file: ${{ matrix.file }}
+          target: ${{ matrix.target }}
+          platforms: linux/${{ matrix.arch }}
+          build-args: ${{ steps.metadata.outputs.args || matrix.buildArgs }}
+          outputs: type=image,name=${{ env.IMAGE }},push-by-digest=true,name-canonical=true,push=true
+          provenance: false
+          labels: |
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+            org.opencontainers.image.revision=${{ github.sha }}
+            org.opencontainers.image.version=${{ matrix.version }}
+            org.opencontainers.image.licenses=Apache-2.0
+      - name: Execute and scan the exact candidate
+        env:
+          DIGEST: ${{ steps.build.outputs.digest }}
+        run: |
+          set -euo pipefail
+          [[ "$DIGEST" =~ ^sha256:[a-f0-9]{64}$ ]]
+          ref="$IMAGE@$DIGEST"
+          docker pull --platform "linux/$ARCH" "$ref"
+          docker run --rm --network none --read-only --user 1000:1000 --cap-drop ALL \
+            --security-opt no-new-privileges:true --entrypoint node "$ref" -e '
+              const assert = require("node:assert/strict");
+              const { DatabaseSync } = require("node:sqlite");
+              assert.equal(process.version, "v" + process.argv[1]);
+              assert.equal(process.arch, process.argv[2] === "amd64" ? "x64" : "arm64");
+              const db = new DatabaseSync(":memory:");
+              db.exec("CREATE TABLE proof (value TEXT)");
+              db.prepare("INSERT INTO proof VALUES (?)").run("synthetic");
+              assert.equal(db.prepare("SELECT value FROM proof").get().value, "synthetic");
+              db.close();
+              console.log(JSON.stringify({ node: process.version, arch: process.arch }));
+            ' "$NODE_RELEASE" "$ARCH"
+          docker run --rm -v /var/run/docker.sock:/var/run/docker.sock \
+            aquasec/trivy@sha256:be1190afcb28352bfddc4ddeb71470835d16462af68d310f9f4bca710961a41e image \
+            --image-src docker --platform "linux/$ARCH" --scanners vuln --severity HIGH,CRITICAL --exit-code 1 "$ref"
+          printf '%s\n' "$DIGEST" > "$ARCH.digest"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: digest-${{ matrix.name }}-${{ matrix.arch }}
+          path: ${{ matrix.arch }}.digest
+          if-no-files-found: error
+
+  publish:
+    name: Publish ${{ matrix.name }}
+    needs: [plan, native]
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.plan.outputs.images) }}
+    permissions:
+      contents: read
+      packages: write
+      attestations: write
+      id-token: write
+    env:
+      IMAGE: ghcr.io/hivemagnus/${{ matrix.name }}
+      TAG: ${{ matrix.tag }}
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: digest-${{ matrix.name }}-*
+          merge-multiple: true
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+      - name: Tag the verified images
+        id: index
+        run: |
+          set -euo pipefail
+          amd64=$(cat amd64.digest)
+          arm64=$(cat arm64.digest)
+          [[ "$amd64" =~ ^sha256:[a-f0-9]{64}$ && "$arm64" =~ ^sha256:[a-f0-9]{64}$ && "$amd64" != "$arm64" ]]
+          if existing=$(docker buildx imagetools inspect "$IMAGE:$TAG" 2>&1); then
+            echo "::error::Refusing to overwrite $IMAGE:$TAG"
+            exit 1
+          elif [[ "$existing" != *'not found'* ]]; then
+            printf '%s\n' "$existing" >&2
+            exit 1
+          fi
+          docker buildx imagetools create --tag "$IMAGE:$TAG" "$IMAGE@$amd64" "$IMAGE@$arm64"
+          descriptor=$(docker buildx imagetools inspect "$IMAGE:$TAG" --format '{{json .Manifest}}')
+          jq -e --arg amd "$amd64" --arg arm "$arm64" '
+            [.manifests[] | select(.platform.os == "linux") | [.platform.architecture, .digest]]
+            | sort == [["amd64", $amd], ["arm64", $arm]]
+          ' <<< "$descriptor" >/dev/null
+          digest=$(jq -er '.digest | select(test("^sha256:[a-f0-9]{64}$"))' <<< "$descriptor")
+          printf 'digest=%s\n' "$digest" >> "$GITHUB_OUTPUT"
+          printf '%s:%s@%s\n' "$IMAGE" "$TAG" "$digest" >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-name: ${{ env.IMAGE }}
+          subject-digest: ${{ steps.index.outputs.digest }}
+          push-to-registry: true
