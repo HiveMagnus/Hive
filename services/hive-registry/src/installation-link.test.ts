@@ -39,7 +39,7 @@ test('an Agent join pins Ops TLS, preserves its private credentials on retry, an
       else send(401, {});
       return;
     }
-    const headers = readLinkRequestHeaders(new Headers(Object.entries(req.headers).flatMap(([key, value]) =>
+    const headers = readLinkRequestHeaders(new Headers(Object.entries(req.headers).flatMap<[string, string]>(([key, value]) =>
       value === undefined ? [] : [[key, Array.isArray(value) ? value.join(',') : value]])));
     const link = registered.at(-1);
     if (req.url !== '/api/oathweave/installations/self' || !headers.ok || !link ||
