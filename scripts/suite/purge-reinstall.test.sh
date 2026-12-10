@@ -42,7 +42,7 @@ stub docker 'case "$*" in *" ps "*) printf "[]\n";; esac; exit 0'
 stub npm 'case "$1" in
   pack) spec=${@: -1}; name=magnus-agent; [[ "$spec" != @hivemagnus/ardent@* ]] || name=ardent; cp "'"$temporary"'/fixtures/$name.tgz" "$name.tgz"; echo "$name.tgz";;
   ci) exit 0;; *) exit 97;; esac'
-stub node 'if [[ "$1" == --version ]]; then echo v24.22.3; exit; fi
+stub node 'if [[ "$1" == --version ]]; then echo v24.24.0; exit; fi
 case "$2" in
   --help) echo "Usage:";;
   check) [[ -f "$4" ]];;
