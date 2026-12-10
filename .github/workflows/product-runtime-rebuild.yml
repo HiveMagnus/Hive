@@ -10,6 +10,10 @@ on:
         description: JSON array of image names, product versions, Dockerfiles, and optional targets and build arguments
         type: string
         required: true
+      only-image:
+        description: Rebuild one image from the configured list
+        type: string
+        default: ''
 
 permissions:
   contents: read
@@ -25,11 +29,12 @@ jobs:
         env:
           IMAGES: ${{ inputs.images }}
           NODE_RELEASE: ${{ inputs.node-version }}
+          ONLY_IMAGE: ${{ inputs.only-image }}
         run: |
           set -euo pipefail
           [[ "${GITHUB_REPOSITORY_OWNER,,}" == hivemagnus && "$GITHUB_REF" == refs/heads/main ]]
           [[ "$NODE_RELEASE" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
-          images=$(jq -ce --arg node "$NODE_RELEASE" '
+          images=$(jq -ce --arg node "$NODE_RELEASE" --arg only "$ONLY_IMAGE" '
             def matches($p): type == "string" and test($p);
             select(type == "array" and length > 0)
             | select(all(.[]; type == "object"
@@ -40,6 +45,8 @@ jobs:
                 and ((.buildArgs // "") | type == "string")
                 and ((.buildMetadata // false) | type == "boolean")))
             | select((map(.name) | unique | length) == length)
+            | map(select($only == "" or .name == $only))
+            | select(length > 0)
             | map(. + {tag: (.version + "-node" + $node)})
           ' <<< "$IMAGES")
           native=$(jq -c '[.[] as $image | [{arch:"amd64",runner:"ubuntu-24.04"},{arch:"arm64",runner:"ubuntu-24.04-arm"}][] | $image + .]' <<< "$images")
@@ -147,8 +154,10 @@ jobs:
     steps:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          pattern: digest-${{ matrix.name }}-*
-          merge-multiple: true
+          name: digest-${{ matrix.name }}-amd64
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: digest-${{ matrix.name }}-arm64
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
       - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
