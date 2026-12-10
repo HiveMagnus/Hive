@@ -478,3 +478,78 @@ export function addFullComponents(manifest, { images, user }) {
   manifest.profiles.full = Object.keys(manifest.components).filter((name) => !['magnus-gateway', 'cindertrace-collector'].includes(name) && !name.startsWith('embermend') && !OPTIONAL_PRODUCTS.includes(name)).sort();
   return manifest;
 }
+
+// Suite 4 installs one Ops server per tenant and the Agent servers joined to it, each from its own
+// signed manifest of the same release. A component belongs to the kinds
+// listed here; ingress and HiveXUI are in both. `core` is what every installation of the kind
+// runs. For Ops, `optional` is offered and never selected by a profile; for Agents, `full` is
+// what the full profile adds.
+export const RELEASE_KINDS = Object.freeze(['ops', 'agents']);
+export const KIND_COMPONENTS = Object.freeze({
+  ops: Object.freeze({
+    core: Object.freeze(['ingress', 'hivexui', 'hive-registry', 'oathweave', 'oathweave-redis', 'magnus', 'magnus-postgres', 'magnus-redis']),
+    optional: Object.freeze(['magnus-gateway', 'cindertrace', 'cindertrace-collector', 'cindertrace-postgres', 'cindertrace-redis', 'embermend', 'embermend-worker', 'embermend-postgres', 'ardentstudio']),
+  }),
+  agents: Object.freeze({
+    core: Object.freeze(['ingress', 'hivexui', 'emberpath', 'hivemem', 'hivemem-qdrant', 'hiveskills']),
+    full: Object.freeze(['chattermost', 'chattermost-postgres', 'emberfold']),
+  }),
+});
+// Offered only when the release inputs name their image (OPTIONAL_PRODUCTS).
+const KIND_ABSENT_ALLOWED = Object.freeze(['ardentstudio', 'embermend', 'embermend-worker', 'embermend-postgres']);
+export function kindComponentNames(kind) {
+  if (!Object.hasOwn(KIND_COMPONENTS, kind)) throw new Error('Unknown release kind ' + kind);
+  return Object.values(KIND_COMPONENTS[kind]).flat();
+}
+
+// The first suite release built as two manifests. Earlier releases have one, without a kind.
+export const KIND_RELEASES_SINCE = '4.0.0';
+// The link between an Agent server and its Ops server: the protocol this release speaks and
+// the protocols it accepts from the other side.
+export function checkReleaseLink(link) {
+  const whole = (value) => Number.isSafeInteger(value) && value >= 1 && value <= 65535;
+  if (!link || typeof link !== 'object' || Array.isArray(link) || Object.keys(link).sort().join() !== 'accepts,protocol') throw new Error('link is {protocol, accepts}');
+  if (!whole(link.protocol)) throw new Error('link.protocol is a whole number from 1 to 65535');
+  if (!Array.isArray(link.accepts) || link.accepts.length === 0 || link.accepts.length > 16 || !link.accepts.every(whole)) throw new Error('link.accepts lists 1 to 16 link protocols');
+  if (link.accepts.some((value, index) => index > 0 && value <= link.accepts[index - 1])) throw new Error('link.accepts is ascending without repeats');
+  if (!link.accepts.includes(link.protocol)) throw new Error('link.accepts includes link.protocol');
+  return { protocol: link.protocol, accepts: [...link.accepts] };
+}
+// The oldest suite release an installation upgrades or converts from.
+export function checkReleaseUpgrade(upgrade, version) {
+  if (!upgrade || typeof upgrade !== 'object' || Array.isArray(upgrade) || Object.keys(upgrade).join() !== 'minSuiteFrom') throw new Error('upgrade is {minSuiteFrom}');
+  if (typeof upgrade.minSuiteFrom !== 'string' || !/^\d+\.\d+\.\d+$/.test(upgrade.minSuiteFrom)) throw new Error('upgrade.minSuiteFrom is an exact X.Y.Z');
+  if (compareVersions(upgrade.minSuiteFrom, version) >= 0) throw new Error('upgrade.minSuiteFrom is older than the release');
+  return { minSuiteFrom: upgrade.minSuiteFrom };
+}
+
+// The manifest of one kind, from the complete manifest of the release: that kind's components
+// with their contracts unchanged, the private networks they use, and its profiles. Both kinds
+// carry the same controller digest, link and upgrade floor. Every component of the release
+// belongs to a kind, so a new one cannot be left out of both without a decision here.
+export function kindRelease(manifest, kind, { link, upgrade }) {
+  const sets = KIND_COMPONENTS[kind] ?? (() => { throw new Error('Unknown release kind ' + kind); })();
+  const assigned = new Set(RELEASE_KINDS.flatMap(kindComponentNames));
+  for (const name of Object.keys(manifest.components)) if (!assigned.has(name)) throw new Error(name + ' belongs to no release kind (KIND_COMPONENTS)');
+  for (const name of kindComponentNames(kind)) {
+    if (!manifest.components[name] && !(kind === 'ops' && KIND_ABSENT_ALLOWED.includes(name))) throw new Error('The release has no ' + name + ' for kind ' + kind);
+  }
+  const names = kindComponentNames(kind).filter((name) => manifest.components[name]).sort();
+  const components = Object.fromEntries(names.map((name) => [name, manifest.components[name]]));
+  for (const [name, component] of Object.entries(components)) {
+    for (const dependency of [...(component.requiresLocal ?? []), ...Object.keys(component.service.depends_on ?? {})]) {
+      if (!components[dependency]) throw new Error(`${name} needs ${dependency}, which kind ${kind} does not have`);
+    }
+  }
+  const used = new Set(Object.values(components).flatMap((component) => {
+    const networks = component.service.networks ?? [];
+    return Array.isArray(networks) ? networks : Object.keys(networks);
+  }));
+  const networks = Object.fromEntries(Object.entries(manifest.networks).filter(([name]) => used.has(name)));
+  const core = [...sets.core].sort();
+  // Ops has one profile: its optional components are added one by one. `full` stays, equal to
+  // `core`, because the controller requires both lists.
+  const profiles = { core, full: kind === 'agents' ? [...sets.core, ...sets.full].sort() : [...core] };
+  const { schema, version, controllerSHA256, withdrawn } = manifest;
+  return { schema, version, kind, profiles, networks, components, controllerSHA256, link: { protocol: link.protocol, accepts: [...link.accepts] }, upgrade: { ...upgrade }, ...(withdrawn ? { withdrawn } : {}) };
+}

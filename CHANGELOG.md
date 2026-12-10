@@ -8,6 +8,16 @@ All notable changes to this project are documented in this file. The format is b
 
 - Documents the planned Hive 4 design, an Ops server with joined Agent servers, in
   [docs/HIVE_V4_ARCHITECTURE.md](docs/HIVE_V4_ARCHITECTURE.md). No behaviour change.
+- Groundwork for Hive 4, which installs an Ops server and Agent servers separately. Nothing changes
+  for a suite 3 installation or release.
+  - The installation file accepts `kind` (`ops` or `agents`), `tenant` and, for an Agent server,
+    the `ops` link block. A file without `kind` is a suite 3 installation, as before. The
+    controller checks the new keys and installs an installation only from the manifest of its
+    kind; it does not yet plan or install an Agent server.
+  - From suite 4.0.0 the manifest builder writes two manifests from one inputs file: the Ops
+    manifest `releases/X.Y.Z.json` and the Agents manifest `releases/agents/X.Y.Z.json`, each with
+    `kind`, `link` and `upgrade.minSuiteFrom` and the same controller digest. Both are signed, and
+    `--check` and `check-suite-release.sh` check both.
 
 ## [3.25.9] - 2026-12-10
 

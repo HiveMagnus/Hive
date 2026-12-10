@@ -278,6 +278,29 @@ bash "$TEST_ROOT/hive.sh" rollback --release 2.0.4 --manifest synthetic.json 2>/
 [[ $(cat "$TEST_RESULT") == local ]] || fail 'A custom manifest for a warned release did not run locally'
 bash "$TEST_ROOT/hive.sh" backup --release 2.0.5 2>/dev/null
 [[ $(cat "$TEST_RESULT") == local ]] || fail 'A withdrawal stopped a command on the installed release'
+# A suite 4 release keeps its Agents manifest in releases/agents/. A launcher takes its newest
+# signed release, its withdrawn list and the latest floor from releases/ itself only, so a signed
+# Agents manifest there, of a newer release, changes none of them.
+mkdir "$TEST_ROOT/releases/agents"
+jq -n '{schema:1,version:"2.0.200",kind:"agents",withdrawn:[{version:"2.0.4",action:"refuse",reason:"Agents only"},{version:"2.0.6",action:"refuse",reason:"Agents only"}]}' > "$TEST_ROOT/releases/agents/2.0.200.json"
+openssl pkeyutl -sign -inkey "$temporary/key" -rawin -in "$TEST_ROOT/releases/agents/2.0.200.json" -out "$TEST_ROOT/releases/agents/2.0.200.json.sig"
+newest=$(HIVE_ROOT=$TEST_ROOT bash -c 'source "$HIVE_ROOT/scripts/suite/release-launcher.sh"; hive_release_newest_signed')
+[[ $newest == "$TEST_ROOT/releases/2.0.99.json" ]] || fail "The newest signed release became $newest"
+bash "$TEST_ROOT/hive.sh" rollback --release 2.0.4 2> "$temporary/error" || fail 'An Agents manifest withdrew a release'
+grep -q 'warning: release 2.0.4 was withdrawn: Synthetic warning' "$temporary/error" || fail 'The withdrawn list was not read from the newest release manifest'
+bash "$TEST_ROOT/hive.sh" backup --release 2.0.6 2> "$temporary/error" || fail 'An Agents manifest stopped a command'
+if grep -q 'withdrawn' "$temporary/error"; then fail 'An Agents manifest withdrew a release the newest release manifest does not list'; fi
+reject bash "$TEST_ROOT/hive.sh" install --release 2.0.5
+grep -q 'Release 2.0.5 was withdrawn: Synthetic defect' "$temporary/error" || fail 'The release manifest no longer withdrew 2.0.5'
+# The same holds when the Agents manifest is the only signed manifest in the checkout: it is no
+# release, so it withdraws nothing and sets no floor for latest.
+rm -f -- "$TEST_ROOT/releases/2.0.99.json" "$TEST_ROOT/releases/2.0.99.json.sig"
+newest=$(HIVE_ROOT=$TEST_ROOT bash -c 'source "$HIVE_ROOT/scripts/suite/release-launcher.sh"; hive_release_newest_signed')
+[[ -z $newest ]] || fail "An Agents manifest was taken for the newest signed release: $newest"
+printf '%s\n' '{"draft":false,"prerelease":false,"tag_name":"v2.0.5"}' > "$TEST_API"
+bash "$TEST_ROOT/hive.sh" --release latest 2> "$temporary/error" || { cat "$temporary/error" >&2; fail 'An Agents manifest raised the latest floor or withdrew the latest release'; }
+jq -e '.args==["--release","2.0.5"]' "$TEST_RESULT" >/dev/null || fail 'The latest release did not run beside an Agents manifest'
+rm -rf -- "$TEST_ROOT/releases/agents"
 rm -f -- "$TEST_ROOT/releases/2.0.99.json" "$TEST_ROOT/releases/2.0.99.json.sig" "$TEST_ROOT/releases/2.0.100.json" "$TEST_ROOT/releases/2.0.100.json.sig"
 # Without --release, a command for an installation that another controller installed runs in
 # that recorded controller (through the hive command's checks) when this checkout cannot serve
@@ -305,4 +328,4 @@ rm -rf -- "$XDG_STATE_HOME"
 unset XDG_STATE_HOME
 # The repository's own rotation history is a valid chain ending at trust/publisher.pub.
 bash "$ROOT/scripts/release/publisher-key-rotation.sh" check >/dev/null || fail 'The repository publisher key rotation history is invalid'
-printf 'Passed: latest and explicit versions, exact forwarding, offline reuse, stdin, exit status, signed checkouts, publisher key rotation, withdrawn releases, the latest floor, the hand-off to the controller that installed an installation, and fail-closed resolution.\n'
+printf 'Passed: latest and explicit versions, exact forwarding, offline reuse, stdin, exit status, signed checkouts, publisher key rotation, withdrawn releases, the latest floor, an ignored releases/agents directory, the hand-off to the controller that installed an installation, and fail-closed resolution.\n'

@@ -18,14 +18,23 @@
 // manifest (releases/X.Y.Z.reviewed-extensions.json) and pins its SHA-256 and version in the
 // manifest at components.magnus.reviewedExtensions. --check reads that list instead of writing it.
 //
-// Signing is a separate, offline step for both files (see docs/RELEASING.md).
+// From suite 4.0.0 the inputs carry "link" ({protocol, accepts}) and "upgrade" ({minSuiteFrom}),
+// and one release is two manifests built from the same inputs and pinned digests:
+// releases/X.Y.Z.json for the Ops server and releases/agents/X.Y.Z.json for Agent servers (with
+// --output FILE, agents/ beside FILE). Each has "kind", the components and profiles of that kind
+// (KIND_COMPONENTS in release-contracts.mjs), and the same controllerSHA256, link and upgrade.
+// The Agents manifest is in a directory of its own because suite 3 launchers take every
+// releases/X.Y.Z*.json for a release. --check checks both. Inputs without "link" build the one
+// manifest of a suite 3 release, unchanged.
+//
+// Signing is a separate, offline step for every file written (see docs/RELEASING.md).
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { dirname, join, resolve } from 'node:path';
+import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { basename, dirname, join, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
-import { addFullComponents, coreRelease, CORE_PRODUCTS, DATASTORE_IMAGES, DATASTORE_VERSIONS, FULL_PRODUCTS, OPTIONAL_PRODUCTS, datastoreProfileReferences, datastoreProfileComponent, assertDatastoreProfileCurrent, applyDatastoreProfile, applyStorageRecovery, applyProductFormats, applyProductInitializations, applyMagnusUpgradeContract } from '../suite/release-contracts.mjs';
+import { addFullComponents, coreRelease, CORE_PRODUCTS, DATASTORE_IMAGES, DATASTORE_VERSIONS, FULL_PRODUCTS, OPTIONAL_PRODUCTS, datastoreProfileReferences, datastoreProfileComponent, assertDatastoreProfileCurrent, applyDatastoreProfile, applyStorageRecovery, applyProductFormats, applyProductInitializations, applyMagnusUpgradeContract, KIND_RELEASES_SINCE, checkReleaseLink, checkReleaseUpgrade, kindRelease } from '../suite/release-contracts.mjs';
 import { applySuiteCatalog, compareVersions } from '../suite/suite-catalog.mjs';
 
 const root = resolve(import.meta.dirname, '../..');
@@ -38,6 +47,15 @@ const inputs = JSON.parse(readFileSync(inputsFile, 'utf8'));
 assert.equal(inputs.schema, 1, 'Unsupported inputs schema');
 assert.equal(inputs.version, version, 'Inputs describe a different suite version');
 assert.match(inputs.user, /^[1-9][0-9]*:[1-9][0-9]*$/, 'Inputs need a non-root service owner uid:gid');
+// Two manifests, one per installation kind, when the inputs describe the link between them.
+const kinds = inputs.link !== undefined || inputs.upgrade !== undefined;
+let link, upgrade;
+if (kinds) {
+  assert(compareVersions(version, KIND_RELEASES_SINCE) >= 0, `link and upgrade describe a release of two kinds, from suite ${KIND_RELEASES_SINCE}`);
+  link = checkReleaseLink(inputs.link);
+  upgrade = checkReleaseUpgrade(inputs.upgrade, version);
+}
+const agentsManifestFile = join(dirname(manifestFile), 'agents', basename(manifestFile));
 const products = inputs.products;
 assert.deepEqual(Object.keys(products).filter((name) => !OPTIONAL_PRODUCTS.includes(name)).sort(), [...CORE_PRODUCTS, ...FULL_PRODUCTS].sort(), 'Inputs must name exactly the suite product images, and optionally ' + OPTIONAL_PRODUCTS.join(', '));
 for (const [name, product] of Object.entries(products)) {
@@ -131,6 +149,12 @@ let pinned;
 if (args.check) {
   assert(existsSync(manifestFile), 'Nothing to check: ' + manifestFile);
   const current = JSON.parse(readFileSync(manifestFile, 'utf8'));
+  if (kinds) {
+    assert(existsSync(agentsManifestFile), 'Nothing to check: ' + agentsManifestFile);
+    // Each pinned digest is read from the kind that has the component; rebuilding both manifests
+    // from them refuses a component the two pin differently.
+    current.components = { ...JSON.parse(readFileSync(agentsManifestFile, 'utf8')).components, ...current.components };
+  }
   pinned = Object.fromEntries(Object.entries(references).map(([name, product]) => {
     const component = name === 'chat-migrator' ? current.components.chattermost?.initialization : current.components[name.startsWith('datastore:') ? datastoreProfileComponent(name) : name];
     assert(component?.image, name + ': missing from the manifest');
@@ -241,14 +265,24 @@ if (inputs.reviewedExtensions !== undefined) {
   manifest.components.magnus.reviewedExtensions = { version: list.version, sha256: sha256(listBytes) };
 }
 applySuiteCatalog(manifest);
-const document = JSON.stringify(manifest, null, 2) + '\n';
+const serialize = (value) => JSON.stringify(value, null, 2) + '\n';
+const document = serialize(kinds ? kindRelease(manifest, 'ops', { link, upgrade }) : manifest);
+const agentsDocument = kinds ? serialize(kindRelease(manifest, 'agents', { link, upgrade })) : undefined;
 
 if (args.check) {
   assert.equal(readFileSync(manifestFile, 'utf8'), document, manifestFile + ' differs from the reviewed contracts and its pinned digests');
-  console.log(`releases/${version}.json matches the reviewed contracts (controller ${controllerSHA256})`);
+  if (kinds) assert.equal(readFileSync(agentsManifestFile, 'utf8'), agentsDocument, agentsManifestFile + ' differs from the reviewed contracts and its pinned digests');
+  console.log(kinds
+    ? `releases/${version}.json (ops) and releases/agents/${version}.json (agents) match the reviewed contracts (controller ${controllerSHA256})`
+    : `releases/${version}.json matches the reviewed contracts (controller ${controllerSHA256})`);
 } else {
   writeFileSync(manifestFile, document);
   console.log(`Wrote ${manifestFile} (controller ${controllerSHA256})`);
+  if (kinds) {
+    mkdirSync(dirname(agentsManifestFile), { recursive: true });
+    writeFileSync(agentsManifestFile, agentsDocument);
+    console.log(`Wrote ${agentsManifestFile} (kind agents; ${manifestFile} is kind ops); sign both`);
+  }
   if (listBytes) {
     if (!existsSync(listFile) || !readFileSync(listFile).equals(listBytes)) writeFileSync(listFile, listBytes);
     console.log(`Wrote ${listFile} (reviewed-extension list ${manifest.components.magnus.reviewedExtensions.version}, sha256 ${manifest.components.magnus.reviewedExtensions.sha256}); sign it as well as the manifest`);

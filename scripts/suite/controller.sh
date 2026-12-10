@@ -733,7 +733,7 @@ hive_validate() {
   jq -e '
     def id: type=="string" and test("^[a-z][a-z0-9-]{0,47}$");
     def path: type=="string" and startswith("/") and test("^/[A-Za-z0-9_./-]+$") and (split("/") | all(. != ".."));
-    (keys-["schema","installation","release","configurationRevision","profile","origin","hosts","components","console","bootstrap","agents","inference","skillsDeployment","nativeMigration","external","retention","containerLogs","containerLimits"]|length==0) and
+    (keys-["schema","installation","kind","tenant","ops","release","configurationRevision","profile","origin","hosts","components","console","bootstrap","agents","inference","skillsDeployment","nativeMigration","external","retention","containerLogs","containerLimits"]|length==0) and
     ((.configurationRevision // "1")|type=="string" and test("^[A-Za-z0-9][A-Za-z0-9._-]{0,95}$")) and
     .schema==1 and (.installation|id) and (.profile|IN("core","full","custom")) and
     (.origin|type=="string" and test("^https://[A-Za-z0-9.-]+(:[0-9]+)?$")) and
@@ -752,6 +752,22 @@ hive_validate() {
       ((.value.configDirectory // "/dev/null")|path))) and
     (.agents|type=="array") and (.inference|type=="array")
   ' "$HIVE_CONFIG" >/dev/null || hive_die 'Invalid installation configuration'
+  # Suite 4 installation kinds. Without "kind" the file describes a suite 3 installation.
+  if jq -e 'has("kind") or has("tenant") or has("ops")' "$HIVE_CONFIG" >/dev/null; then
+    jq -e '
+      def id: type=="string" and test("^[a-z][a-z0-9-]{0,47}$");
+      def path: type=="string" and test("^/[A-Za-z0-9_./-]+$") and (split("/")|all(.!=".."));
+      (.kind|IN("ops","agents")) and
+      (if has("tenant") then .tenant|id else true end) and
+      (if has("ops") then .kind=="agents" and (.ops|type=="object" and
+        (keys-["url","installation","agentServerId","linkProtocol","caFile"]|length==0) and
+        (.url|type=="string" and length<=262 and test("^https://[A-Za-z0-9.-]+(:[0-9]{1,5})?$")) and
+        (.installation|id) and
+        (if has("agentServerId") then .agentServerId|id else true end) and
+        (.linkProtocol|type=="number" and floor==. and .>=1 and .<=65535) and
+        (if has("caFile") then .caFile|path else true end)) else true end)
+    ' "$HIVE_CONFIG" >/dev/null || hive_die 'kind is "ops" or "agents" (suite 4), and tenant and ops need it. ops, for kind "agents" only, is {"url":"https://HOST[:PORT]","installation":ID,"linkProtocol":N} with an optional agentServerId and caFile. See examples/installation.schema.json'
+  fi
   if jq -e 'has("containerLogs")' "$HIVE_CONFIG" >/dev/null; then
     jq -e '
       .containerLogs|type=="object" and (keys-["maxSize","maxFiles"]|length==0) and
@@ -889,6 +905,10 @@ hive_manifest() {
   if jq -e '.components.embermend!=null' "$HIVE_CONFIG" >/dev/null; then
     jq -e '.components.magnus.version as $v | ($v|type=="string" and test("^[0-9]+\\.[0-9]+\\.[0-9]+$")) and (($v|split(".")|map(tonumber)) >= [2,5,0]) and .components.magnus.embermendProtocol==1 and .components.embermend.image==.components["embermend-worker"].image' "$HIVE_MANIFEST" >/dev/null || hive_die 'Embermend needs a compatible Magnus release declaring embermendProtocol 1 and matching API/worker images'
   fi
+  # An installation of a kind (suite 4) installs only from the signed manifest of that kind, and
+  # an installation without one only from a manifest without one.
+  jq -e --slurpfile config "$HIVE_CONFIG" '(.kind // null)==($config[0].kind // null)' "$HIVE_MANIFEST" >/dev/null ||
+    hive_die "The release manifest is for $(jq -r 'if .kind then "kind "+(.kind|tostring) else "an installation without a kind (suite 3)" end' "$HIVE_MANIFEST") and the installation file says $(jq -r 'if .kind then "kind "+(.kind|tostring) else "no kind" end' "$HIVE_CONFIG"); use the manifest of the installation's kind"
   # Reject hidden privileged mounts and unsupported release/config mismatches.
   jq -e --slurpfile config "$HIVE_CONFIG" '
     . as $r | $config[0] as $c |

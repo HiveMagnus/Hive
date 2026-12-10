@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { applySuiteCatalog, catalogFor, checkCapabilities, checkServiceCapabilities, compareVersions, suiteCatalog } from './suite-catalog.mjs';
-import { assertDatastoreProfileCurrent } from './release-contracts.mjs';
+import { addFullComponents, assertDatastoreProfileCurrent, checkReleaseLink, checkReleaseUpgrade, coreRelease, CORE_PRODUCTS, FULL_PRODUCTS, OPTIONAL_PRODUCTS, KIND_COMPONENTS, RELEASE_KINDS, kindComponentNames, kindRelease } from './release-contracts.mjs';
 
 const withSince = (name, since, run) => {
   const capability = suiteCatalog[name].capabilities['events.v1'];
@@ -228,4 +228,88 @@ test('versions compare numerically, part by part', () => {
   assert.doesNotThrow(() => assertDatastoreProfileCurrent('3.25.4', 'runtime-2026-12-openssl404'));
   assert.throws(() => assertDatastoreProfileCurrent('3.25.5', 'runtime-2026-12-openssl404'), /superseded/);
   assert.doesNotThrow(() => assertDatastoreProfileCurrent('9.9.9', 'runtime-2026-12-wolfi'));
+});
+
+// Suite 4: the components of one release, divided between the Ops and the Agents manifest.
+const wholeRelease = (extra = {}) => {
+  const images = Object.fromEntries([...CORE_PRODUCTS, ...FULL_PRODUCTS, ...OPTIONAL_PRODUCTS].map((name) => [name, `ghcr.io/example/${name}@sha256:${'a'.repeat(64)}`]));
+  const manifest = addFullComponents(coreRelease({ version: '4.0.0', images, user: '1000:1000' }), { images, user: '1000:1000' });
+  return applySuiteCatalog({ ...manifest, controllerSHA256: 'c'.repeat(64), ...extra });
+};
+const kindOptions = { link: { protocol: 1, accepts: [1] }, upgrade: { minSuiteFrom: '3.26.0' } };
+
+test('every catalog product belongs to a release kind, and only the console to both', () => {
+  assert.deepEqual(RELEASE_KINDS, ['ops', 'agents']);
+  const ops = kindComponentNames('ops'), agents = kindComponentNames('agents');
+  assert.deepEqual([...new Set([...ops, ...agents])].sort(), Object.keys(suiteCatalog).sort());
+  assert.deepEqual(ops.filter((name) => agents.includes(name)).sort(), ['hivexui', 'ingress']);
+  for (const names of [ops, agents]) assert.equal(new Set(names).size, names.length);
+  // Identity, the Registry and Magnus are on Ops only; models, memory, skills and chat on Agent servers only.
+  for (const name of ['oathweave', 'oathweave-redis', 'hive-registry', 'magnus', 'magnus-gateway', 'cindertrace', 'cindertrace-collector', 'embermend', 'ardentstudio']) assert.equal(agents.includes(name), false, name);
+  for (const name of ['emberpath', 'hivemem', 'hivemem-qdrant', 'hiveskills', 'chattermost', 'emberfold']) assert.equal(ops.includes(name), false, name);
+  assert.deepEqual([...KIND_COMPONENTS.ops.core].sort(), ['hive-registry', 'hivexui', 'ingress', 'magnus', 'magnus-postgres', 'magnus-redis', 'oathweave', 'oathweave-redis']);
+  assert.deepEqual([...KIND_COMPONENTS.agents.core].sort(), ['emberpath', 'hivemem', 'hivemem-qdrant', 'hiveskills', 'hivexui', 'ingress']);
+  assert.deepEqual([...KIND_COMPONENTS.agents.full].sort(), ['chattermost', 'chattermost-postgres', 'emberfold']);
+  assert.throws(() => kindComponentNames('suite'), /Unknown release kind/);
+});
+
+test('a kind manifest carries its components unchanged, with their catalog entries and networks', () => {
+  const whole = wholeRelease({ withdrawn: [{ version: '3.99.0', action: 'warn', reason: 'Synthetic' }] });
+  const ops = kindRelease(whole, 'ops', kindOptions), agents = kindRelease(whole, 'agents', kindOptions);
+  assert.deepEqual(Object.keys(ops), ['schema', 'version', 'kind', 'profiles', 'networks', 'components', 'controllerSHA256', 'link', 'upgrade', 'withdrawn']);
+  assert.deepEqual(Object.keys({ ...ops.components, ...agents.components }).sort(), Object.keys(whole.components).sort());
+  for (const manifest of [ops, agents]) {
+    assert.equal(manifest.controllerSHA256, whole.controllerSHA256);
+    assert.deepEqual(manifest.link, kindOptions.link);
+    assert.deepEqual(manifest.upgrade, kindOptions.upgrade);
+    assert.deepEqual(manifest.withdrawn, whole.withdrawn);
+    for (const [name, component] of Object.entries(manifest.components)) {
+      assert.deepEqual(component, whole.components[name], name);
+      assert.deepEqual(component.catalog, catalogFor(name, component.version), name);
+      // What a component needs on its own host is in the same manifest.
+      for (const dependency of component.requiresLocal ?? []) assert.ok(manifest.components[dependency], `${name} needs ${dependency}`);
+    }
+    for (const profile of Object.values(manifest.profiles)) for (const name of profile) assert.ok(manifest.components[name], name);
+  }
+  assert.equal(ops.kind, 'ops');
+  assert.equal(agents.kind, 'agents');
+  assert.deepEqual(ops.profiles.full, ops.profiles.core);
+  for (const name of KIND_COMPONENTS.ops.optional) assert.equal(ops.profiles.core.includes(name), false, name);
+  assert.deepEqual(agents.profiles.full, Object.keys(agents.components).sort());
+  assert.deepEqual(Object.keys(ops.networks).sort(), ['cindertrace-data', 'embermend-data', 'identity-data', 'magnus-data']);
+  assert.deepEqual(Object.keys(agents.networks).sort(), ['chattermost-data', 'memory-data']);
+  // The complete manifest is not changed, and nothing of a kind is shared with the input lists.
+  assert.equal('kind' in whole, false);
+  ops.link.accepts.push(2);
+  assert.deepEqual(kindOptions.link.accepts, [1]);
+});
+
+test('a component outside every kind, or a kind without one of its components, is refused', () => {
+  const whole = wholeRelease();
+  whole.components['new-product'] = structuredClone(whole.components.emberfold);
+  assert.throws(() => kindRelease(whole, 'ops', kindOptions), /new-product belongs to no release kind/);
+  const missing = wholeRelease();
+  delete missing.components.emberfold;
+  assert.throws(() => kindRelease(missing, 'agents', kindOptions), /no emberfold for kind agents/);
+  assert.doesNotThrow(() => kindRelease(missing, 'ops', kindOptions));
+  // The optional Ops products may be absent; a dependency in the other kind may not.
+  const plain = wholeRelease();
+  for (const name of ['ardentstudio', 'embermend', 'embermend-worker', 'embermend-postgres']) delete plain.components[name];
+  assert.deepEqual(Object.keys(kindRelease(plain, 'ops', kindOptions).networks).sort(), ['cindertrace-data', 'identity-data', 'magnus-data']);
+  const crossed = wholeRelease();
+  crossed.components.emberpath.requiresLocal = ['oathweave'];
+  assert.throws(() => kindRelease(crossed, 'agents', kindOptions), /emberpath needs oathweave, which kind agents does not have/);
+  assert.throws(() => kindRelease(wholeRelease(), 'suite', kindOptions), /Unknown release kind/);
+});
+
+test('the link and the upgrade floor of a release are well formed', () => {
+  assert.deepEqual(checkReleaseLink({ protocol: 2, accepts: [1, 2] }), { protocol: 2, accepts: [1, 2] });
+  for (const bad of [undefined, null, [], {}, { protocol: 1 }, { protocol: 0, accepts: [0] }, { protocol: 1, accepts: [] }, { protocol: 1, accepts: [2] },
+    { protocol: 1, accepts: [1, 1] }, { protocol: 2, accepts: [2, 1] }, { protocol: '1', accepts: ['1'] }, { protocol: 1, accepts: [1], extra: true }, { protocol: 1.5, accepts: [1.5] }]) {
+    assert.throws(() => checkReleaseLink(bad), /link/, JSON.stringify(bad));
+  }
+  assert.deepEqual(checkReleaseUpgrade({ minSuiteFrom: '3.26.0' }, '4.0.0'), { minSuiteFrom: '3.26.0' });
+  for (const bad of [undefined, {}, { minSuiteFrom: '3.26' }, { minSuiteFrom: '4.0.0' }, { minSuiteFrom: '4.1.0' }, { minSuiteFrom: '3.26.0', extra: true }]) {
+    assert.throws(() => checkReleaseUpgrade(bad, '4.0.0'), /upgrade/, JSON.stringify(bad));
+  }
 });

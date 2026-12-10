@@ -526,4 +526,112 @@ done
 cp "$temporary/original.json" "$temporary/release.json"
 jq 'del(.products.magnus.version)' "$temporary/inputs.json" > "$temporary/bad-inputs.json"
 if node "$root/scripts/release/build-suite-manifest.mjs" --version 9.9.9 --inputs "$temporary/bad-inputs.json" --pinned "$temporary/pinned.json" --output "$temporary/bad.json" >/dev/null 2>&1; then echo 'A Magnus pin without an exact version skipped its upgrade contract' >&2; exit 1; fi
+# Suite 4: one release is two manifests, for the Ops server and for Agent servers, from the same
+# inputs and pinned digests. The Agents manifest is in agents/ beside the Ops manifest.
+build() { node "$root/scripts/release/build-suite-manifest.mjs" "$@"; }
+mkdir "$temporary/kinds"
+jq '.version="4.0.0" | .link={protocol:1,accepts:[1]} | .upgrade={minSuiteFrom:"3.26.0"}' "$temporary/inputs.json" > "$temporary/kinds-inputs.json"
+build --version 4.0.0 --inputs "$temporary/kinds-inputs.json" --pinned "$temporary/pinned.json" --output "$temporary/kinds/4.0.0.json" > "$temporary/kinds.log"
+ops=$temporary/kinds/4.0.0.json agents=$temporary/kinds/agents/4.0.0.json
+[[ -f "$ops" && -f "$agents" ]] || { echo 'A release of two kinds did not write both manifests' >&2; exit 1; }
+grep -q 'sign both' "$temporary/kinds.log" || { echo 'The second manifest to sign was not named' >&2; exit 1; }
+[[ $(find "$temporary/kinds" -maxdepth 1 -type f | wc -l) == 1 ]] || { echo 'A second file beside the Ops manifest would be taken for a release' >&2; exit 1; }
+jq -e --slurpfile agents "$agents" '
+  $agents[0] as $a |
+  .schema==1 and $a.schema==1 and .version=="4.0.0" and $a.version=="4.0.0" and .kind=="ops" and $a.kind=="agents" and
+  (.controllerSHA256|test("^[a-f0-9]{64}$")) and .controllerSHA256==$a.controllerSHA256 and
+  .link=={protocol:1,accepts:[1]} and $a.link==.link and .upgrade=={minSuiteFrom:"3.26.0"} and $a.upgrade==.upgrade and
+  (.components|keys)==["cindertrace","cindertrace-collector","cindertrace-postgres","cindertrace-redis","hive-registry","hivexui","ingress","magnus","magnus-gateway","magnus-postgres","magnus-redis","oathweave","oathweave-redis"] and
+  .profiles.core==["hive-registry","hivexui","ingress","magnus","magnus-postgres","magnus-redis","oathweave","oathweave-redis"] and .profiles.full==.profiles.core and
+  (.networks|keys)==["cindertrace-data","identity-data","magnus-data"] and
+  ($a.components|keys)==["chattermost","chattermost-postgres","emberfold","emberpath","hivemem","hivemem-qdrant","hiveskills","hivexui","ingress"] and
+  $a.profiles.core==["emberpath","hivemem","hivemem-qdrant","hiveskills","hivexui","ingress"] and $a.profiles.full==($a.components|keys) and
+  ($a.networks|keys)==["chattermost-data","memory-data"] and
+  .components.ingress==$a.components.ingress and .components.hivexui==$a.components.hivexui and
+  all((.components,$a.components)[]; .catalog!=null and (.image|test("@sha256:[a-f0-9]{64}$")))
+' "$ops" >/dev/null || { echo 'The two manifests of a release miss a reviewed contract' >&2; exit 1; }
+# Every component keeps the contract it has in a release of one manifest, and none is left out.
+jq 'del(.link, .upgrade)' "$temporary/kinds-inputs.json" > "$temporary/whole-inputs.json"
+build --version 4.0.0 --inputs "$temporary/whole-inputs.json" --pinned "$temporary/pinned.json" --output "$temporary/whole.json" >/dev/null
+[[ ! -e "$temporary/agents" ]] || { echo 'Inputs without a link wrote an Agents manifest' >&2; exit 1; }
+jq -e --slurpfile ops "$ops" --slurpfile agents "$agents" '
+  . as $whole | (has("kind") or has("link") or has("upgrade")|not) and .controllerSHA256==$ops[0].controllerSHA256 and
+  (($ops[0].components + $agents[0].components)|keys)==(.components|keys) and
+  all(($ops[0].components,$agents[0].components)|to_entries[]; .value==$whole.components[.key])
+' "$temporary/whole.json" >/dev/null || { echo 'A kind changed a component contract or left a component out' >&2; exit 1; }
+# --check rebuilds both and refuses a change to either, or a missing Agents manifest.
+build --version 4.0.0 --check --inputs "$temporary/kinds-inputs.json" --output "$ops" > "$temporary/kinds.log"
+grep -q 'releases/4.0.0.json (ops) and releases/agents/4.0.0.json (agents) match' "$temporary/kinds.log" || { echo 'The check of both manifests was not reported' >&2; exit 1; }
+cp "$ops" "$temporary/ops.original"; cp "$agents" "$temporary/agents.original"
+for change in '.components.hivemem.service.user="0:0"' '.link.accepts=[1,2]' '.upgrade.minSuiteFrom="3.0.0"' '.controllerSHA256=("0"*64)' '.kind="ops"' 'del(.components.emberfold)' \
+  '.components.ingress.image=("ghcr.io/example/hive-ingress@sha256:"+("0"*63)+"8")' '.components["chattermost-postgres"].image=("ghcr.io/hivemagnus/hive-postgres@sha256:"+("0"*63)+"8")'; do
+  jq "$change" "$temporary/agents.original" > "$agents"
+  if build --version 4.0.0 --check --inputs "$temporary/kinds-inputs.json" --output "$ops" >/dev/null 2>&1; then echo "A hand-edited Agents manifest passed --check: $change" >&2; exit 1; fi
+done
+cp "$temporary/agents.original" "$agents"
+for change in '.profiles.full += ["magnus-gateway"]' '.link.protocol=2' 'del(.kind)'; do
+  jq "$change" "$temporary/ops.original" > "$ops"
+  if build --version 4.0.0 --check --inputs "$temporary/kinds-inputs.json" --output "$ops" >/dev/null 2>&1; then echo "A hand-edited Ops manifest passed --check: $change" >&2; exit 1; fi
+done
+cp "$temporary/ops.original" "$ops"
+mv "$agents" "$temporary/agents.hidden"
+if build --version 4.0.0 --check --inputs "$temporary/kinds-inputs.json" --output "$ops" >/dev/null 2>&1; then echo 'A release without its Agents manifest passed --check' >&2; exit 1; fi
+mv "$temporary/agents.hidden" "$agents"
+build --version 4.0.0 --check --inputs "$temporary/kinds-inputs.json" --output "$ops" >/dev/null
+# The link and the upgrade floor come together, well formed, and only from suite 4.0.0.
+for change in 'del(.upgrade)' 'del(.link)' '.link.protocol=0' '.link.accepts=[]' '.link.accepts=[2]' '.link.accepts=[1,1]' '.link.accepts=[2,1]' '.link.extra=true' '.link="1"' \
+  '.upgrade.minSuiteFrom="3.26"' '.upgrade.minSuiteFrom="4.0.0"' '.upgrade.minSuiteFrom="4.0.1"' '.upgrade.extra=true'; do
+  jq "$change" "$temporary/kinds-inputs.json" > "$temporary/bad-inputs.json"
+  if build --version 4.0.0 --inputs "$temporary/bad-inputs.json" --pinned "$temporary/pinned.json" --output "$temporary/bad.json" >/dev/null 2>&1; then echo "Invalid inputs for a release of two kinds passed: $change" >&2; exit 1; fi
+done
+jq '.version="3.99.0"' "$temporary/kinds-inputs.json" > "$temporary/bad-inputs.json"
+if build --version 3.99.0 --inputs "$temporary/bad-inputs.json" --pinned "$temporary/pinned.json" --output "$temporary/bad.json" >/dev/null 2>&1; then echo 'A suite 3 release was built as two kinds' >&2; exit 1; fi
+[[ ! -e "$temporary/agents" ]] || { echo 'A refused build wrote an Agents manifest' >&2; exit 1; }
+# The optional Ops products are offered when the inputs name them, in the Ops manifest only.
+jq '.products.ardentstudio={image:"ghcr.io/example/ardent-studio:0.12.0",version:"0.12.0",platforms:["linux/amd64","linux/arm64"]} |
+  .products.embermend={image:"ghcr.io/example/embermend:1.0.0",version:"1.0.0",platforms:["linux/amd64","linux/arm64"]} |
+  .products.magnus.version="2.5.0" | .products.magnus.embermendProtocol=1' "$temporary/kinds-inputs.json" > "$temporary/kinds-optional-inputs.json"
+jq --arg digest "$(digest 7)" '.products|map_values(.image|sub(":[0-9.]+$";"@"+$digest))' "$temporary/kinds-optional-inputs.json" > "$temporary/kinds-optional-pinned.json"
+mkdir "$temporary/kinds-optional"
+build --version 4.0.0 --inputs "$temporary/kinds-optional-inputs.json" --pinned "$temporary/kinds-optional-pinned.json" --output "$temporary/kinds-optional/4.0.0.json" >/dev/null
+jq -e --slurpfile agents "$temporary/kinds-optional/agents/4.0.0.json" --slurpfile plain "$ops" '
+  (.components|keys)-($plain[0].components|keys)==["ardentstudio","embermend","embermend-postgres","embermend-worker"] and .profiles==$plain[0].profiles and
+  (.networks|has("embermend-data")) and ($agents[0].components|keys)==($agents[0].profiles.full)
+' "$temporary/kinds-optional/4.0.0.json" >/dev/null || { echo 'The optional Ops products are not offered by the Ops manifest alone' >&2; exit 1; }
+build --version 4.0.0 --check --inputs "$temporary/kinds-optional-inputs.json" --output "$temporary/kinds-optional/4.0.0.json" >/dev/null
+# The release checks take both signed manifests, and the controller plans the Ops core profile.
+sign "$ops"; sign "$agents"
+kinds_check() { HIVE_RELEASE_MANIFEST="$ops" HIVE_RELEASE_INPUTS="$temporary/kinds-inputs.json" "$root/scripts/release/check-suite-release.sh" 4.0.0 "$@"; }
+kinds_check > "$temporary/kinds-check.log" 2>&1 || { cat "$temporary/kinds-check.log" >&2; echo 'A signed release of two kinds failed its checks' >&2; exit 1; }
+grep -q 'agents manifest: signature verified' "$temporary/kinds-check.log" && grep -q 'hive_manifest: core profile accepted (8 components)' "$temporary/kinds-check.log" || { cat "$temporary/kinds-check.log" >&2; echo 'The checks of a release of two kinds were not reported' >&2; exit 1; }
+sign "$agents" "$temporary/other.key"
+if kinds_check >/dev/null 2>&1; then echo 'An Agents manifest signed by another key passed' >&2; exit 1; fi
+rm "$agents.sig"
+if kinds_check >/dev/null 2>&1; then echo 'An unsigned Agents manifest passed' >&2; exit 1; fi
+jq '.link.accepts=[1,2]' "$temporary/agents.original" > "$agents"; sign "$agents"
+if kinds_check > "$temporary/kinds-check.log" 2>&1; then echo 'An Agents manifest with another link passed' >&2; exit 1; fi
+grep -q 'differs from the Ops manifest' "$temporary/kinds-check.log" || { cat "$temporary/kinds-check.log" >&2; echo 'The link mismatch was not named' >&2; exit 1; }
+cp "$temporary/agents.original" "$agents"; sign "$agents"
+if HIVE_RELEASE_MANIFEST="$agents" HIVE_RELEASE_INPUTS="$temporary/kinds-inputs.json" "$root/scripts/release/check-suite-release.sh" 4.0.0 >/dev/null 2>&1; then echo 'The Agents manifest was checked as a release of its own' >&2; exit 1; fi
+kinds_check >/dev/null || { echo 'The restored release of two kinds was refused' >&2; exit 1; }
+# A manifest without a kind beside an agents/ manifest of its name is refused.
+mkdir "$temporary/agents"; cp "$agents" "$temporary/agents/release.json"
+if "$root/scripts/release/check-suite-release.sh" 9.9.9 >/dev/null 2>&1; then echo 'A suite 3 release with an Agents manifest passed' >&2; exit 1; fi
+rm -r "$temporary/agents"
+# The controller installs an installation only from the manifest of its kind: an installation
+# without a kind (suite 3) refuses both, and each kind refuses the other and a suite 3 manifest.
+kind_check() { # MANIFEST KIND
+  jq --arg kind "$2" 'if $kind=="" then . else .kind=$kind end' "$root/examples/installation.json" > "$temporary/kind-config.json"
+  (cd "$root" && HIVE_ROOT=$root HIVE_VERSION=$(jq -r .version "$1") HIVE_MANIFEST="$1" HIVE_TRUST_KEY="$temporary/publisher.pub" HIVE_CONFIG="$temporary/kind-config.json" bash -c 'source scripts/suite/controller.sh; hive_manifest' > "$temporary/kind.log" 2>&1)
+}
+sign "$temporary/release.json"
+kind_check "$temporary/release.json" '' || { cat "$temporary/kind.log" >&2; echo 'A suite 3 installation was refused its own manifest' >&2; exit 1; }
+for pair in "$ops:" "$agents:" "$ops:agents" "$agents:ops" "$temporary/release.json:ops" "$temporary/release.json:agents"; do
+  if kind_check "${pair%%:*}" "${pair##*:}"; then echo "An installation took the manifest of another kind: $pair" >&2; exit 1; fi
+  grep -q 'use the manifest of the installation.s kind' "$temporary/kind.log" || { cat "$temporary/kind.log" >&2; echo "The kind mismatch was not named: $pair" >&2; exit 1; }
+done
+# Inputs without a link still build the one manifest of a suite 3 release, byte for byte.
+build --version 9.9.9 --inputs "$temporary/inputs.json" --pinned "$temporary/pinned.json" --output "$temporary/again.json" >/dev/null
+cmp "$temporary/again.json" "$temporary/original.json" || { echo 'A suite 3 manifest changed' >&2; exit 1; }
+jq -e 'has("kind") or has("link") or has("upgrade")|not' "$temporary/again.json" >/dev/null || { echo 'A suite 3 manifest gained a suite 4 key' >&2; exit 1; }
 echo 'build-suite-manifest: ok'

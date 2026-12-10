@@ -60,6 +60,53 @@ test('container limits are in the schema', () => {
   assert.equal(controllerAccepts(config), false);
 });
 
+test('suite 4 kinds, the tenant and the Ops link are in the schema', () => {
+  const ops = { ...structuredClone(example), kind: 'ops', tenant: 'example' };
+  const link = { url: 'https://ops.example.com', installation: 'ops', agentServerId: 'agents-1', linkProtocol: 1, caFile: '/opt/hive/config/ops-ca.pem' };
+  const agents = { ...structuredClone(example), kind: 'agents', tenant: 'example', ops: link };
+  const accepted = [ops, agents,
+    { ...structuredClone(example), kind: 'agents' },
+    { ...agents, ops: { url: 'https://ops.example.com:8443', installation: 'ops', linkProtocol: 2 } }];
+  for (const config of accepted) {
+    assert.deepEqual(validateInstallation(config), [], JSON.stringify(config.ops ?? config.kind));
+    assert.ok(controllerAccepts(config), JSON.stringify(config.ops ?? config.kind));
+  }
+  // A file without a kind is a suite 3 installation and takes none of the new keys.
+  assert.equal('kind' in example || 'tenant' in example || 'ops' in example, false);
+  for (const mutate of [
+    (c) => { c.kind = 'suite'; },
+    (c) => { c.kind = 'agent-servers'; },
+    (c) => { delete c.kind; },
+    (c) => { delete c.kind; delete c.ops; },
+    (c) => { delete c.kind; delete c.tenant; },
+    (c) => { c.kind = 'ops'; },
+    (c) => { c.tenant = 'Example Tenant'; },
+    (c) => { c.ops = 'https://ops.example.com'; },
+    (c) => { c.ops.url = 'http://ops.example.com'; },
+    (c) => { c.ops.url = 'https://ops.example.com/api'; },
+    (c) => { delete c.ops.url; },
+    (c) => { delete c.ops.installation; },
+    (c) => { delete c.ops.linkProtocol; },
+    (c) => { c.ops.linkProtocol = 0; },
+    (c) => { c.ops.linkProtocol = '1'; },
+    (c) => { c.ops.linkProtocol = 1.5; },
+    (c) => { c.ops.agentServerId = 'Agents 1'; },
+    (c) => { c.ops.caFile = '/opt/hive/../ops-ca.pem'; },
+    (c) => { c.ops.token = 'x'; },
+    (c) => { c.ops.agentServer = 'agents-1'; },
+  ]) {
+    const config = structuredClone(agents); mutate(config);
+    const shown = JSON.stringify({ kind: config.kind, tenant: config.tenant, ops: config.ops });
+    assert.notDeepEqual(validateInstallation(config), [], shown);
+    assert.equal(controllerAccepts(config), false, shown);
+  }
+  // The existing external Magnus block is unchanged by a kind.
+  const external = structuredClone(example);
+  external.external = { magnus: { url: 'https://magnus.example.com' } };
+  assert.deepEqual(validateInstallation(external), []);
+  assert.deepEqual(validateInstallation({ ...external, kind: 'ops' }), []);
+});
+
 test('unknown keys are refused by both', () => {
   for (const mutate of [
     (c) => { c.unknown = true; },

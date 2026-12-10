@@ -8,6 +8,10 @@
 #   - when the manifest pins a reviewed-extension list (components.magnus.reviewedExtensions):
 #     releases/VERSION.reviewed-extensions.json has exactly the pinned SHA-256 and version, and its
 #     detached signature (.sig) verifies against the same publisher key
+#   - a release of two kinds (suite 4, "kind" in the manifest): the Agents manifest
+#     releases/agents/VERSION.json is signed and rebuilt in the same way, and pins the same
+#     controller, link and upgrade floor as the Ops manifest. The controller's plan runs for the Ops
+#     core profile only; it does not plan an Agent server yet.
 # Usage: scripts/release/check-suite-release.sh VERSION [--registry]
 #   --registry also checks that every pinned image digest resolves in its registry, and that every
 #   reviewed extension's integrity is the one the npm registry publishes for that version.
@@ -21,6 +25,20 @@ signature="$manifest.sig" inputs=${HIVE_RELEASE_INPUTS:-$root/releases/$version.
 for file in "$manifest" "$signature" "$trust"; do [[ -f "$file" ]] || { echo "Missing $file" >&2; exit 1; }; done
 openssl pkeyutl -verify -pubin -inkey "$trust" -rawin -in "$manifest" -sigfile "$signature" >/dev/null || { echo 'Signature verification failed' >&2; exit 1; }
 echo "signature: verified with $(basename -- "$trust")"
+kind=$(jq -r '.kind // empty' "$manifest")
+manifests=("$manifest")
+if [[ -n "$kind" ]]; then
+  [[ "$kind" == ops ]] || { echo "$manifest is of kind $kind; the release is checked from its Ops manifest" >&2; exit 1; }
+  agents="$(dirname -- "$manifest")/agents/$(basename -- "$manifest")"
+  for file in "$agents" "$agents.sig"; do [[ -f "$file" ]] || { echo "Missing $file" >&2; exit 1; }; done
+  openssl pkeyutl -verify -pubin -inkey "$trust" -rawin -in "$agents" -sigfile "$agents.sig" >/dev/null || { echo 'Agents manifest signature verification failed' >&2; exit 1; }
+  jq -e --slurpfile ops "$manifest" '.kind=="agents" and .version==$ops[0].version and .controllerSHA256==$ops[0].controllerSHA256 and .link==$ops[0].link and .upgrade==$ops[0].upgrade' "$agents" >/dev/null ||
+    { echo 'The Agents manifest differs from the Ops manifest in version, controller, link or upgrade' >&2; exit 1; }
+  echo "agents manifest: signature verified, same controller, link and upgrade as ops"
+  manifests+=("$agents")
+elif [[ -e "$(dirname -- "$manifest")/agents/$(basename -- "$manifest")" ]]; then
+  echo "$(dirname -- "$manifest")/agents/$(basename -- "$manifest") exists, but $manifest has no kind" >&2; exit 1
+fi
 node "$root/scripts/release/build-suite-manifest.mjs" --version "$version" --check --inputs "$inputs" --output "$manifest"
 list="${manifest%.json}.reviewed-extensions.json"
 if jq -e '.components.magnus.reviewedExtensions!=null' "$manifest" >/dev/null; then
@@ -35,9 +53,11 @@ fi
 
 temporary=$(mktemp -d)
 trap 'rm -rf -- "$temporary"' EXIT
-for profile in core full; do
-  jq --arg version "$version" --arg profile "$profile" --slurpfile release "$manifest" '
-    .release=$version | .profile=$profile |
+profiles=(core full)
+[[ -z "$kind" ]] || profiles=(core)
+for profile in "${profiles[@]}"; do
+  jq --arg version "$version" --arg profile "$profile" --arg kind "$kind" --slurpfile release "$manifest" '
+    .release=$version | .profile=$profile | (if $kind=="" then . else .kind=$kind | .tenant="example" end) |
     .components=(($release[0].profiles[$profile]) as $names | $names | map(. as $name | {key:$name, value:({host:"control"} +
       (if $release[0].components[$name].kind=="static-ui" then {}
        elif $release[0].components[$name].kind=="datastore" then {configDirectory:("/opt/hive/config/"+$name)}
@@ -54,7 +74,7 @@ if [[ "${2:-}" == --registry ]]; then
   while IFS= read -r image; do
     "${buildx[@]}" imagetools inspect "$image" --format '{{json .Manifest.Digest}}' >/dev/null || { echo "Not resolvable: $image" >&2; exit 1; }
     echo "registry: $image"
-  done < <(jq -r '[.components[]|.image,(.initialization.image // empty)]|unique[]' "$manifest")
+  done < <(jq -rs '[.[].components[]|.image,(.initialization.image // empty)]|unique[]' "${manifests[@]}")
   if [[ -f "$list" ]]; then
     while IFS=$'\t' read -r name package_version integrity; do
       published=$(npm view --registry=https://registry.npmjs.org/ "$name@$package_version" dist.integrity 2>/dev/null) || { echo "Not on the npm registry: $name@$package_version" >&2; exit 1; }
