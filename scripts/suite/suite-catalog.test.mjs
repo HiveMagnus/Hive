@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { applySuiteCatalog, catalogFor, checkCapabilities, checkServiceCapabilities, compareVersions, suiteCatalog } from './suite-catalog.mjs';
-import { addFullComponents, assertDatastoreProfileCurrent, checkReleaseLink, checkReleaseUpgrade, coreRelease, CORE_PRODUCTS, FULL_PRODUCTS, OPTIONAL_PRODUCTS, KIND_COMPONENTS, RELEASE_KINDS, kindComponentNames, kindRelease } from './release-contracts.mjs';
+import { addFullComponents, assertDatastoreProfileCurrent, checkReleaseLink, checkReleaseUpgrade, coreRelease, CORE_PRODUCTS, FULL_PRODUCTS, OPTIONAL_PRODUCTS, KIND_COMPONENTS, RELEASE_KINDS, SHARED_KIND_COMPONENTS, checkKindComponents, kindComponentNames, kindRelease } from './release-contracts.mjs';
 
 const withSince = (name, since, run) => {
   const capability = suiteCatalog[name].capabilities['events.v1'];
@@ -251,6 +251,23 @@ test('every catalog product belongs to a release kind, and only the console to b
   assert.deepEqual([...KIND_COMPONENTS.agents.core].sort(), ['emberpath', 'hivemem', 'hivemem-qdrant', 'hiveskills', 'hivexui', 'ingress']);
   assert.deepEqual([...KIND_COMPONENTS.agents.full].sort(), ['chattermost', 'chattermost-postgres', 'emberfold']);
   assert.throws(() => kindComponentNames('suite'), /Unknown release kind/);
+});
+
+test('only the ingress and the console may be assigned to both kinds', () => {
+  assert.deepEqual([...SHARED_KIND_COMPONENTS], ['ingress', 'hivexui']);
+  assert.doesNotThrow(() => checkKindComponents());
+  assert.doesNotThrow(() => checkKindComponents(KIND_COMPONENTS));
+  const sets = (change) => { const copy = structuredClone(KIND_COMPONENTS); change(copy); return copy; };
+  for (const name of ['magnus', 'oathweave', 'hive-registry', 'ardentstudio']) {
+    assert.throws(() => checkKindComponents(sets((copy) => copy.agents.core.push(name))), new RegExp(name + ' is assigned to the kinds ops and agents'));
+    assert.throws(() => checkKindComponents(sets((copy) => copy.agents.full.push(name))), /only ingress and hivexui belong to more than one kind/);
+  }
+  for (const name of ['hivemem', 'emberpath', 'chattermost']) assert.throws(() => checkKindComponents(sets((copy) => copy.ops.optional.push(name))), /is assigned to the kinds ops and agents/);
+  assert.throws(() => checkKindComponents(sets((copy) => copy.ops.optional.push('magnus'))), /magnus is listed twice for kind ops/);
+  assert.throws(() => checkKindComponents(sets((copy) => copy.agents.full.push('ingress'))), /ingress is listed twice for kind agents/);
+  for (const name of SHARED_KIND_COMPONENTS) {
+    assert.throws(() => checkKindComponents(sets((copy) => { copy.agents.core = copy.agents.core.filter((entry) => entry !== name); })), new RegExp(name + ' belongs to every kind'));
+  }
 });
 
 test('a kind manifest carries its components unchanged, with their catalog entries and networks', () => {

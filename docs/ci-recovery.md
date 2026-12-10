@@ -24,7 +24,8 @@ Cleanup is measured separately. A controller failure still fails the job.
   the installation-sized pause/performance proof.
 - Suite release pull requests run no recovery at all: pull requests that add new signed release
   files (`releases/X.Y.Z.json`, `.json.sig`, `.inputs.json`, and the signed reviewed-extension list
-  and its signature) together with at least one new manifest, and otherwise change only the
+  and its signature, and for a release of two kinds the Agents manifest `releases/agents/X.Y.Z.json`
+  and its `.json.sig`) together with at least one new manifest, and otherwise change only the
   prose above and `deployment/upgrade-matrix.json`. Their `verify` jobs still run every source
   test, `check:release-docs` and `scripts/release/check-suite-release.sh` (without `--registry`)
   for each new release. The tag workflow still runs the full corpus before it publishes the

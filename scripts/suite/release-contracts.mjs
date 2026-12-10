@@ -497,6 +497,27 @@ export const KIND_COMPONENTS = Object.freeze({
 });
 // Offered only when the release inputs name their image (OPTIONAL_PRODUCTS).
 const KIND_ABSENT_ALLOWED = Object.freeze(['ardentstudio', 'embermend', 'embermend-worker', 'embermend-postgres']);
+// The only components both kinds carry: each server has its own ingress and console. Every other
+// component belongs to exactly one kind, so no product can come to run on both servers by an
+// edit of KIND_COMPONENTS alone.
+export const SHARED_KIND_COMPONENTS = Object.freeze(['ingress', 'hivexui']);
+export function checkKindComponents(sets = KIND_COMPONENTS) {
+  const kinds = new Map();
+  for (const [kind, lists] of Object.entries(sets)) {
+    const names = Object.values(lists).flat();
+    for (const name of names) {
+      if (names.indexOf(name) !== names.lastIndexOf(name)) throw new Error(`${name} is listed twice for kind ${kind} (KIND_COMPONENTS)`);
+      kinds.set(name, [...(kinds.get(name) ?? []), kind]);
+    }
+  }
+  for (const [name, assigned] of kinds) {
+    if (assigned.length > 1 && !SHARED_KIND_COMPONENTS.includes(name)) throw new Error(`${name} is assigned to the kinds ${assigned.join(' and ')}: only ${SHARED_KIND_COMPONENTS.join(' and ')} belong to more than one kind (KIND_COMPONENTS)`);
+  }
+  for (const name of SHARED_KIND_COMPONENTS) {
+    if ((kinds.get(name) ?? []).length !== Object.keys(sets).length) throw new Error(`${name} belongs to every kind (KIND_COMPONENTS)`);
+  }
+}
+checkKindComponents();
 export function kindComponentNames(kind) {
   if (!Object.hasOwn(KIND_COMPONENTS, kind)) throw new Error('Unknown release kind ' + kind);
   return Object.values(KIND_COMPONENTS[kind]).flat();

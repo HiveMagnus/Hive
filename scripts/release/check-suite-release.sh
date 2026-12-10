@@ -10,8 +10,10 @@
 #     detached signature (.sig) verifies against the same publisher key
 #   - a release of two kinds (suite 4, "kind" in the manifest): the Agents manifest
 #     releases/agents/VERSION.json is signed and rebuilt in the same way, and pins the same
-#     controller, link and upgrade floor as the Ops manifest. The controller's plan runs for the Ops
-#     core profile only; it does not plan an Agent server yet.
+#     controller, link and upgrade floor as the Ops manifest. The controller's hive_manifest checks
+#     accept the Ops core profile (hive.sh plan) and the Agents core and full profiles, each
+#     for a generated installation file of its kind. The Agents profiles call hive_validate and
+#     hive_manifest directly: the controller does not plan or install an Agent server yet.
 # Usage: scripts/release/check-suite-release.sh VERSION [--registry]
 #   --registry also checks that every pinned image digest resolves in its registry, and that every
 #   reviewed extension's integrity is the one the npm registry publishes for that version.
@@ -53,20 +55,42 @@ fi
 
 temporary=$(mktemp -d)
 trap 'rm -rf -- "$temporary"' EXIT
-profiles=(core full)
-[[ -z "$kind" ]] || profiles=(core)
-for profile in "${profiles[@]}"; do
-  jq --arg version "$version" --arg profile "$profile" --arg kind "$kind" --slurpfile release "$manifest" '
-    .release=$version | .profile=$profile | (if $kind=="" then . else .kind=$kind | .tenant="example" end) |
+# The generated installation file of one profile of a manifest, of the manifest's kind.
+installation() { # MANIFEST PROFILE
+  jq --arg version "$version" --arg profile "$2" --slurpfile release "$1" '
+    .release=$version | .profile=$profile |
+    (if $release[0].kind==null then . else .kind=$release[0].kind | .tenant="example" end) |
+    (if $release[0].kind=="agents" then .ops={url:"https://ops.example.com",installation:"example-ops",linkProtocol:$release[0].link.protocol} else . end) |
     .components=(($release[0].profiles[$profile]) as $names | $names | map(. as $name | {key:$name, value:({host:"control"} +
       (if $release[0].components[$name].kind=="static-ui" then {}
        elif $release[0].components[$name].kind=="datastore" then {configDirectory:("/opt/hive/config/"+$name)}
        else {envFile:("/opt/hive/config/"+$name+".env"),configDirectory:("/opt/hive/config/"+$name)} end))}) | from_entries)
-  ' "$root/examples/installation.json" > "$temporary/$profile.json"
+  ' "$root/examples/installation.json"
+}
+profiles=(core full)
+[[ -z "$kind" ]] || profiles=(core) # the Ops full profile is the same list
+for profile in "${profiles[@]}"; do
+  installation "$manifest" "$profile" > "$temporary/$profile.json"
   "$root/hive.sh" plan --config "$temporary/$profile.json" --release "$version" --manifest "$manifest" --signature "$signature" --trust-key "$trust" --non-interactive > "$temporary/$profile.plan"
   jq -e --arg version "$version" '.release==$version and (.planDigest|test("^[a-f0-9]{64}$"))' "$temporary/$profile.plan" >/dev/null
-  echo "hive_manifest: $profile profile accepted ($(jq '.components|length' "$temporary/$profile.plan") components)"
+  echo "hive_manifest: ${kind:+$kind }$profile profile accepted ($(jq '.components|length' "$temporary/$profile.plan") components)"
 done
+# The Agents manifest: hive.sh plan refuses an installation without a Hive Registry, which an Agent
+# server does not run, so the controller's two checks are called directly. hive_validate takes the
+# generated Agent server installation file and hive_manifest the signed manifest with it: the
+# signature, every component's contract, the kind, the selection and the controller digest.
+if [[ -n "$kind" ]]; then
+  for profile in core full; do
+    installation "$agents" "$profile" > "$temporary/agents-$profile.json"
+    ( export HIVE_ROOT=$root HIVE_VERSION=$version HIVE_MANIFEST=$agents HIVE_SIGNATURE=$agents.sig HIVE_TRUST_KEY=$trust HIVE_CONFIG=$temporary/agents-$profile.json HIVE_OPERATION=plan
+      # shellcheck source=scripts/suite/controller.sh
+      source "$root/scripts/suite/controller.sh"
+      hive_validate; hive_manifest
+      [[ "$HIVE_PLAN_DIGEST" =~ ^[a-f0-9]{64}$ && "$HIVE_CONTROLLER_DIGEST" == "$(jq -r .controllerSHA256 "$agents")" ]] ) ||
+      { echo "The controller refused the Agents manifest for the $profile profile" >&2; exit 1; }
+    echo "hive_manifest: agents $profile profile accepted ($(jq '.components|length' "$temporary/agents-$profile.json") components)"
+  done
+fi
 
 if [[ "${2:-}" == --registry ]]; then
   node "$root/scripts/release/build-suite-manifest.mjs" --version "$version" --check --resolve-tags --inputs "$inputs" --output "$manifest"

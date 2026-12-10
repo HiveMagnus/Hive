@@ -599,11 +599,13 @@ jq -e --slurpfile agents "$temporary/kinds-optional/agents/4.0.0.json" --slurpfi
   (.networks|has("embermend-data")) and ($agents[0].components|keys)==($agents[0].profiles.full)
 ' "$temporary/kinds-optional/4.0.0.json" >/dev/null || { echo 'The optional Ops products are not offered by the Ops manifest alone' >&2; exit 1; }
 build --version 4.0.0 --check --inputs "$temporary/kinds-optional-inputs.json" --output "$temporary/kinds-optional/4.0.0.json" >/dev/null
-# The release checks take both signed manifests, and the controller plans the Ops core profile.
+# The release checks take both signed manifests: the controller plans the Ops core profile and
+# accepts the Agents core and full profiles for a generated Agent server installation file.
 sign "$ops"; sign "$agents"
 kinds_check() { HIVE_RELEASE_MANIFEST="$ops" HIVE_RELEASE_INPUTS="$temporary/kinds-inputs.json" "$root/scripts/release/check-suite-release.sh" 4.0.0 "$@"; }
 kinds_check > "$temporary/kinds-check.log" 2>&1 || { cat "$temporary/kinds-check.log" >&2; echo 'A signed release of two kinds failed its checks' >&2; exit 1; }
-grep -q 'agents manifest: signature verified' "$temporary/kinds-check.log" && grep -q 'hive_manifest: core profile accepted (8 components)' "$temporary/kinds-check.log" || { cat "$temporary/kinds-check.log" >&2; echo 'The checks of a release of two kinds were not reported' >&2; exit 1; }
+grep -q 'agents manifest: signature verified' "$temporary/kinds-check.log" && grep -q 'hive_manifest: ops core profile accepted (8 components)' "$temporary/kinds-check.log" &&
+  grep -q 'hive_manifest: agents core profile accepted (6 components)' "$temporary/kinds-check.log" && grep -q 'hive_manifest: agents full profile accepted (9 components)' "$temporary/kinds-check.log" || { cat "$temporary/kinds-check.log" >&2; echo 'The checks of a release of two kinds were not reported' >&2; exit 1; }
 sign "$agents" "$temporary/other.key"
 if kinds_check >/dev/null 2>&1; then echo 'An Agents manifest signed by another key passed' >&2; exit 1; fi
 rm "$agents.sig"
@@ -626,10 +628,33 @@ kind_check() { # MANIFEST KIND
 }
 sign "$temporary/release.json"
 kind_check "$temporary/release.json" '' || { cat "$temporary/kind.log" >&2; echo 'A suite 3 installation was refused its own manifest' >&2; exit 1; }
-for pair in "$ops:" "$agents:" "$ops:agents" "$agents:ops" "$temporary/release.json:ops" "$temporary/release.json:agents"; do
+# A suite 3 installation is told that it must be converted, not to look for a manifest of its kind.
+for pair in "$ops:" "$agents:"; do
+  if kind_check "${pair%%:*}" ''; then echo "A suite 3 installation took a Hive 4 manifest: $pair" >&2; exit 1; fi
+  grep -q 'this is a suite 3 installation' "$temporary/kind.log" && grep -q 'must be converted before it can take a Hive 4 release, and the conversion arrives with Hive 4.0' "$temporary/kind.log" &&
+    ! grep -q "manifest of the installation's kind" "$temporary/kind.log" || { cat "$temporary/kind.log" >&2; echo "A suite 3 installation was not told about the conversion: $pair" >&2; exit 1; }
+done
+for pair in "$ops:agents" "$agents:ops"; do
   if kind_check "${pair%%:*}" "${pair##*:}"; then echo "An installation took the manifest of another kind: $pair" >&2; exit 1; fi
   grep -q 'use the manifest of the installation.s kind' "$temporary/kind.log" || { cat "$temporary/kind.log" >&2; echo "The kind mismatch was not named: $pair" >&2; exit 1; }
 done
+for kind in ops agents; do
+  if kind_check "$temporary/release.json" "$kind"; then echo "An installation of kind $kind took a suite 3 manifest" >&2; exit 1; fi
+  grep -q "is a suite 3 release (its manifest has no kind) and the installation file says kind $kind" "$temporary/kind.log" || { cat "$temporary/kind.log" >&2; echo "The suite 3 manifest was not named for kind $kind" >&2; exit 1; }
+done
+# The Agents manifest reaches the controller digest check with an Agent server installation
+# file: it passes for this controller and is refused for another, as for a suite 3 release.
+agents_check() { # MANIFEST
+  jq --slurpfile release "$1" '.kind="agents" | .tenant="example" | .ops={url:"https://ops.example.com",installation:"example-ops",linkProtocol:1} | .profile="full" |
+    .components=($release[0].profiles.full|map({key:.,value:{host:"control",envFile:("/opt/hive/config/"+.+".env"),configDirectory:("/opt/hive/config/"+.)}})|from_entries) |
+    .components.hivexui={host:"control"} | del(.components["hivemem-qdrant"].envFile, .components["chattermost-postgres"].envFile)' "$root/examples/installation.json" > "$temporary/kind-config.json"
+  (cd "$root" && HIVE_ROOT=$root HIVE_VERSION=4.0.0 HIVE_MANIFEST="$1" HIVE_TRUST_KEY="$temporary/publisher.pub" HIVE_CONFIG="$temporary/kind-config.json" bash -c 'source scripts/suite/controller.sh; hive_validate; hive_manifest; [[ "$HIVE_CONTROLLER_DIGEST" == "$(jq -r .controllerSHA256 "$HIVE_MANIFEST")" ]]' > "$temporary/kind.log" 2>&1)
+}
+agents_check "$agents" || { cat "$temporary/kind.log" >&2; echo 'An Agent server installation was refused its own manifest' >&2; exit 1; }
+jq '.controllerSHA256=("0"*64)' "$agents" > "$temporary/kinds/agents/other.json"; sign "$temporary/kinds/agents/other.json"
+if agents_check "$temporary/kinds/agents/other.json"; then echo 'An Agents manifest of another controller passed' >&2; exit 1; fi
+grep -q 'Signed release requires different controller source' "$temporary/kind.log" || { cat "$temporary/kind.log" >&2; echo 'The Agents manifest did not reach the controller digest check' >&2; exit 1; }
+rm "$temporary/kinds/agents/other.json" "$temporary/kinds/agents/other.json.sig"
 # Inputs without a link still build the one manifest of a suite 3 release, byte for byte.
 build --version 9.9.9 --inputs "$temporary/inputs.json" --pinned "$temporary/pinned.json" --output "$temporary/again.json" >/dev/null
 cmp "$temporary/again.json" "$temporary/original.json" || { echo 'A suite 3 manifest changed' >&2; exit 1; }

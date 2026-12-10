@@ -906,9 +906,14 @@ hive_manifest() {
     jq -e '.components.magnus.version as $v | ($v|type=="string" and test("^[0-9]+\\.[0-9]+\\.[0-9]+$")) and (($v|split(".")|map(tonumber)) >= [2,5,0]) and .components.magnus.embermendProtocol==1 and .components.embermend.image==.components["embermend-worker"].image' "$HIVE_MANIFEST" >/dev/null || hive_die 'Embermend needs a compatible Magnus release declaring embermendProtocol 1 and matching API/worker images'
   fi
   # An installation of a kind (suite 4) installs only from the signed manifest of that kind, and
-  # an installation without one only from a manifest without one.
-  jq -e --slurpfile config "$HIVE_CONFIG" '(.kind // null)==($config[0].kind // null)' "$HIVE_MANIFEST" >/dev/null ||
-    hive_die "The release manifest is for $(jq -r 'if .kind then "kind "+(.kind|tostring) else "an installation without a kind (suite 3)" end' "$HIVE_MANIFEST") and the installation file says $(jq -r 'if .kind then "kind "+(.kind|tostring) else "no kind" end' "$HIVE_CONFIG"); use the manifest of the installation's kind"
+  # an installation without one (suite 3) only from a manifest without one.
+  local manifest_kind installation_kind
+  manifest_kind=$(jq -r 'if has("kind") then .kind|tostring else "" end' "$HIVE_MANIFEST") installation_kind=$(jq -r 'if has("kind") then .kind|tostring else "" end' "$HIVE_CONFIG")
+  if [[ "$manifest_kind" != "$installation_kind" ]]; then
+    if [[ -z "$installation_kind" ]]; then hive_die "Release $HIVE_VERSION is a Hive 4 release (manifest of kind $manifest_kind) and this is a suite 3 installation: its installation file has no kind. A suite 3 installation must be converted before it can take a Hive 4 release, and the conversion arrives with Hive 4.0. Until then, keep it on a suite 3 release."
+    elif [[ -z "$manifest_kind" ]]; then hive_die "Release $HIVE_VERSION is a suite 3 release (its manifest has no kind) and the installation file says kind $installation_kind: an installation of a kind installs only from a Hive 4 manifest of that kind"
+    else hive_die "The release manifest is of kind $manifest_kind and the installation file says kind $installation_kind: use the manifest of the installation's kind"; fi
+  fi
   # Reject hidden privileged mounts and unsupported release/config mismatches.
   jq -e --slurpfile config "$HIVE_CONFIG" '
     . as $r | $config[0] as $c |

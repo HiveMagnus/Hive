@@ -38,6 +38,29 @@ test('release pull requests that add signed release files, the matrix and prose 
   }
 });
 
+test('a release of two kinds adds its Agents manifest and signature as release files', () => {
+  const added = (path) => change(path, { status: 'A' });
+  const ops = ['releases/4.0.0.json', 'releases/4.0.0.json.sig', 'releases/4.0.0.inputs.json'].map(added);
+  const agents = ['releases/agents/4.0.0.json', 'releases/agents/4.0.0.json.sig'].map(added);
+  const docs = [change('CHANGELOG.md'), change('UPGRADING.md'), change('deployment/upgrade-matrix.json')];
+  // The release is checked from its Ops manifest (check-suite-release.sh requires the Agents one).
+  assert.deepEqual(recoveryScope([...ops, ...agents, ...docs]), { full: false, recovery: 'none', reason: 'release-only-pr', releases: ['4.0.0'] });
+  assert.deepEqual(recoveryScope([...agents, ...ops, added('releases/3.26.1.json'), added('releases/3.26.1.json.sig')]).releases, ['3.26.1', '4.0.0']);
+  // Agents files alone, with prose, or of a version whose Ops manifest is not new, run everything.
+  for (const changes of [agents, [...agents, ...docs], [agents[0]], [...ops, ...agents, added('releases/agents/4.0.1.json')],
+    [...agents, added('releases/4.0.0.json.sig'), added('releases/4.0.0.inputs.json')], [...agents, added('releases/3.26.1.json'), added('releases/3.26.1.json.sig')]]) {
+    assert.deepEqual(recoveryScope(changes).recovery, 'full', changes.map(({ path }) => path).join());
+    assert.deepEqual(recoveryScope(changes).releases, []);
+  }
+  assert.equal(recoveryScope([...agents, added('releases/3.26.1.json')]).reason, 'agents-manifest-without-its-release');
+  // Only the manifest and its signature live there, only as additions, only one directory deep.
+  for (const extra of [change('releases/agents/4.0.0.json'), change('releases/agents/4.0.0.json', { status: 'D' }), added('releases/agents/4.0.0.inputs.json'),
+    added('releases/agents/4.0.0.reviewed-extensions.json'), added('releases/agents/latest.json'), added('releases/agents/4.0.json'), added('releases/agents/ops/4.0.0.json'),
+    added('releases/ops/4.0.0.json'), added('releases/agents/4.0.0.json.sig.sig'), change('releases/agents/4.0.0.json', { status: 'A', newMode: '100755' })]) {
+    assert.equal(recoveryScope([...ops, ...agents.slice(1), extra]).recovery, 'full', extra.path);
+  }
+});
+
 test('raw parsing preserves special modes and refuses malformed or renamed records', () => {
   const raw = ':100644 100644 aaaa bbbb M\0README.md\0';
   assert.deepEqual(parseRawDiff(raw), [change('README.md')]);
