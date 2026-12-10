@@ -23,7 +23,7 @@ hive_registry_configuration() {
   jq -e . "$HIVE_CONFIG" >/dev/null 2>&1 || hive_die 'Invalid installation configuration'
   if jq -e '.kind=="agents"' "$HIVE_CONFIG" >/dev/null; then
     if hive_registry_placed; then hive_die 'An Agent server uses the Hive Registry on Ops and cannot run a local one'; fi
-    [[ "$command" == plan ]] || hive_die 'Agent server lifecycle requires the linked controller workflow'
+    case "$command" in plan|join|link) ;; *) hive_die 'Agent server lifecycle requires the linked controller workflow';; esac
     return 0
   fi
   hive_registry_placed && return 0

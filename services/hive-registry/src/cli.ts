@@ -8,9 +8,14 @@ import { requestPathAllowed } from './request-path.js';
 const port = process.env.HIVE_REGISTRY_PORT ?? '8095';
 const base = `http://127.0.0.1:${port}`;
 
-async function stdin(): Promise<string> {
+async function stdin(maximumBytes = Number.POSITIVE_INFINITY): Promise<string> {
   const chunks: Buffer[] = [];
-  for await (const chunk of process.stdin as AsyncIterable<Buffer>) chunks.push(chunk);
+  let bytes = 0;
+  for await (const chunk of process.stdin as AsyncIterable<Buffer>) {
+    bytes += chunk.length;
+    if (bytes > maximumBytes) throw new Error('Input exceeded its byte limit');
+    chunks.push(chunk);
+  }
   return Buffer.concat(chunks).toString('utf8');
 }
 
@@ -22,6 +27,25 @@ function credential(kind: string): string | undefined {
 
 const [command, ...args] = process.argv.slice(2);
 switch (command) {
+  case 'agent-link': {
+    const [action, directory] = args;
+    if (!directory?.startsWith('/') || args.length !== 2 || !['join', 'read'].includes(action ?? '')) {
+      console.error('Usage: agent-link join|read STATE_DIRECTORY');
+      process.exit(2);
+    }
+    const { InstallationLinkError, joinAgentServer, readAgentLinkStatus } = await import('./installation-link.js');
+    try {
+      if (action === 'join') {
+        const input = JSON.parse(await stdin(128 * 1024)) as Parameters<typeof joinAgentServer>[1] & { joinToken: string };
+        const { joinToken, ...configuration } = input;
+        console.log(JSON.stringify(await joinAgentServer(directory, configuration, joinToken)));
+      } else console.log(JSON.stringify(await readAgentLinkStatus(directory)));
+    } catch (error) {
+      console.error(error instanceof InstallationLinkError ? error.message : 'Agent server link request could not be completed');
+      process.exit(1);
+    }
+    break;
+  }
   case 'health': {
     const response = await fetch(`${base}/health/ready`, { signal: AbortSignal.timeout(3000) }).catch(() => undefined);
     process.exit(response?.ok ? 0 : 1);

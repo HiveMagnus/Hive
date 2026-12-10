@@ -277,7 +277,7 @@ test('a kind manifest carries its components unchanged, with their catalog entri
   assert.deepEqual(Object.keys({ ...ops.components, ...agents.components }).sort(), Object.keys(whole.components).sort());
   for (const manifest of [ops, agents]) {
     assert.equal(manifest.controllerSHA256, whole.controllerSHA256);
-    assert.deepEqual(manifest.link, kindOptions.link);
+    assert.deepEqual(manifest.link, { ...kindOptions.link, toolImage: whole.components['hive-registry'].image });
     assert.deepEqual(manifest.upgrade, kindOptions.upgrade);
     assert.deepEqual(manifest.withdrawn, whole.withdrawn);
     for (const [name, component] of Object.entries(manifest.components)) {

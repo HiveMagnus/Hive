@@ -246,7 +246,7 @@ hive_release_launch() {
     option=${arguments[index]}
     case "$option" in
       --help|-h) return 0;;
-      --release|--config|--manifest|--signature|--trust-key|--archive|--reconciliation|--sources|--file|--host|--ssh-config|--sudo-password-file|--node-id|--port|--fingerprint|--previous|--approved-by|--approval-ref)
+      --release|--config|--manifest|--signature|--trust-key|--archive|--reconciliation|--sources|--file|--host|--ssh-config|--sudo-password-file|--node-id|--port|--fingerprint|--previous|--approved-by|--approval-ref|--join-token-file|--agent-ca-file)
         ((index+1 < ${#arguments[@]})) && [[ -n ${arguments[index+1]} && ${arguments[index+1]} != --* ]] || return 0
         if [[ $option == --release ]]; then
           [[ $release_index == -1 ]] || hive_die 'Pass --release only once'
@@ -257,7 +257,8 @@ hive_release_launch() {
       --yes|--non-interactive|--hold-on-failure|--stopped|--allow-migrations|--relax-auth-limits|--install-node|--trust) index=$((index+1));;
       --) [[ "$command" == admin-access ]] && break; return 0;;
       *)
-        if [[ "$command" == admin-access && "$option" != --* ]]; then index=$((index+1)); continue; fi
+        if [[ "$command" == admin-access && "$option" != --* ]] ||
+          [[ "$command" == link && "$option" == status ]]; then index=$((index+1)); continue; fi
         return 0;; # Let the controller validate other commands and unknown options.
     esac
   done
@@ -266,6 +267,9 @@ hive_release_launch() {
   if [[ -z "$requested" ]]; then hive_release_recorded_controller "$command" "${arguments[@]}"; return 0; fi
   # A rollback runs in this checkout's controller, as before: only the withdrawal is checked here.
   case "$command" in install|init|plan|upgrade|admin-access) ;;
+    join|link)
+      [[ $requested != latest ]] || hive_die 'An Agent server link command needs an exact release'
+      ;;
     rollback)
       [[ $requested != latest ]] || hive_die 'A rollback names the exact release it returns to, such as the one the upgrade replaced'
       hive_need jq; hive_need openssl; hive_release_check_withdrawn "$requested"

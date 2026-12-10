@@ -15,7 +15,7 @@
     "start": "node --disable-warning=ExperimentalWarning dist/server.js"
   },
   "dependencies": {
-    "@hivemagnus/hive-common": "^0.12.2",
+    "@hivemagnus/hive-common": "^0.13.0",
     "zod": "^4.6.7"
   },
   "devDependencies": {
