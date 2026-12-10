@@ -17,7 +17,7 @@ hive_diagnostics_last_line() { grep -v '^[[:space:]]*$' "$1" 2>/dev/null | tail 
 # doctor --json: the checks of doctor, as one document. Unlike doctor, a failed check does not
 # stop the others; "ok" is false and the exit status 1 when any check failed.
 hive_doctor_json() {
-  local host effective error result detail hosts='[]' registry='null' dependencies='null' report state ok=true warnings='[]'
+  local host effective error result detail hosts='[]' registry='null' dependencies='null' report state ok=true warnings='[]' firewall='null'
   error=$(mktemp)
   # The configuration as written, as doctor's preflight uses it, for an installation whose
   # registry placement this run only derived.
@@ -33,6 +33,12 @@ hive_doctor_json() {
     warnings=$(jq -c --arg host "$host" --rawfile text "$error" '.+[$text|split("\n")[]|select(startswith("WARNING"))|{host:$host,warning:.}]' <<< "$warnings")
   done < <(jq -r '.hosts|keys[]' "$HIVE_CONFIG")
   HIVE_CONFIG=$effective
+  if jq -e '.kind!=null' "$HIVE_CONFIG" >/dev/null; then
+    : > "$error"
+    if (hive_firewall_doctor) >/dev/null 2> "$error"; then result=passed; else result=failed; ok=false; fi
+    detail=$(hive_diagnostics_last_line "$error")
+    firewall=$(jq -nc --arg result "$result" --arg detail "$detail" '{state:$result}+(if $result=="failed" then {error:$detail} else {} end)')
+  fi
   : > "$error"
   if report=$( (hive_registry_report) 2> "$error") && jq -e 'type=="object" and (.state|type=="string")' <<< "$report" >/dev/null 2>&1; then
     state=$(jq -r .state <<< "$report")
@@ -48,10 +54,11 @@ hive_doctor_json() {
   fi
   dependencies=$(HIVE_REGISTRY_STATE=$state hive_agent_dependencies_json)
   rm -f -- "$error"
-  jq -n --arg installation "$HIVE_ID" --argjson ok "$ok" --slurpfile hosts <(printf '%s' "$hosts") --slurpfile registry <(printf '%s' "$registry") \
+  jq -n --arg installation "$HIVE_ID" --argjson ok "$ok" --argjson firewall "$firewall" --slurpfile hosts <(printf '%s' "$hosts") --slurpfile registry <(printf '%s' "$registry") \
     --slurpfile dependencies <(printf '%s' "$dependencies") --slurpfile warnings <(printf '%s' "$warnings") \
     --argjson external "$(jq -c 'if .external.magnus then {magnus:{url:.external.magnus.url}} else {} end' "$HIVE_CONFIG")" \
-    '{schema:1,installation:$installation,ok:$ok,hosts:$hosts[0],external:$external,registry:$registry[0],agentDependencies:$dependencies[0],warnings:$warnings[0]}' || return 1
+    '{schema:1,installation:$installation,ok:$ok,hosts:$hosts[0],external:$external,registry:$registry[0],agentDependencies:$dependencies[0],warnings:$warnings[0]} +
+     (if $firewall==null then {} else {firewall:$firewall} end)' || return 1
   [[ "$ok" == true ]]
 }
 

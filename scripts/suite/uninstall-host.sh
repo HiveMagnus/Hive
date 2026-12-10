@@ -46,6 +46,7 @@ down() { # [EXTRA ARGUMENTS...]
 case "$action" in
   uninstall-stop)
     down
+    if declare -F hive_firewall_remove >/dev/null; then hive_firewall_remove "$input" || die 'Could not remove the installation firewall'; fi
     jq -n --arg at "$(date -u +%FT%TZ)" --arg release "$(jq -r '.version // ""' "$directory/receipt.json" 2>/dev/null || true)" \
       '{schema:1,at:$at,release:$release,containersRemoved:true,dataKept:true}' > "$directory/uninstalled.json.tmp"
     chmod 600 "$directory/uninstalled.json.tmp"; mv -T -- "$directory/uninstalled.json.tmp" "$directory/uninstalled.json"
@@ -54,6 +55,7 @@ case "$action" in
   uninstall-purge)
     [[ $(jq -r '.uninstall.confirmed // ""' <<< "$input") == "$installation" ]] || die 'The purge was not confirmed with the installation name; nothing was deleted'
     down --volumes
+    if declare -F hive_firewall_remove >/dev/null; then hive_firewall_remove "$input" || die 'Could not remove the installation firewall'; fi
     exec 9>&-
     rm -rf --one-file-system -- "$directory"
     [[ ! -e "$directory" ]] || die "$directory could not be deleted completely; review it"

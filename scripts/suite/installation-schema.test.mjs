@@ -121,6 +121,20 @@ test('unknown keys are refused by both', () => {
   }
 });
 
+test('accepts a Hive 4 ingress CIDR policy and rejects it on suite 3', () => {
+  const policy = { operators: ['192.0.2.0/24'], signIn: ['2001:db8::/64'], nodes: ['198.51.100.5/32'] };
+  const ops = { ...structuredClone(example), kind: 'ops', firewall: policy };
+  assert.deepEqual(validateInstallation(ops), []);
+  assert.ok(controllerAccepts(ops));
+  const legacy = { ...structuredClone(example), firewall: policy };
+  assert.notDeepEqual(validateInstallation(legacy), []);
+  assert.equal(controllerAccepts(legacy), false);
+  assert.equal(controllerAccepts({ ...ops, firewall: { ...policy, clients: [] } }), false);
+  const invalid = { ...ops, firewall: { operators: ['192.0.2.0/24 -j ACCEPT'] } };
+  assert.notDeepEqual(validateInstallation(invalid), []);
+  assert.equal(controllerAccepts(invalid), false);
+});
+
 test('the schema validator refuses keywords it does not implement', () => {
   const directory = mkdtempSync(join(tmpdir(), 'hive-schema-'));
   try {

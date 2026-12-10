@@ -54,6 +54,18 @@
 }
 + (if .external then {external:.external} else {} end)
 + (if .kind=="agents" and .ops.caFile and .console.host==$host then {opsCaFile:.ops.caFile} else {} end)
++ (if .kind then {kind} else {} end)
++ (if .firewall and .console.host==$host then
+  { firewall:{
+      console:(.kind as $kind |
+        ((.console.trustedProxies // []) | map(if contains("/") then . elif contains(":") then .+"/128" else .+"/32" end)) as $proxies |
+        .firewall | $proxies + (.operators // []) + (.signIn // []) + (.links // []) + (.clients // []) + (.ops // []) +
+        (if $kind=="agents" then (.nodes // []) else [] end) | unique),
+      nodeAgent:((.firewall.links // []) + (.firewall.nodes // []) | unique)
+    },
+    firewallNodePort:(.console.nativeListeners // [] | map(select(.component=="magnus")|.port) | first // null)
+  }
+else {} end)
 + (if $skillsExecutor!=null then {skillsExecutor:$skillsExecutor} else {} end)
 + (if $consoleClients!=null then {consoleClients:$consoleClients} + (if env.HIVE_CONSOLE_CLIENTS_CHECK=="true" then {consoleClientsCheck:true} else {} end) else {} end)
 + (if $consoleClients!=null and env.HIVE_CONSOLE_CLIENTS_OWNED!=null then {consoleClientsFirstParty:(env.HIVE_CONSOLE_CLIENTS_OWNED|fromjson)} else {} end)

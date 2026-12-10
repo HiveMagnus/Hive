@@ -1165,21 +1165,50 @@ gateway.listen(4310,'0.0.0.0');
     assert.equal(body.headers['x-log-token'], 'obviously-fake-log-token');
   }
   assert.equal((await request('/api/v1/node-enrollment/legacy-upgrade', forged, 'POST', '{}', keysOnly)).status, 404, 'The Magnus 3 agent port routed the legacy upgrade');
-  const splitIngress = async (kind, extraEnv = []) => {
-    const configuration = join(temporary, kind + '.json');
+  const splitIngress = async (kind, extraEnv = [], suffix = kind) => {
+    const configuration = join(temporary, suffix + '.json');
     writeFileSync(configuration, JSON.stringify({ kind }), { mode: 0o600 });
     const template = execFileSync('bash', ['-c',
       'source "$1/scripts/suite/controller.sh"; HIVE_ROOT=$1 HIVE_CONFIG=$2; hive_ingress_template',
       'ingress', root, configuration], { encoding: 'utf8' });
-    const name = network + '-edge-' + kind;
-    const config = 'Caddyfile-' + kind;
+    const name = network + '-edge-' + suffix;
+    const config = 'Caddyfile-' + suffix;
     writeFileSync(join(temporary, config), Buffer.from(template, 'base64'), { mode: 0o600 });
     containers.push(name);
-    const target = { ...options, port: await startIngress(name, [...env, ...extraEnv], join(temporary, 'state-' + kind), [], [], '/config/' + config) };
+    const target = { ...options, port: await startIngress(name, [...env, ...extraEnv], join(temporary, 'state-' + suffix), [], [], '/config/' + config) };
     await waitReady(target);
     return target;
   };
   const opsIngress = await splitIngress('ops');
+  const restrictedOps = await splitIngress('ops', [
+    '-e', 'HIVE_INGRESS_TRUSTED_PROXIES=private_ranges',
+    '-e', 'HIVE_OPS_SOURCE_POLICY=true',
+    '-e', 'HIVE_OPS_OPERATORS="192.0.2.10/32"',
+    '-e', 'HIVE_OPS_SIGN_IN_ENABLED=true',
+    '-e', 'HIVE_OPS_SIGN_IN="192.0.2.11/32"',
+    '-e', 'HIVE_OPS_LINKS_ENABLED=true',
+    '-e', 'HIVE_OPS_LINKS="192.0.2.12/32"',
+  ], 'ops-restricted');
+  for (const [source, method, path, status] of [
+    ['192.0.2.10', 'GET', '/api/magnus/health/ready', 200],
+    ['192.0.2.11', 'GET', '/auth/authorize', 200],
+    ['192.0.2.11', 'POST', '/api/oathweave/auth/login', 200],
+    ['192.0.2.11', 'POST', '/api/oathweave/installations/join', 404],
+    ['192.0.2.11', 'GET', '/api/magnus/health/ready', 404],
+    ['192.0.2.12', 'POST', '/api/oathweave/installations/join', 200],
+    ['192.0.2.12', 'POST', '/api/oathweave/installations/self/registry-token', 200],
+    ['192.0.2.12', 'POST', '/api/oathweave/oauth/logout', 200],
+    ['192.0.2.12', 'GET', '/api/oathweave/oauth/userinfo', 200],
+    ['192.0.2.12', 'GET', '/api/oathweave/installations', 404],
+    ['192.0.2.12', 'POST', '/api/oathweave/auth/login', 404],
+    ['192.0.2.12', 'GET', '/api/magnus/health/ready', 404],
+    ['192.0.2.13', 'GET', '/auth/authorize', 404],
+    ['192.0.2.13', 'POST', '/api/oathweave/oauth/token', 404],
+  ]) {
+    const result = await request(path, { 'X-Forwarded-For': source }, method,
+      method === 'POST' ? '{}' : undefined, restrictedOps);
+    assert.equal(result.status, status, source + ' ' + method + ' ' + path);
+  }
   const agentsIngress = await splitIngress('agents', [
     '-e', 'HIVE_OPS_IDENTITY_ORIGIN=https://backend:9443',
     '-e', 'HIVE_OPS_IDENTITY_TLS_NAME=localhost',
@@ -1198,6 +1227,7 @@ gateway.listen(4310,'0.0.0.0');
     ['POST', '/api/oathweave/browser/logout'],
     ['GET', '/api/oathweave/oauth/authorize'],
     ['GET', '/api/oathweave/oauth/token'],
+    ['GET', '/api/oathweave/oauth/logout'],
     ['POST', '/api/oathweave/oauth/jwks'],
     ['GET', '/api/oathweave/oauth/%2e%2e/oauth/jwks'],
   ]) {

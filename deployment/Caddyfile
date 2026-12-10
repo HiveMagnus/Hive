@@ -249,6 +249,7 @@
 	handle /_hive/refused {
 		respond "API unavailable" 404
 	}
+# @hive-kind ops-access
 # @hive-kind begin ops
 	# Present only on an installation migrated from native services (hive.sh migrate-native):
 	# the paths its clients already use on this port. Imported first, so these win.

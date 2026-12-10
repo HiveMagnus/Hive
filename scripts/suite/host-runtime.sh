@@ -598,7 +598,16 @@ case "$action" in
     done < <(jq -r '.services|keys[]' "$candidate")
     prepare_data_directories "$candidate"
     record activating
+    if jq -e '.kind!=null' <<< "$input" >/dev/null; then
+      jq -e '.firewall!=null' <<< "$input" >/dev/null || die 'Hive 4 activation requires reviewed firewall source classes'
+      # Compose creates the installation bridge here, before it starts an ingress listener.
+      docker compose -f "$candidate" up --no-start --no-build --no-recreate --no-deps ingress
+      hive_host_firewall < <(jq -c '.action="firewall-apply"' <<< "$input")
+    fi
     docker compose -f "$candidate" up -d --wait --wait-timeout 180
+    if jq -e '.kind!=null' <<< "$input" >/dev/null; then
+      hive_firewall_install_boot "$input" "$candidate" || die 'Could not install the boot-time ingress firewall; activation remains open'
+    fi
     save_release_artifacts "$candidate"
     mv -T -- "$candidate" "$directory/compose.json"
     jq --slurpfile inputs "$directory/deployment-inputs.$plan.json" '{schema:1,installation,host,version,digest,plan,controllerSourceSHA256,controllerArchiveSHA256,deploymentInputSHA256:$inputs[0].sha256}' <<< "$input" | atomic_json "$directory/receipt.json"

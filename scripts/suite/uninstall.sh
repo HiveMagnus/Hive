@@ -14,7 +14,7 @@ hive_uninstall_needs_sudo() { # DIRECTORY
 }
 
 hive_uninstall_action() { # HOST ACTION [REQUEST] [SUDO]
-  local sudo=${4:-false} remote_sudo=false
+  local sudo=${4:-false} remote_sudo=false script
   # Deleting an installation needs root for files the products own; on this machine only when
   # such a file exists.
   if [[ "$sudo" == true ]]; then
@@ -24,8 +24,15 @@ hive_uninstall_action() { # HOST ACTION [REQUEST] [SUDO]
       hive_uninstall_needs_sudo "$directory" || sudo=false
     else sudo=false; remote_sudo=true; fi
   fi
+  if [[ "$2" == uninstall-stop || "$2" == uninstall-purge ]] &&
+    jq -e '.kind!=null' "$HIVE_CONFIG" >/dev/null; then
+    script=$(cat "$HIVE_ROOT/scripts/suite/firewall-host.sh" "$HIVE_ROOT/scripts/suite/uninstall-host.sh")
+    if jq -e --arg host "$1" '.hosts[$host].target=="local"' "$HIVE_CONFIG" >/dev/null; then
+      if [[ $(id -u) != 0 ]]; then sudo=true; fi
+    else remote_sudo=true; fi
+  else script=$(cat "$HIVE_ROOT/scripts/suite/uninstall-host.sh"); fi
   HIVE_HOST_LOCAL_SUDO=$sudo HIVE_HOST_REMOTE_SUDO=$remote_sudo HIVE_HOST_ACTION=$2 HIVE_UNINSTALL_INPUT=${3:-null} \
-    hive_host "$1" "$(cat "$HIVE_ROOT/scripts/suite/uninstall-host.sh")"
+    hive_host "$1" "$script"
 }
 
 # The console certificate renewal service on this machine, when it renews this installation.
