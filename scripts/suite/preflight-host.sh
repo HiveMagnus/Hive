@@ -80,6 +80,12 @@ if jq -e '.console!=null' <<< "$input" >/dev/null; then
   private_key=$(openssl pkey -in "$config/console.key" -pubout -outform DER 2>/dev/null | sha256sum)
   [[ "$certificate_key" == "$private_key" ]] || { printf 'Console certificate and private key do not match\n' >&2; exit 1; }
   openssl crl2pkcs7 -nocrl -certfile "$config/backend-ca.pem" | openssl pkcs7 -print_certs -noout >/dev/null || refuse "Ingress trust file $config/backend-ca.pem is not a PEM certificate bundle"
+  ops_ca=$(jq -r '.opsCaFile // empty' <<< "$input")
+  if [[ -n "$ops_ca" ]]; then
+    [[ -f "$ops_ca" && ! -L "$ops_ca" && -r "$ops_ca" ]] || refuse 'The Ops trust file must be a readable regular file'
+    openssl crl2pkcs7 -nocrl -certfile "$ops_ca" | openssl pkcs7 -print_certs -noout >/dev/null ||
+      refuse 'The Ops trust file must be a PEM certificate bundle'
+  fi
   port=$(jq -r .console.httpsPort <<< "$input")
   bind=$(jq -r .console.bindAddress <<< "$input")
   # A listener on another specific address does not conflict with this one.

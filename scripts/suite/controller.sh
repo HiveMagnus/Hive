@@ -99,12 +99,41 @@ hive_magnus_removed_environment() {
   [[ -n "${HIVE_MANIFEST:-}" && -f "$HIVE_MANIFEST" ]] || { printf '[]\n'; return 0; }
   jq -c '[(.components.magnus.upgrade.removedEnvironment // [])[]|select(type=="string" and test("^[A-Z][A-Z0-9_]*$"))]' "$HIVE_MANIFEST" 2>/dev/null || printf '[]\n'
 }
-# The release's ingress configuration, base64-encoded for the host actions that install it:
-# deployment/Caddyfile as it is, except that with Magnus 3.0.0 or later the agent port no longer
-# relays the shared node secret (x-node-token) to Magnus. Its signature headers, the token
-# enrollment and the server key routes stay; the shared-secret legacy upgrade is never routed.
+# The signed ingress template is composed from common and kind-specific route sections. A v3
+# installation still reads the original file. Magnus 3 and newer use node keys on the agent port.
 hive_ingress_template() {
   local caddyfile=$HIVE_ROOT/deployment/Caddyfile line=$'\t\t\theader_up X-Node-Token {http.request.header.X-Node-Token}'
+  local kind=suite
+  if [[ -n "${HIVE_CONFIG:-}" ]]; then kind=$(jq -er '.kind // "suite"' "$HIVE_CONFIG"); fi
+  if [[ "$kind" == ops || "$kind" == agents ]]; then
+    awk -v kind="$kind" -v identity="$caddyfile.agents-identity" -v legacy="$line" '
+      /^# @hive-kind begin (ops|agents)$/ {
+        if (section != "") exit 1
+        section = $4
+        seen[section]++
+        next
+      }
+      /^# @hive-kind end$/ {
+        if (section == "") exit 1
+        section = ""
+        next
+      }
+      /^# @hive-kind agents-identity$/ {
+        if (section != "" || ++insertions != 1) exit 1
+        if (kind == "agents") {
+          while ((line_read = getline fragment < identity) > 0) print fragment
+          if (line_read < 0) exit 1
+          close(identity)
+        }
+        next
+      }
+      /^# @hive-kind/ { exit 1 }
+      (section == "" || section == kind) && $0 != legacy { print }
+      END { if (section != "" || !seen["ops"] || !seen["agents"] || insertions != 1) exit 1 }
+    ' "$caddyfile" | base64 -w0 || hive_die 'Cannot render the signed ingress routes for this installation kind'
+    return
+  fi
+  [[ "$kind" == suite ]] || hive_die 'Invalid installation kind for ingress'
   if ! hive_magnus_node_keys_only; then base64 -w0 "$caddyfile"; return; fi
   [[ $(grep -cxF -- "$line" "$caddyfile") == 1 ]] || hive_die 'deployment/Caddyfile does not relay x-node-token on the Magnus agent port exactly once; this controller cannot adapt it for Magnus 3'
   grep -vxF -- "$line" "$caddyfile" | base64 -w0
@@ -119,7 +148,7 @@ hive_cleanup() {
 }
 # Keep this a literal printf list: the launcher parses it without executing downloaded code.
 hive_runtime_files() {
-  printf '%s\n' LICENSE hive.sh deployment/Caddyfile \
+  printf '%s\n' LICENSE hive.sh deployment/Caddyfile deployment/Caddyfile.agents-identity \
     scripts/suite/controller.sh scripts/suite/host-request.jq scripts/suite/entry-point.sh scripts/suite/hive-entry.sh scripts/suite/release-launcher.sh scripts/suite/lifecycle.sh scripts/suite/host-runtime.sh \
     scripts/suite/guided-setup.sh scripts/suite/console-certificate-service.sh scripts/install-prerequisites.sh scripts/console-certificate.sh scripts/prepare-terminal.sh \
     scripts/suite/skills-integration.sh scripts/suite/skills-integration-host.sh scripts/suite/skills-preparation-host.sh scripts/suite/skills-executor.sh scripts/suite/skills-executor-host.sh \
@@ -1218,6 +1247,17 @@ hive_render() {
         (if $name!="hive-registry" and $kind!="datastore" and $c.components["hive-registry"].host==$host then {depends_on:((($r.components[$name].service.depends_on // {})|if type=="array" then map({key:.,value:{condition:"service_started"}})|from_entries else . end)+{"hive-registry":{condition:"service_healthy"}})} else {} end))})|from_entries),networks:({default:({driver:"bridge"}+(if $c.console.networkSubnet then {ipam:{config:[{subnet:$c.console.networkSubnet}]}} else {} end)+(if $c.nativeMigration.rehearsal==true then {internal:true} else {} end))}+($r.networks // {})+(if $c.nativeMigration.rehearsal==true then {edge:{driver:"bridge",ipam:{config:[{subnet:$c.console.edgeSubnet}]}}} else {} end))} |
     # An explicit address plan for hosts whose Docker address pools are limited.
     reduce (($c.nativeMigration.networkSubnets // {})|to_entries[]) as $net (.; if .networks[$net.key] then .networks[$net.key].ipam={config:[{subnet:$net.value}]} else . end) |
+    # The Agent server link chooses the identity relay target and trust anchor.
+    if $c.kind=="agents" and .services.ingress then
+      .services.ingress.environment = ((.services.ingress.environment // {}) + {
+        HIVE_OPS_IDENTITY_ORIGIN:($c.ops.url // ""),
+        HIVE_OPS_IDENTITY_TLS_NAME:($c.ops.url // "https://unconfigured.invalid"|capture("^https://(?<host>[^:]+)").host),
+        HIVE_OPS_IDENTITY_TRUST_FILE:(if $c.ops.caFile then "/run/hive-ops-ca.pem" else "/etc/ssl/certs/ca-certificates.crt" end)
+      }) |
+      if $c.ops.caFile then
+        .services.ingress.volumes += [{type:"bind",source:$c.ops.caFile,target:"/run/hive-ops-ca.pem",read_only:true,bind:{create_host_path:false}}]
+      else . end
+    else . end |
     .services|=with_entries(.value+=limits(.key))'
 }
 

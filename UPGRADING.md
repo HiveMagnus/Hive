@@ -42,6 +42,10 @@ Agent server plans use `releases/agents/VERSION.json` and check any configured O
 against the manifest. A suite 3 installation must go through the split migration before it can
 use a Hive 4 manifest.
 
+The Agent ingress reads its identity upstream from the installation's `ops.url` link. With a
+private Ops certificate authority, set `ops.caFile` to the verified CA bundle on the Agent host.
+The controller mounts that bundle read-only for the OAuth relay.
+
 ## Hive 4 Registry groundwork
 
 The Registry migration `0002_installations` keeps the existing installation and its

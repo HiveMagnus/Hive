@@ -1165,6 +1165,64 @@ gateway.listen(4310,'0.0.0.0');
     assert.equal(body.headers['x-log-token'], 'obviously-fake-log-token');
   }
   assert.equal((await request('/api/v1/node-enrollment/legacy-upgrade', forged, 'POST', '{}', keysOnly)).status, 404, 'The Magnus 3 agent port routed the legacy upgrade');
+  const splitIngress = async (kind, extraEnv = []) => {
+    const configuration = join(temporary, kind + '.json');
+    writeFileSync(configuration, JSON.stringify({ kind }), { mode: 0o600 });
+    const template = execFileSync('bash', ['-c',
+      'source "$1/scripts/suite/controller.sh"; HIVE_ROOT=$1 HIVE_CONFIG=$2; hive_ingress_template',
+      'ingress', root, configuration], { encoding: 'utf8' });
+    const name = network + '-edge-' + kind;
+    const config = 'Caddyfile-' + kind;
+    writeFileSync(join(temporary, config), Buffer.from(template, 'base64'), { mode: 0o600 });
+    containers.push(name);
+    const target = { ...options, port: await startIngress(name, [...env, ...extraEnv], join(temporary, 'state-' + kind), [], [], '/config/' + config) };
+    await waitReady(target);
+    return target;
+  };
+  const opsIngress = await splitIngress('ops');
+  const agentsIngress = await splitIngress('agents', [
+    '-e', 'HIVE_OPS_IDENTITY_ORIGIN=https://backend:9443',
+    '-e', 'HIVE_OPS_IDENTITY_TLS_NAME=localhost',
+    '-e', 'HIVE_OPS_IDENTITY_TRUST_FILE=/config/backend-ca.pem',
+  ]);
+  for (const path of ['/api/hivemem/v1/memories', '/api/hiveskills/v1/skills', '/api/chattermost/v4/users/me', '/api/emberfold/v1/audit/export']) {
+    assert.equal((await request(path, forged, 'GET', undefined, opsIngress)).status, 404, path + ' was available on Ops');
+  }
+  assert.equal((await request('/api/registry/health/ready', {}, 'GET', undefined, opsIngress)).status, 200);
+  assert.equal((await request('/api/hivemem/v1/memories', {}, 'GET', undefined, agentsIngress)).status, 200);
+  for (const [method, path] of [
+    ['GET', '/api/registry/health/ready'],
+    ['GET', '/api/magnus/health/ready'],
+    ['GET', '/api/cindertrace/health/ready'],
+    ['GET', '/api/oathweave/iam/users'],
+    ['POST', '/api/oathweave/browser/logout'],
+    ['GET', '/api/oathweave/oauth/authorize'],
+    ['GET', '/api/oathweave/oauth/token'],
+    ['POST', '/api/oathweave/oauth/jwks'],
+    ['GET', '/api/oathweave/oauth/%2e%2e/oauth/jwks'],
+  ]) {
+    assert.equal((await request(path, forged, method, method === 'POST' ? '{}' : undefined, agentsIngress)).status, 404,
+      method + ' ' + path + ' exceeded the Agent server identity relay');
+  }
+  const publicToken = await request('/api/oathweave/oauth/token?fixture=public', {
+    ...forged, 'Content-Type': 'application/x-www-form-urlencoded', Origin: 'https://agents.example.com',
+  }, 'POST', 'grant_type=authorization_code', agentsIngress);
+  assert.equal(publicToken.status, 200);
+  assert.equal(publicToken.cookies, undefined);
+  const tokenRequest = JSON.parse(publicToken.body);
+  assert.equal(tokenRequest.path, '/api/oathweave/oauth/token?fixture=public');
+  assert.equal(tokenRequest.body, 'grant_type=authorization_code');
+  assert.equal(tokenRequest.origin, 'https://agents.example.com');
+  assert.equal(tokenRequest.cookie, undefined);
+  assert.ok(!tokenRequest.authorization);
+  assert.equal(tokenRequest.headers['x-api-secret'], undefined);
+  assert.equal(tokenRequest.headers['x-node-token'], undefined);
+  for (const path of ['/api/oathweave/oauth/userinfo', '/api/oathweave/oauth/jwks', '/api/oathweave/oauth/.well-known/openid-configuration']) {
+    const read = await request(path, { ...forged, Authorization: headers.Authorization }, 'GET', undefined, agentsIngress);
+    assert.equal(read.status, 200, path);
+    assert.equal(read.cookies, undefined);
+    assert.equal(JSON.parse(read.body).authorization || undefined, path.endsWith('/userinfo') ? headers.Authorization : undefined);
+  }
   // A migrated installation (hive.sh migrate-native) adds the native console paths on this port.
   // Emberpath's native routes carry Emberpath's own session only, in both directions, and a
   // prefix that belongs to a product stays that product's while the product is not installed.

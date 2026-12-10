@@ -53,6 +53,7 @@
   inference:[.inference[]|select(.host==$host)]
 }
 + (if .external then {external:.external} else {} end)
++ (if .kind=="agents" and .ops.caFile and .console.host==$host then {opsCaFile:.ops.caFile} else {} end)
 + (if $skillsExecutor!=null then {skillsExecutor:$skillsExecutor} else {} end)
 + (if $consoleClients!=null then {consoleClients:$consoleClients} + (if env.HIVE_CONSOLE_CLIENTS_CHECK=="true" then {consoleClientsCheck:true} else {} end) else {} end)
 + (if $consoleClients!=null and env.HIVE_CONSOLE_CLIENTS_OWNED!=null then {consoleClientsFirstParty:(env.HIVE_CONSOLE_CLIENTS_OWNED|fromjson)} else {} end)
