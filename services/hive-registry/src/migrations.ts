@@ -70,6 +70,69 @@ CREATE TRIGGER history_append_only_update BEFORE UPDATE ON history BEGIN SELECT 
 CREATE TRIGGER history_append_only_delete BEFORE DELETE ON history BEGIN SELECT RAISE(ABORT, 'history is append-only'); END;
 `,
   },
+  {
+    // Suite v4: the tenant's one registry keeps a record per installation. The registry's own
+    // installation (self = 1) is the former singleton, unchanged; every other record is an Agent
+    // server. Installed products are keyed by installation; history rows of an Agent server carry
+    // its ID (NULL is the registry's own installation, so every existing row keeps its meaning).
+    // The catalog stays global. The own installation's ID comes from the singleton, or from the
+    // configured installation (temp.registry_migration_context) when it never synced.
+    id: '0002_installations',
+    sql: `
+CREATE TABLE installations (
+  id TEXT PRIMARY KEY,
+  self INTEGER NOT NULL CHECK (self IN (0, 1)),
+  kind TEXT NOT NULL CHECK (kind IN ('ops', 'agents', 'suite')),
+  tenant TEXT,
+  origin TEXT,
+  profile TEXT,
+  release_version TEXT,
+  manifest_digest TEXT,
+  plan_digest TEXT,
+  phase TEXT CHECK (phase IN ('activating', 'complete')),
+  revision INTEGER NOT NULL DEFAULT 0,
+  link_protocol INTEGER,
+  status TEXT NOT NULL CHECK (status IN ('pending', 'active', 'suspended', 'left')),
+  trust TEXT,
+  backup_key TEXT,
+  sync_revision INTEGER,
+  observations_revision INTEGER,
+  setup_revision INTEGER,
+  sync_digest TEXT,
+  joined_at TEXT,
+  last_seen_at TEXT,
+  updated_at TEXT NOT NULL,
+  CHECK ((self = 1 AND kind <> 'agents') OR (self = 0 AND kind = 'agents'))
+) STRICT;
+CREATE UNIQUE INDEX installations_self ON installations (self) WHERE self = 1;
+INSERT INTO installations (id, self, kind, origin, profile, release_version, manifest_digest, plan_digest, phase, revision, status, updated_at)
+  SELECT id, 1, 'suite', origin, profile, release_version, manifest_digest, plan_digest, phase, revision, 'active', updated_at FROM installation WHERE singleton = 1;
+CREATE TABLE installed_products_scoped (
+  installation_id TEXT NOT NULL,
+  product_id TEXT NOT NULL REFERENCES catalog_products(id) ON DELETE CASCADE,
+  inventory_host TEXT,
+  version TEXT,
+  image TEXT,
+  image_digest TEXT,
+  status TEXT NOT NULL CHECK (status IN ('activating', 'installed', 'external')),
+  installed_at TEXT,
+  updated_at TEXT NOT NULL,
+  release_version TEXT,
+  connection_json TEXT NOT NULL,
+  PRIMARY KEY (installation_id, product_id)
+) STRICT;
+INSERT INTO installed_products_scoped (installation_id, product_id, inventory_host, version, image, image_digest, status, installed_at, updated_at, release_version, connection_json)
+  SELECT COALESCE((SELECT id FROM installation WHERE singleton = 1), (SELECT installation FROM temp.registry_migration_context)),
+    product_id, inventory_host, version, image, image_digest, status, installed_at, updated_at, release_version, connection_json
+  FROM installed_products;
+DROP TABLE installed_products;
+ALTER TABLE installed_products_scoped RENAME TO installed_products;
+DROP TABLE installation;
+ALTER TABLE catalog_products ADD COLUMN added_by TEXT;
+ALTER TABLE history ADD COLUMN installation_id TEXT;
+CREATE INDEX history_scope ON history (installation_id, subject, sequence);
+`,
+  },
 ];
 
 export const checksum = (sql: string): string => createHash('sha256').update(sql).digest('hex');
@@ -91,7 +154,7 @@ function applied(db: DatabaseSync): Map<string, string> {
  * its baseline: a release that adds the registry to an existing installation starts it
  * with automatic migrations disabled. Existing data changes only when explicitly allowed.
  */
-export function migrate(db: DatabaseSync, allowExisting: boolean, now = (): string => new Date().toISOString()): string[] {
+export function migrate(db: DatabaseSync, allowExisting: boolean, now = (): string => new Date().toISOString(), context: MigrationContext = {}): string[] {
   const recorded = applied(db);
   const known = new Map(migrations.map((entry) => [entry.id, checksum(entry.sql)]));
   for (const [id, sha] of recorded) {
@@ -101,16 +164,30 @@ export function migrate(db: DatabaseSync, allowExisting: boolean, now = (): stri
   }
   const pending = migrations.filter((entry) => !recorded.has(entry.id));
   if (pending.length && recorded.size && !allowExisting) throw new PendingMigrations(pending.map((entry) => entry.id));
-  for (const entry of pending) {
-    db.exec('BEGIN IMMEDIATE');
-    try {
-      db.exec(entry.sql);
-      db.prepare('INSERT INTO schema_migrations VALUES (?, ?, ?)').run(entry.id, checksum(entry.sql), now());
-      db.exec('COMMIT');
-    } catch (error) {
-      db.exec('ROLLBACK');
-      throw error;
+  if (!pending.length) return [];
+  // Values a migration may read but that are not data: the configured installation. A temp
+  // table lives only on this connection and is never part of the database file.
+  db.exec('CREATE TEMP TABLE IF NOT EXISTS registry_migration_context (installation TEXT)');
+  db.exec('DELETE FROM temp.registry_migration_context');
+  db.prepare('INSERT INTO temp.registry_migration_context VALUES (?)').run(context.installation ?? null);
+  try {
+    for (const entry of pending) {
+      db.exec('BEGIN IMMEDIATE');
+      try {
+        db.exec(entry.sql);
+        db.prepare('INSERT INTO schema_migrations VALUES (?, ?, ?)').run(entry.id, checksum(entry.sql), now());
+        db.exec('COMMIT');
+      } catch (error) {
+        db.exec('ROLLBACK');
+        if (entry.id === '0002_installations' && error instanceof Error && /NOT NULL constraint failed: installed_products_scoped\.installation_id/.test(error.message))
+          throw new Error('Hive Registry migration 0002_installations needs the configured installation ID: the data records products but no installation');
+        throw error;
+      }
     }
+  } finally {
+    db.exec('DROP TABLE IF EXISTS temp.registry_migration_context');
   }
   return pending.map((entry) => entry.id);
 }
+
+export type MigrationContext = { installation?: string };

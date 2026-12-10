@@ -120,18 +120,26 @@ export type Setup = z.infer<typeof setup>;
 /** PUT /v1/setup/items/{id}: an operator settles one recorded item. */
 export const setupItemUpdate = z.strictObject({ status: setupStatus });
 
-export const syncRequest = z.strictObject({
+// A suite v4 server ID: an installation ID without "--" or a trailing dash, as the link uses it.
+export const serverId = z.string().regex(/^(?!.*--)[a-z](?:[a-z0-9-]{0,46}[a-z0-9])?$/);
+// The tenant an Ops installation serves (suite v4). Same shape as an installation ID.
+export const tenantId = productId;
+
+const syncInstallation = {
+  id: productId, origin: publicUrl, profile: z.enum(['core', 'full', 'custom']),
+};
+const syncFields = {
   schema: z.literal(1),
   phase: z.enum(['begin', 'complete']),
   operation: z.enum(['install', 'upgrade', 'rollback', 'adopt', 'restore', 'rehearse']),
   actor: label,
-  installation: z.strictObject({ id: productId, origin: publicUrl, profile: z.enum(['core', 'full', 'custom']) }),
   release: z.strictObject({ version, manifestDigest: hex64, planDigest: hex64 }),
   catalog: z.array(catalogEntry).min(1).max(256),
   installed: z.array(installedEntry).max(256),
   // Optional: the full checklist, replacing the recorded one. Omitted, the recorded one is kept.
   setup: setup.optional(),
-}).superRefine((value, context) => {
+};
+function syncConsistency(value: { catalog: CatalogEntry[]; installed: InstalledEntry[] }, context: z.RefinementCtx): void {
   const offered = new Set(value.catalog.map((entry) => entry.id));
   if (offered.size !== value.catalog.length) context.addIssue({ code: 'custom', message: 'Duplicate catalog product' });
   const names = value.installed.map((entry) => entry.id);
@@ -140,7 +148,14 @@ export const syncRequest = z.strictObject({
   const kinds = new Map(value.catalog.map((entry) => [entry.id, entry.kind]));
   for (const entry of value.installed)
     if (entry.status === 'external' && kinds.get(entry.id) !== 'application') context.addIssue({ code: 'custom', message: 'Only an application can be external' });
-});
+}
+
+export const syncRequest = z.strictObject({
+  ...syncFields,
+  // `kind` and `tenant` come from a suite v4 controller; a v3 one sends neither, and the record
+  // keeps what it had (`suite`, no tenant).
+  installation: z.strictObject({ ...syncInstallation, kind: z.enum(['ops', 'suite']).optional(), tenant: tenantId.optional() }),
+}).superRefine(syncConsistency);
 export type SyncRequest = z.infer<typeof syncRequest>;
 
 // What each host actually runs, as hive.sh observes it (registry-host.sh observe): the active
@@ -190,3 +205,35 @@ export const externalProduct = z.strictObject({
   connection: connection.default({ consolePath: null, browserPrefix: null, nativeApis: {}, internalEndpoints: {} }),
 });
 export type ExternalProduct = z.infer<typeof externalProduct>;
+
+// Suite v4: what an Agent server writes into its own record, live or from its outbox. Each
+// entry carries `revision`, the Agent server's outbox counter: every entry is the whole state
+// of its kind at that revision, so the newest applied one supersedes every older one.
+const outboxRevision = z.int().min(1).max(Number.MAX_SAFE_INTEGER);
+export const agentSyncRequest = z.strictObject({
+  ...syncFields,
+  revision: outboxRevision,
+  installation: z.strictObject({ ...syncInstallation, id: serverId, kind: z.literal('agents').optional() }),
+}).superRefine(syncConsistency);
+export type AgentSyncRequest = z.infer<typeof agentSyncRequest>;
+export const agentObservationsRequest = z.strictObject({
+  schema: z.literal(1),
+  revision: outboxRevision,
+  hosts: z.array(observedHost).max(64),
+}).refine((value) => new Set(value.hosts.map((host) => host.host)).size === value.hosts.length, 'Duplicate host');
+export const agentSetupItemUpdate = z.strictObject({ status: setupStatus, revision: outboxRevision });
+
+// The Ops controller's copy of an Agent server's link, from the identity service: never written by
+// the Agent server. `trust` is the SHA-256 fingerprint of the CA its endpoints are signed by,
+// `backupKey` that of the public key its backups are signed with.
+const fingerprint = digest;
+export const agentServerStatuses = ['pending', 'active', 'suspended', 'left'] as const;
+export const agentServerRecord = z.strictObject({
+  schema: z.literal(1),
+  status: z.enum(agentServerStatuses),
+  origin: publicUrl,
+  linkProtocol: z.int().min(1).max(1000),
+  trust: fingerprint.nullable().default(null),
+  backupKey: fingerprint.nullable().default(null),
+});
+export type AgentServerRecord = z.infer<typeof agentServerRecord>;

@@ -36,7 +36,7 @@ switch (command) {
     const { loadConfig } = await import('./config.js');
     const { openDatabase } = await import('./store.js');
     const config = loadConfig();
-    openDatabase({ dataDirectory: config.dataDirectory, autoMigrate: true, readOnly: false }).close();
+    openDatabase({ dataDirectory: config.dataDirectory, autoMigrate: true, readOnly: false, installation: config.installation }).close();
     break;
   }
   case 'request': {

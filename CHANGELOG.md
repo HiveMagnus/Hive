@@ -22,6 +22,12 @@ All notable changes to this project are documented in this file. The format is b
     notes and asset steps and the image scans read both manifests.
   - A suite 3 installation offered a Hive 4 manifest is told that it must be converted first; the
     conversion arrives with Hive 4.0.
+  - The Hive Registry keeps one record per installation (migration `0002_installations`, one way):
+    its own, and one per Agent server under `/v1/agent-servers`, which an Agent server writes with
+    its own Oathweave token only, with ordered, idempotent outbox revisions. A registry with only
+    its own installation answers every existing route as before. Browser contract version 6 and
+    inventory contract version 2 add optional `kind`, `tenant` and an Agent server summary. See
+    [Agent servers](docs/hive-registry-api.md#agent-servers-suite-v4).
 
 ## [3.25.9] - 2026-12-10
 

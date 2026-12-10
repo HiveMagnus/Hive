@@ -1,6 +1,6 @@
 import type { Capabilities, Connection } from './schema.js';
 import { capabilityVersion } from './schema.js';
-import { canonicalSetupItem, emptyConnection, type HistoryRow, type InstallationRow, type InstalledRow, type ProductRow, type RegistryStore, type VersionRow } from './store.js';
+import { canonicalSetupItem, emptyConnection, type HistoryRow, type InstallationReader, type InstallationRow, type InstalledRow, type ProductRow, type VersionRow } from './store.js';
 
 // Field exposure lives here and only here. These are explicit allowlists: a new column
 // reaches a response only by being named below. The public view carries no more than the
@@ -66,7 +66,7 @@ function productDetails(row: ProductRow, installed: InstalledRow | undefined) {
   };
 }
 
-export function publicProduct(row: ProductRow, installed: InstalledRow | undefined, store: RegistryStore) {
+export function publicProduct(row: ProductRow, installed: InstalledRow | undefined, store: InstallationReader) {
   return {
     ...productDetails(row, installed),
     dependencies: dependenciesOf(row).filter((name) => {
@@ -78,7 +78,7 @@ export function publicProduct(row: ProductRow, installed: InstalledRow | undefin
 
 const versionView = (row: VersionRow) => ({ version: row.version, image: row.image, imageDigest: row.image_digest, storageFormat: row.storage_format, release: row.release_version, recordedAt: row.recorded_at });
 
-export function privateProduct(row: ProductRow, installed: InstalledRow | undefined, store: RegistryStore, pins?: ReadonlySet<string>) {
+export function privateProduct(row: ProductRow, installed: InstalledRow | undefined, store: InstallationReader, pins?: ReadonlySet<string>) {
   return {
     ...productDetails(row, installed),
     dependencies: dependenciesOf(row),
@@ -118,15 +118,26 @@ export function privateConnection(row: ProductRow, installed: InstalledRow | und
 // hive.sh command lines and repository doc anchors only, which the schema enforces, and its
 // `updatedAt` is the one timestamp these views carry. A registry that never received a checklist
 // omits the field, as the public view always does.
-function setupOf(store: RegistryStore) {
+function setupOf(store: InstallationReader) {
   const setup = store.setup();
   return setup ? { setup: { items: setup.items.map(canonicalSetupItem), updatedAt: setup.updatedAt } } : {};
 }
 
-export function publicInstallation(installation: InstallationRow | undefined, configured: string, store: RegistryStore) {
+/**
+ * Suite v4 fields: the installation's kind and the tenant. A v3 installation (`suite`, no tenant)
+ * omits both, so it answers exactly as before. An Agent server's record carries the tenant of the
+ * registry it is linked to.
+ */
+export function kindOf(installation: InstallationRow | undefined, tenant: string | null | undefined) {
+  if (!installation || (installation.kind === 'suite' && !tenant)) return {};
+  return { kind: installation.kind, ...(tenant ? { tenant } : {}) };
+}
+
+export function publicInstallation(installation: InstallationRow | undefined, configured: string, store: InstallationReader, tenant = installation?.tenant) {
   return {
     schema: 1,
     id: installation?.id ?? configured,
+    ...kindOf(installation, tenant),
     products: store.installed().filter((row) => {
       const product = store.product(row.product_id);
       return product !== undefined && publicProductVisible(product) && row.status !== 'activating';
@@ -135,21 +146,56 @@ export function publicInstallation(installation: InstallationRow | undefined, co
 }
 
 /** The public summary with the setup checklist, for a signed-in administrator. */
-export function signedInInstallation(installation: InstallationRow | undefined, configured: string, store: RegistryStore) {
-  return { ...publicInstallation(installation, configured, store), ...setupOf(store) };
+export function signedInInstallation(installation: InstallationRow | undefined, configured: string, store: InstallationReader, tenant = installation?.tenant) {
+  return { ...publicInstallation(installation, configured, store, tenant), ...setupOf(store) };
 }
 
-export function privateInstallation(installation: InstallationRow | undefined, configured: string, store: RegistryStore) {
+// A record has a release once its installation synced: the own one from its first sync on, an
+// Agent server's only after its first sync, not when the link created it.
+const releaseOf = (installation: InstallationRow | undefined) =>
+  installation?.release_version != null && installation.manifest_digest !== null && installation.plan_digest !== null
+    ? { version: installation.release_version, manifestDigest: installation.manifest_digest, planDigest: installation.plan_digest }
+    : null;
+
+export function privateInstallation(installation: InstallationRow | undefined, configured: string, store: InstallationReader, tenant = installation?.tenant) {
   const hosts = [...new Set(store.installed().flatMap((row) => (row.inventory_host ? [row.inventory_host] : [])))].sort();
   return {
-    ...signedInInstallation(installation, configured, store),
+    ...signedInInstallation(installation, configured, store, tenant),
     origin: installation?.origin ?? null,
     profile: installation?.profile ?? null,
-    release: installation ? { version: installation.release_version, manifestDigest: installation.manifest_digest, planDigest: installation.plan_digest } : null,
+    release: releaseOf(installation),
     phase: installation?.phase ?? null,
     revision: installation?.revision ?? 0,
     updatedAt: installation?.updated_at ?? null,
     hosts,
+    ...(installation?.kind === 'agents' ? { link: linkOf(installation) } : {}),
+  };
+}
+
+/** An Agent server's link as the Ops controller recorded it, and the outbox revisions applied. */
+function linkOf(row: InstallationRow) {
+  return {
+    status: row.status, protocol: row.link_protocol, trust: row.trust, backupKey: row.backup_key, joinedAt: row.joined_at, lastSeenAt: row.last_seen_at,
+    applied: { sync: row.sync_revision, observations: row.observations_revision, setup: row.setup_revision },
+  };
+}
+
+/** GET /v1/agent-servers: one entry per Agent server (see inventory-contract.ts). */
+export function agentServerSummary(row: InstallationRow, reader: InstallationReader) {
+  const release = releaseOf(row);
+  return {
+    id: row.id,
+    kind: 'agents' as const,
+    status: row.status,
+    origin: row.origin,
+    release: release ? { version: release.version, manifestDigest: release.manifestDigest } : null,
+    phase: row.phase,
+    revision: row.revision,
+    linkProtocol: row.link_protocol,
+    products: reader.installed().filter((installed) => installed.status !== 'activating').map((installed) => installed.product_id),
+    joinedAt: row.joined_at,
+    lastSeenAt: row.last_seen_at,
+    updatedAt: row.updated_at,
   };
 }
 
@@ -159,7 +205,7 @@ const digestOf = (image: string): string => image.slice(image.indexOf('@') + 1);
  * GET /v1/inventory: the signed release's pins beside what each host reports (see
  * inventory-contract.ts). Its own allowlist: internal endpoints, origins and plan digests stay out.
  */
-export function inventoryView(installation: InstallationRow | undefined, configured: string, store: RegistryStore) {
+export function inventoryView(installation: InstallationRow | undefined, configured: string, store: InstallationReader, tenant = installation?.tenant, scope: 'own' | 'agent' = 'own') {
   const observed = store.observations();
   const hosts = observed?.hosts ?? [];
   // Pins from the manifest the hosts keep, for products the installation does not run itself.
@@ -170,7 +216,9 @@ export function inventoryView(installation: InstallationRow | undefined, configu
     }
     return null;
   };
-  const components = store.products().filter((row) => row.source === 'external' || row.offered === 1).map((row) => {
+  // The catalog is the tenant's: an Agent server's inventory lists what that server runs.
+  const listed = (row: ProductRow): boolean => (scope === 'agent' ? store.installedProduct(row.id) !== undefined : row.source === 'external' || row.offered === 1);
+  const components = store.products().filter(listed).map((row) => {
     const installed = store.installedProduct(row.id);
     const deployed = row.source === 'release' && installed && installed.status !== 'external' && installed.image && installed.image_digest;
     return {
@@ -187,7 +235,8 @@ export function inventoryView(installation: InstallationRow | undefined, configu
   return {
     schema: 1,
     installationId: installation?.id ?? configured,
-    release: installation ? { version: installation.release_version, manifestDigest: installation.manifest_digest } : null,
+    ...kindOf(installation, tenant),
+    release: releaseOf(installation) ? { version: installation!.release_version!, manifestDigest: installation!.manifest_digest! } : null,
     phase: installation?.phase ?? null,
     observedAt: observed?.observedAt ?? null,
     components,
@@ -198,4 +247,8 @@ export function inventoryView(installation: InstallationRow | undefined, configu
   };
 }
 
-export const historyView =(row: HistoryRow) => ({ sequence: row.sequence, recordedAt: row.recorded_at, actor: row.actor, operation: row.operation, subject: row.subject, change: JSON.parse(row.change_json) as unknown });
+// An Agent server's entry names it; the registry's own entries read as before.
+export const historyView = (row: HistoryRow) => ({
+  sequence: row.sequence, recordedAt: row.recorded_at, actor: row.actor, operation: row.operation, subject: row.subject, change: JSON.parse(row.change_json) as unknown,
+  ...(row.installation_id !== null ? { installation: row.installation_id } : {}),
+});

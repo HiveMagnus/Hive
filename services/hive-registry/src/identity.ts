@@ -12,6 +12,15 @@ import { z } from 'zod';
  */
 export const INVENTORY_AUDIENCE = 'hive-registry';
 export const INVENTORY_PERMISSION = 'registry:inventory';
+/** Suite v4: an Agent server's machine client writes its own record with this permission. */
+export const INSTALLATION_WRITE_PERMISSION = 'registry:installation:write';
+/**
+ * The access-token claim that names the installation a machine client belongs to (suite v4). The
+ * identity service sets it on the token of a client an Agent server owns, from the link record;
+ * the registry lets that token write the record with this ID only.
+ */
+export const INSTALLATION_CLAIM = 'hive_installation';
+const SERVER_ID = /^(?!.*--)[a-z](?:[a-z0-9-]{0,46}[a-z0-9])?$/;
 
 const httpsUrl = z.string().max(2048).refine((value) => {
   try {
@@ -104,12 +113,50 @@ export function inventoryAuthorizer(verifier: OathweaveVerifier): InventoryAutho
   };
 }
 
-export function createInventoryAuthorizer(identity: IdentityFile): InventoryAuthorizer {
-  return inventoryAuthorizer(createOathweaveVerifier({
+/** Who an Oathweave token on an Agent server route is: an administrator, or one Agent server. */
+export type AgentServerCaller = { kind: 'administrator' } | { kind: 'installation'; installation: string };
+export type AgentServerAuthorizer = (header: string) => Promise<{ ok: true; caller: AgentServerCaller } | { ok: false; status: number; code: string; message: string }>;
+
+/**
+ * A person with the inventory permission reads Agent server records like the inventory. A machine
+ * client with the installation write permission and an installation claim acts for that Agent
+ * server only; the claim on a person's token is ignored.
+ */
+export function agentServerAuthorizer(verifier: OathweaveVerifier): AgentServerAuthorizer {
+  return async (header) => {
+    try {
+      const principal = await verifier.verifyAuthorization(header, { accept: 'any' });
+      if (principal.kind === 'user') {
+        if (!principal.permissions.includes(INVENTORY_PERMISSION)) return { ok: false, status: 403, code: 'insufficient_permission', message: `Agent servers need ${INVENTORY_PERMISSION}` };
+        return { ok: true, caller: { kind: 'administrator' } };
+      }
+      if (!principal.permissions.includes(INSTALLATION_WRITE_PERMISSION)) return { ok: false, status: 403, code: 'insufficient_permission', message: `An Agent server needs ${INSTALLATION_WRITE_PERMISSION}` };
+      const installation = principal.claims[INSTALLATION_CLAIM];
+      if (typeof installation !== 'string' || !SERVER_ID.test(installation)) return { ok: false, status: 403, code: 'installation_claim_missing', message: `The token names no installation (${INSTALLATION_CLAIM})` };
+      return { ok: true, caller: { kind: 'installation', installation } };
+    } catch (error) {
+      if (error instanceof OathweaveError) return { ok: false, status: error.status, code: error.reason, message: error.message };
+      return { ok: false, status: 503, code: 'identity_unavailable', message: 'Oathweave could not be reached' };
+    }
+  };
+}
+
+function verifierFor(identity: IdentityFile): OathweaveVerifier {
+  return createOathweaveVerifier({
     issuer: identity.issuer,
     audience: identity.audience,
     jwksUrl: identity.jwksUrl,
     userinfoUrl: identity.userinfoUrl,
     fetch: authorityFetch(identity.authorityFile),
-  }));
+  });
+}
+
+export function createInventoryAuthorizer(identity: IdentityFile): InventoryAuthorizer {
+  return inventoryAuthorizer(verifierFor(identity));
+}
+
+/** Both authorizers over one verifier, so they share its key set cache. */
+export function createAuthorizers(identity: IdentityFile): { inventoryAuthorizer: InventoryAuthorizer; agentServerAuthorizer: AgentServerAuthorizer } {
+  const verifier = verifierFor(identity);
+  return { inventoryAuthorizer: inventoryAuthorizer(verifier), agentServerAuthorizer: agentServerAuthorizer(verifier) };
 }
