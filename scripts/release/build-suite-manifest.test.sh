@@ -672,6 +672,26 @@ agents_check() { # MANIFEST
   (cd "$root" && HIVE_ROOT=$root HIVE_VERSION=4.0.0 HIVE_MANIFEST="$1" HIVE_TRUST_KEY="$temporary/publisher.pub" HIVE_CONFIG="$temporary/kind-config.json" bash -c 'source scripts/suite/controller.sh; hive_validate; hive_manifest; [[ "$HIVE_CONTROLLER_DIGEST" == "$(jq -r .controllerSHA256 "$HIVE_MANIFEST")" ]]' > "$temporary/kind.log" 2>&1)
 }
 agents_check "$agents" || { cat "$temporary/kind.log" >&2; echo 'An Agent server installation was refused its own manifest' >&2; exit 1; }
+# The normal entry point picks the Agents manifest without an explicit manifest path.
+mkdir -p "$root/releases/agents"
+cp "$ops" "$ops.sig" "$root/releases/"
+cp "$agents" "$agents.sig" "$root/releases/agents/"
+agent_plan() { "$root/hive.sh" plan --config "$1" --trust-key "$temporary/publisher.pub" --non-interactive; }
+agent_plan "$temporary/kind-config.json" > "$temporary/agent-plan.json"
+jq -e --arg digest "$(sha256sum "$agents" | cut -d ' ' -f1)" '
+  .kind=="agents" and .tenant=="example" and .ops.url=="https://ops.example.com" and
+  .ops.linkProtocol==1 and .manifestDigest==$digest and
+  (.components|has("hive-registry") or has("oathweave")|not)
+' "$temporary/agent-plan.json" >/dev/null || { echo 'The Agent server plan did not select the signed Agents manifest'; exit 1; }
+refuse_agent_plan() {
+  jq "$1" "$temporary/kind-config.json" > "$temporary/bad-kind-config.json"
+  if agent_plan "$temporary/bad-kind-config.json" > "$temporary/kind.log" 2>&1; then echo "Invalid Agent server plan passed: $1" >&2; exit 1; fi
+  grep -Fq "$2" "$temporary/kind.log" || { cat "$temporary/kind.log" >&2; exit 1; }
+}
+refuse_agent_plan '.ops.linkProtocol=2' 'accepts the configured Ops link protocol'
+refuse_agent_plan '.ops.url=(.origin|ascii_upcase|sub("^HTTPS";"https"))+":443"' 'separate HTTPS origin'
+refuse_agent_plan '.hosts.extra=.hosts.control' 'one host'
+refuse_agent_plan '.components["hive-registry"]={host:"control"}' 'cannot run a local one'
 jq '.controllerSHA256=("0"*64)' "$agents" > "$temporary/kinds/agents/other.json"; sign "$temporary/kinds/agents/other.json"
 if agents_check "$temporary/kinds/agents/other.json"; then echo 'An Agents manifest of another controller passed' >&2; exit 1; fi
 grep -q 'Signed release requires different controller source' "$temporary/kind.log" || { cat "$temporary/kind.log" >&2; echo 'The Agents manifest did not reach the controller digest check' >&2; exit 1; }

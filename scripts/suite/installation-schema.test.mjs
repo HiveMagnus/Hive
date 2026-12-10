@@ -80,6 +80,7 @@ test('suite 4 kinds, the tenant and the Ops link are in the schema', () => {
     (c) => { delete c.kind; delete c.ops; },
     (c) => { delete c.kind; delete c.tenant; },
     (c) => { c.kind = 'ops'; },
+    (c) => { c.hosts.extra = { ...c.hosts.control }; },
     (c) => { c.tenant = 'Example Tenant'; },
     (c) => { c.ops = 'https://ops.example.com'; },
     (c) => { c.ops.url = 'http://ops.example.com'; },

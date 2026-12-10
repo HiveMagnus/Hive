@@ -757,16 +757,20 @@ hive_validate() {
     jq -e '
       def id: type=="string" and test("^[a-z][a-z0-9-]{0,47}$");
       def path: type=="string" and test("^/[A-Za-z0-9_./-]+$") and (split("/")|all(.!=".."));
+      def endpoint: ascii_downcase|capture("^https://(?<host>[^:]+)(:(?<port>[0-9]+))?$") |
+        .host+":"+((.port // "443")|tonumber|tostring);
       (.kind|IN("ops","agents")) and
+      (.hosts|length==1) and
       (if has("tenant") then .tenant|id else true end) and
-      (if has("ops") then .kind=="agents" and (.ops|type=="object" and
+      (if has("ops") then .kind=="agents" and ((.ops.url|endpoint)!=(.origin|endpoint)) and (.ops|type=="object" and
         (keys-["url","installation","agentServerId","linkProtocol","caFile"]|length==0) and
-        (.url|type=="string" and length<=262 and test("^https://[A-Za-z0-9.-]+(:[0-9]{1,5})?$")) and
+        (.url|type=="string" and length<=262 and test("^https://[A-Za-z0-9.-]+(:[0-9]{1,5})?$") and
+          ((capture("^https://[^:]+(?::(?<port>[0-9]+))?$").port // "443")|tonumber|.>=1 and .<=65535)) and
         (.installation|id) and
         (if has("agentServerId") then .agentServerId|id else true end) and
         (.linkProtocol|type=="number" and floor==. and .>=1 and .<=65535) and
         (if has("caFile") then .caFile|path else true end)) else true end)
-    ' "$HIVE_CONFIG" >/dev/null || hive_die 'kind is "ops" or "agents" (suite 4), and tenant and ops need it. ops, for kind "agents" only, is {"url":"https://HOST[:PORT]","installation":ID,"linkProtocol":N} with an optional agentServerId and caFile. See examples/installation.schema.json'
+    ' "$HIVE_CONFIG" >/dev/null 2>&1 || hive_die 'Hive 4 installations need kind "ops" or "agents" and one host. Only kind "agents" can name an Ops link at a separate HTTPS origin. See examples/installation.schema.json'
   fi
   if jq -e 'has("containerLogs")' "$HIVE_CONFIG" >/dev/null; then
     jq -e '
@@ -858,7 +862,10 @@ hive_external_validate() {
 
 hive_manifest() {
   [[ "$HIVE_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[A-Za-z0-9.-]+)?$ ]] || hive_die 'An exact release version is required'
-  HIVE_MANIFEST=${HIVE_MANIFEST:-$HIVE_ROOT/releases/$HIVE_VERSION.json}
+  local installation_kind manifest_kind manifest_directory=$HIVE_ROOT/releases
+  installation_kind=$(jq -r 'if has("kind") then .kind|tostring else "" end' "$HIVE_CONFIG")
+  if [[ "$installation_kind" == agents ]]; then manifest_directory+=/agents; fi
+  HIVE_MANIFEST=${HIVE_MANIFEST:-$manifest_directory/$HIVE_VERSION.json}
   HIVE_SIGNATURE=${HIVE_SIGNATURE:-$HIVE_MANIFEST.sig}
   HIVE_TRUST_KEY=${HIVE_TRUST_KEY:-$HIVE_ROOT/trust/publisher.pub}
   [[ -f "$HIVE_MANIFEST" && -f "$HIVE_SIGNATURE" && -f "$HIVE_TRUST_KEY" ]] || hive_die 'Signed release manifest, signature and publisher key are required'
@@ -907,12 +914,20 @@ hive_manifest() {
   fi
   # An installation of a kind (suite 4) installs only from the signed manifest of that kind, and
   # an installation without one (suite 3) only from a manifest without one.
-  local manifest_kind installation_kind
-  manifest_kind=$(jq -r 'if has("kind") then .kind|tostring else "" end' "$HIVE_MANIFEST") installation_kind=$(jq -r 'if has("kind") then .kind|tostring else "" end' "$HIVE_CONFIG")
+  manifest_kind=$(jq -r 'if has("kind") then .kind|tostring else "" end' "$HIVE_MANIFEST")
   if [[ "$manifest_kind" != "$installation_kind" ]]; then
     if [[ -z "$installation_kind" ]]; then hive_die "Release $HIVE_VERSION is a Hive 4 release (manifest of kind $manifest_kind) and this is a suite 3 installation: its installation file has no kind. A suite 3 installation must be converted before it can take a Hive 4 release, and the conversion arrives with Hive 4.0. Until then, keep it on a suite 3 release."
     elif [[ -z "$manifest_kind" ]]; then hive_die "Release $HIVE_VERSION is a suite 3 release (its manifest has no kind) and the installation file says kind $installation_kind: an installation of a kind installs only from a Hive 4 manifest of that kind"
     else hive_die "The release manifest is of kind $manifest_kind and the installation file says kind $installation_kind: use the manifest of the installation's kind"; fi
+  fi
+  if [[ -n "$installation_kind" ]]; then
+    jq -e --slurpfile config "$HIVE_CONFIG" '
+      def protocol: type=="number" and floor==. and .>=1 and .<=65535;
+      (.controllerSHA256|type=="string" and test("^[a-f0-9]{64}$")) and
+      (.link|(.protocol|protocol) and (.accepts|type=="array" and length>=1 and (unique|length)==length and all(.[];protocol)) and
+        (.protocol as $own | .accepts|index($own)!=null)) and
+      ($config[0].ops.linkProtocol as $peer | $peer==null or (.link.accepts|index($peer)!=null))
+    ' "$HIVE_MANIFEST" >/dev/null || hive_die 'The signed release needs a valid controller digest and link contract that accepts the configured Ops link protocol'
   fi
   # Reject hidden privileged mounts and unsupported release/config mismatches.
   jq -e --slurpfile config "$HIVE_CONFIG" '
@@ -956,7 +971,10 @@ hive_plan() {
     productEndpoints:((.bootstrap.productEndpoints // {})|map_values({origin,inferenceOrigin,bindAddress,certificateConfigured:true}|with_entries(select(.value!=null)))),
     agents:(.agents|map({host,runtime})),inference:(.inference|map({host,engine,protocol:(.protocol // "openai"),endpoint,model,credentialConfigured:has("authHeaderFile"),registrationConfigured:has("registration")}))} +
     # Products managed outside this installation; absent from plans that have none.
-    (if .external then {external:(.external|map_values({url}))} else {} end)' "$HIVE_CONFIG"
+    (if .external then {external:(.external|map_values({url}))} else {} end) +
+    (if has("kind") then {kind} + (if has("tenant") then {tenant} else {} end) +
+      (if .ops then {ops:(.ops|{url,installation,linkProtocol} + (if has("agentServerId") then {agentServerId} else {} end))} else {} end)
+    else {} end)' "$HIVE_CONFIG"
 }
 
 # The guided install's plan in a few lines. The exact JSON plan is written beside the configuration.
@@ -1458,7 +1476,9 @@ hive_main() {
   fi
   case "$command" in
     plan)
-      if [[ -n "$HIVE_MANIFEST" || -n "$HIVE_SIGNATURE" || -n "$HIVE_TRUST_KEY" ]]; then hive_need openssl; hive_need sha256sum; hive_manifest; fi
+      if [[ -n "$HIVE_MANIFEST" || -n "$HIVE_SIGNATURE" || -n "$HIVE_TRUST_KEY" ]] || jq -e 'has("kind")' "$HIVE_CONFIG" >/dev/null; then
+        hive_need openssl; hive_need sha256sum; hive_manifest
+      fi
       # A plan never contacts a host, so the running Magnus is checked by the upgrade itself.
       if jq -e '.components.magnus!=null' "$HIVE_CONFIG" >/dev/null && hive_magnus_node_keys_only; then
         printf 'Hive: this release pins Magnus %s (node keys only). An upgrade from Magnus 2.x first checks the running Magnus and stops before any change while a node lacks its key, unless config/magnus.env sets NODE_AUTH_MODE explicitly; see UPGRADING.md, "Magnus 3.0.0: node keys only".\n' "$(jq -r .components.magnus.version "$HIVE_MANIFEST")" >&2

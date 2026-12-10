@@ -34,6 +34,14 @@ holds its transaction for recovery, as described in
 delete transaction or runtime receipts to force another attempt. See also
 [the upgrade procedure](deployment/QUICKSTART.md#8-upgrade).
 
+## Planning a Hive 4 installation
+
+With a Hive 4 installation file, run `hive.sh plan --config PATH --non-interactive` from the
+matching verified controller checkout. The plan verifies the signed manifest for that kind.
+Agent server plans use `releases/agents/VERSION.json` and check any configured Ops link protocol
+against the manifest. A suite 3 installation must go through the split migration before it can
+use a Hive 4 manifest.
+
 ## Hive 4 Registry groundwork
 
 The Registry migration `0002_installations` keeps the existing installation and its

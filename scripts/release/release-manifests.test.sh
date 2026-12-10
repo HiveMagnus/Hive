@@ -65,6 +65,11 @@ cmp "$agents" "$work/assets/agents-4.0.0.json" && cmp "$agents.sig" "$work/asset
 
 # Refusals: nothing is answered for half a release.
 refused 'a release is read from its Ops manifest' list "$agents"
+cp "$agents" "$work/agents.original"
+jq --arg other "$(image ingress 9)" '.components.ingress.image=$other' "$work/agents.original" > "$agents"
+for command in list notes; do refused 'Shared components differ between the Ops and Agents manifests' "$command" "$ops"; done
+refused 'Shared components differ between the Ops and Agents manifests' image "$ops" ingress
+cp "$work/agents.original" "$agents"
 rm "$agents.sig"; refused 'Missing .*agents/4.0.0.json.sig' assets "$ops" "$work/assets"; printf 'fixture\n' > "$agents.sig"
 rm "$work/releases/4.0.0.reviewed-extensions.json.sig"; refused 'Missing .*reviewed-extensions.json.sig' assets "$ops" "$work/assets"
 jq '.version="4.0.1"' "$agents" > "$work/next" && mv "$work/next" "$agents"
