@@ -6,6 +6,9 @@ All notable changes to this project are documented in this file. The format is b
 
 ## [Unreleased]
 
+- Documents the planned Hive 4 design, an Ops server with joined Agent servers, in
+  [docs/HIVE_V4_ARCHITECTURE.md](docs/HIVE_V4_ARCHITECTURE.md). No behaviour change.
+
 ## [3.25.9] - 2026-12-10
 
 - Requires the December 2026 Node.js security fixes for native Magnus agent installation.
