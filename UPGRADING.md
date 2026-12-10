@@ -34,6 +34,21 @@ holds its transaction for recovery, as described in
 delete transaction or runtime receipts to force another attempt. See also
 [the upgrade procedure](deployment/QUICKSTART.md#8-upgrade).
 
+## Suite 3.25.9: Native Node security update
+
+From 3.25.8, use the normal suite upgrade procedure. It updates the controller
+and its backup and recovery helper. No database migration or configuration change is required.
+
+For new installations and upgrades of the native Magnus agent, the installer now requires
+Node.js 24.24.0 or later in the 24.x line, or 26.15.0 or later in the 26.x line.
+If the agent is already running on an older Node.js version, update the host's Node.js
+and restart the service so it runs the patched binary.
+
+```bash
+./hive.sh plan --config ~/.config/hive/ID/installation.json --release 3.25.9
+./hive.sh upgrade --config ~/.config/hive/ID/installation.json --release 3.25.9
+```
+
 ## Suite 3.25.8: Product Node security update
 
 From 3.25.7, use the normal suite upgrade procedure. This release rebuilds
