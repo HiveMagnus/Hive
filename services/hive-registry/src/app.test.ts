@@ -217,7 +217,7 @@ describe('Hive Registry API', () => {
       assert.equal((await call('POST', '/v1/sync', { token: writeToken, body: syncBody('complete', 'installed') })).status, 200);
       const db = new DatabaseSync(join(data, 'registry.sqlite'));
       try {
-        db.prepare(`INSERT INTO catalog_versions
+        db.prepare(`INSERT INTO catalog_versions (product_id, version, image, image_digest, storage_format, release_version, recorded_at)
           SELECT 'emberpath', '0.1.' || value, ?, ?, 'emberpath-v1', '1.0.0', '2026-01-01T00:00:00Z'
           FROM json_each(?)`).run('registry.example.com/emberpath@' + digest('a'), digest('a'), JSON.stringify(Array.from({ length: 1500 }, (_, n) => n)));
       } finally { db.close(); }
@@ -241,7 +241,7 @@ describe('Hive Registry API', () => {
       assert.equal((await call('POST', '/v1/sync', { token: writeToken, body: syncBody('complete', 'installed') })).status, 200);
       const db = new DatabaseSync(join(data, 'registry.sqlite'));
       try {
-        db.prepare(`INSERT INTO catalog_versions VALUES ('emberpath', '1.0.0', ?, ?, 'emberpath-v1', '0.9.0', '2000-01-01T00:00:00Z')`)
+        db.prepare(`INSERT INTO catalog_versions (product_id, version, image, image_digest, storage_format, release_version, recorded_at) VALUES ('emberpath', '1.0.0', ?, ?, 'emberpath-v1', '0.9.0', '2000-01-01T00:00:00Z')`)
           .run('registry.example.com/emberpath@' + digest('e'), digest('e'));
       } finally { db.close(); }
       const all = (await call('GET', '/v1/products/emberpath', { token: readToken })).body.versions;
@@ -587,7 +587,7 @@ describe('Hive Registry API', () => {
       assert.deepEqual((await call('GET', '/v1/installation', { token: writeToken })).body.setup, summary.setup);
       const parsed = registryInstallationSchema.parse(summary);
       assert.equal(parsed.setup?.items[1]?.check, undefined);
-      assert.equal(registryBrowserContractVersion, 5);
+      assert.equal(registryBrowserContractVersion, 6);
     });
     it('keeps the recorded checklist when a sync omits it, and a retried sync adds no history', async () => {
       await sync(withSetup([agent]));
@@ -615,7 +615,7 @@ describe('Hive Registry API', () => {
       await stop();
       const db = new DatabaseSync(join(data, 'registry.sqlite'));
       try {
-        assert.deepEqual((db.prepare('SELECT id FROM schema_migrations').all() as Array<{ id: string }>).map((row) => row.id), ['0001_initial']);
+        assert.deepEqual((db.prepare('SELECT id FROM schema_migrations').all() as Array<{ id: string }>).map((row) => row.id), ['0001_initial', '0002_installations']);
         assert.equal((db.prepare("SELECT count(*) AS count FROM history WHERE subject = 'setup'").get() as { count: number }).count, 0);
       } finally { db.close(); }
     });
@@ -757,21 +757,22 @@ describe('Hive Registry API', () => {
 
   describe('migrations', () => {
     it('pins the checksum of every applied migration', () => {
-      assert.deepEqual(migrations.map((entry) => entry.id), ['0001_initial']);
+      assert.deepEqual(migrations.map((entry) => entry.id), ['0001_initial', '0002_installations']);
       assert.equal(checksum(migrations[0]!.sql), 'bd9c1467c17658c969a821a8d454c101e1390bc7b01a34d964363786364673a6');
+      assert.equal(checksum(migrations[1]!.sql), '98e44c714d1e745bc44585077f5cee773c0aae589c8a43c03eaa14a803342054');
     });
     it('creates the baseline on an empty database with automatic migration off', () => {
       const db = new DatabaseSync(':memory:');
-      assert.deepEqual(migrate(db, false), ['0001_initial']);
+      assert.deepEqual(migrate(db, false), ['0001_initial', '0002_installations']);
       assert.deepEqual(migrate(db, false), []);
       db.close();
     });
     it('refuses a changed migration and a newer unknown one', () => {
       const db = new DatabaseSync(':memory:');
       migrate(db, false);
-      db.exec("UPDATE schema_migrations SET sha256 = 'changed'");
+      db.exec("UPDATE schema_migrations SET sha256 = 'changed' WHERE id = '0001_initial'");
       assert.throws(() => migrate(db, true), /changed after it was applied/);
-      db.exec("UPDATE schema_migrations SET sha256 = '" + checksum(migrations[0]!.sql) + "'");
+      db.exec("UPDATE schema_migrations SET sha256 = '" + checksum(migrations[0]!.sql) + "' WHERE id = '0001_initial'");
       db.exec("INSERT INTO schema_migrations VALUES ('9999_future', 'x', 'now')");
       assert.throws(() => migrate(db, true), /older than the data/);
       db.close();
@@ -780,13 +781,13 @@ describe('Hive Registry API', () => {
       const db = new DatabaseSync(':memory:');
       db.exec('CREATE TABLE schema_migrations (id TEXT PRIMARY KEY, sha256 TEXT NOT NULL, applied_at TEXT NOT NULL) STRICT');
       const original = [...migrations];
-      (migrations as Array<{ id: string; sql: string }>).push({ id: '0002_fixture', sql: 'CREATE TABLE fixture_only (id INTEGER) STRICT;' });
+      (migrations as Array<{ id: string; sql: string }>).push({ id: '9002_fixture', sql: 'CREATE TABLE fixture_only (id INTEGER) STRICT;' });
       try {
         migrate(db, true);
-        db.exec("DELETE FROM schema_migrations WHERE id = '0002_fixture'");
+        db.exec("DELETE FROM schema_migrations WHERE id = '9002_fixture'");
         db.exec('DROP TABLE fixture_only');
         assert.throws(() => migrate(db, false), PendingMigrations);
-        assert.deepEqual(migrate(db, true), ['0002_fixture']);
+        assert.deepEqual(migrate(db, true), ['9002_fixture']);
       } finally {
         (migrations as Array<{ id: string; sql: string }>).splice(original.length);
         db.close();

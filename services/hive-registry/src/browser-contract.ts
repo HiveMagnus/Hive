@@ -7,7 +7,7 @@
 // carried one. Capability names the contract does not know are dropped the same way.
 import { z } from 'zod';
 
-export const registryBrowserContractVersion = 5;
+export const registryBrowserContractVersion = 6;
 
 const productId = z.string().regex(/^[a-z][a-z0-9-]{0,47}$/);
 // A path on the console origin. `//` or `/\` would make a browser read it as another host, as
@@ -65,10 +65,21 @@ export const registrySetupSchema = z.object({
 });
 export type RegistrySetup = z.infer<typeof registrySetupSchema>;
 
+/**
+ * Suite v4 (version 6): which kind of installation this is. `ops` is the
+ * tenant's Ops installation, `agents` an Agent server, `suite` a v3 installation that has both.
+ * A v3 installation omits `kind` and `tenant`, so an absent kind means `suite`.
+ */
+export const registryInstallationKindSchema = z.enum(['ops', 'agents', 'suite']);
+export type RegistryInstallationKind = z.infer<typeof registryInstallationKindSchema>;
+
 /** GET /v1/installation */
 export const registryInstallationSchema = z.object({
   schema: z.literal(1),
   id: productId,
+  kind: registryInstallationKindSchema.optional(),
+  /** The tenant the Ops installation serves (suite v4). */
+  tenant: productId.optional(),
   products: z.array(productId).max(512),
   setup: registrySetupSchema.optional(),
 });

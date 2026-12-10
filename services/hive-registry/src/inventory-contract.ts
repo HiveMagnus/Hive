@@ -9,7 +9,7 @@
 // adds is dropped on parsing rather than refused.
 import { z } from 'zod';
 
-export const registryInventoryContractVersion = 1;
+export const registryInventoryContractVersion = 2;
 
 const name = z.string().regex(/^[a-z][a-z0-9-]{0,47}$/);
 const version = z.string().regex(/^[0-9A-Za-z][0-9A-Za-z.+_-]{0,63}$/);
@@ -83,10 +83,17 @@ export const registryInventoryHostSchema = z.object({
 });
 export type RegistryInventoryHost = z.infer<typeof registryInventoryHostSchema>;
 
-/** GET /v1/inventory. `observedAt` is null until hive.sh records its first observation. */
+/**
+ * GET /v1/inventory, and GET /v1/agent-servers/{id}/inventory for one Agent server (suite v4,
+ * version 2), whose components are the products that server runs. `observedAt` is null until
+ * hive.sh records its first observation. `kind` and `tenant` (version 2) are absent for a v3
+ * installation, which is kind `suite`.
+ */
 export const registryInventorySchema = z.object({
   schema: z.literal(1),
   installationId: name,
+  kind: z.enum(['ops', 'agents', 'suite']).optional(),
+  tenant: name.optional(),
   release: z.object({ version, manifestDigest: hex64 }).nullable(),
   phase: z.enum(['activating', 'complete']).nullable(),
   observedAt: timestamp.nullable(),
@@ -94,3 +101,33 @@ export const registryInventorySchema = z.object({
   hosts: z.array(registryInventoryHostSchema).max(64),
 });
 export type RegistryInventory = z.infer<typeof registryInventorySchema>;
+
+/**
+ * One Agent server linked to this tenant (suite v4, version 2), from GET /v1/agent-servers. The
+ * Ops controller records `status`, `origin` and `linkProtocol` from the identity service's link;
+ * the rest is what the Agent server last synced. `release` is null until its first sync, and
+ * `lastSeenAt` until it first writes. `products` are those it runs (not activating).
+ */
+export const registryAgentServerSummarySchema = z.object({
+  id: name,
+  kind: z.literal('agents'),
+  status: z.enum(['pending', 'active', 'suspended', 'left']),
+  origin: z.string().max(2048).nullable(),
+  release: z.object({ version, manifestDigest: hex64 }).nullable(),
+  phase: z.enum(['activating', 'complete']).nullable(),
+  revision: z.int().min(0),
+  linkProtocol: z.int().min(1).nullable(),
+  products: z.array(name).max(512),
+  joinedAt: timestamp.nullable(),
+  lastSeenAt: timestamp.nullable(),
+  updatedAt: timestamp,
+});
+export type RegistryAgentServerSummary = z.infer<typeof registryAgentServerSummarySchema>;
+
+/** GET /v1/agent-servers[?status=…] with an Oathweave token that carries registry:inventory. */
+export const registryAgentServerListSchema = z.object({
+  schema: z.literal(1),
+  tenant: name.optional(),
+  agentServers: z.array(registryAgentServerSummarySchema).max(1024),
+});
+export type RegistryAgentServerList = z.infer<typeof registryAgentServerListSchema>;

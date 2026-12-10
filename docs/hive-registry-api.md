@@ -320,8 +320,9 @@ copy, never fails the command; it prints a notice.
 
 [`services/hive-registry/src/inventory-contract.ts`](../services/hive-registry/src/inventory-contract.ts)
 describes the response with zod and nothing else, for HiveXUI to vendor like the browser
-contract (`registryInventoryContractVersion`, now 1). It is separate because the browser
-contract is the public view and must never carry versions or digests.
+contract (`registryInventoryContractVersion`, now 2; version 2 adds the optional `kind` and
+`tenant` and the [Agent server](#agent-servers-suite-v4) summary and list). It is separate because
+the browser contract is the public view and must never carry versions or digests.
 
 ## Browser contract
 
@@ -333,6 +334,7 @@ reaches the browser. The service's own tests parse every public response with it
 
 | Version | Registry | Adds |
 | --- | --- | --- |
+| 6 | Unreleased | Optional `kind` and `tenant` on `GET /v1/installation` ([Agent servers](#agent-servers-suite-v4)) |
 | 5 | 1.6.0 | The `audit.v1` capability, a product's own HiveAuditRecord v1 export |
 | 4 | 1.4.0 | The `inventory.v1` capability, announcing the [inventory](#inventory) |
 | 3 | 1.3.0 | The optional [setup checklist](#setup-checklist) on `GET /v1/installation` |
@@ -387,8 +389,142 @@ An externally managed entry, as sent by `hive.sh registry add ID --file ENTRY.js
 }
 ```
 
+## Agent servers (suite v4)
+
+From suite v4 a tenant has one Ops installation and any number of Agent servers, and only one
+Hive Registry, on the Ops server (see [the v4 architecture](HIVE_V4_ARCHITECTURE.md#the-registry)).
+The registry keeps one record per installation: its own (the Ops installation, or a v3 suite
+installation) and one per Agent server. The catalog is the tenant's and stays shared; installed
+products, the setup checklist, observations, history and the revision are per record. A
+registry with only its own record answers every route above exactly as before.
+
+### Records and kinds
+
+A record has a `kind`: `ops`, `agents` or `suite` (a v3 installation, which has both). The own
+record is `suite` until a v4 controller's sync sends `installation.kind` (`ops` or `suite`) and
+`installation.tenant`; from then on `GET /v1/installation` and `GET /v1/inventory` carry `kind`
+and `tenant`. A v3 record omits both, so its answers are unchanged. An Agent server's record is
+always `agents` and carries the own record's tenant.
+
+The Ops controller creates and updates an Agent server's record from the identity service's
+link: `PUT /v1/agent-servers/{id}` with the write credential and
+`{"schema":1,"status":"active","origin":"https://agents-1.example.com","linkProtocol":1,"trust":"sha256:…","backupKey":"sha256:…"}`.
+`status` is `pending`, `active`, `suspended` or `left`; `trust` is the SHA-256 fingerprint of the
+CA the server's endpoints are signed by and `backupKey` that of the public key its backups are
+signed with (both optional). The Agent server never writes these fields, and its sync must name
+the recorded origin. `{id}` is a server ID (an installation ID without `--` or a trailing `-`)
+and never the registry's own installation.
+
+Each link has an epoch (`link.epoch`, 1 when the record is created). A server that left and is
+made `active` again (directly or after a `pending` request), or a record given another origin (a
+reinstall elsewhere), starts a new epoch: its release, products, checklist, observations and
+applied outbox revisions are cleared, and its next outbox starts at revision 1. The old link's
+entries stay in history; the `agent-server` entry that starts the epoch lists the products it
+cleared. A first approval of a `pending` record, and a suspension and resumption, keep everything.
+
+### Access
+
+| Caller | How | Reaches |
+| --- | --- | --- |
+| Shared credentials | The read or write credential | The list and every record's reads; the write credential also `PUT /v1/agent-servers/{id}` |
+| Administrator | An Oathweave token for `hive-registry` with `registry:inventory` (a person) | The list, `…/{id}/installation` (public fields and checklist) and `…/{id}/inventory` |
+| Agent server | An Oathweave token for `hive-registry` of a machine client with `registry:installation:write` and the claim `hive_installation` naming its server ID | Its own record only: every read and the three writes below |
+
+An Agent server's token on another server's path gets `403 wrong_installation` before any
+lookup, so it learns nothing about other servers, and it may not read the list. The claim on a
+person's token is ignored. The registry's own routes refuse an Agent server's token like any
+unknown credential. Without an anonymous caller (`401`), no route here is public.
+
+### Reads
+
+| Request | Answer |
+| --- | --- |
+| `GET /v1/agent-servers[?status=active]` | `{"schema":1,"tenant":"…","agentServers":[…]}`, one summary each (inventory contract `registryAgentServerSummarySchema`) |
+| `GET /v1/agent-servers/{id}/installation` | The record in the shape of `GET /v1/installation`. The private view adds `link`: status, protocol, epoch, fingerprints, join and last-seen times and the applied outbox revisions |
+| `GET /v1/agent-servers/{id}/inventory` | The record's inventory, in the shape of `GET /v1/inventory`: the products that server runs and its own observations |
+| `GET /v1/agent-servers/{id}/products[/{product}[/connection]]` | As the own routes, with the private fields, listing only the products that server runs |
+
+These are the paths `@hivemagnus/hive-common` 0.13.0's `agentServer(id)` client reads. A record
+that does not exist answers `404`. `GET /v1/history` stays the registry's one log: an Agent server's entries
+carry `"installation":"<id>"`, and the own installation's entries read as before.
+
+### Writes and the outbox
+
+| Request | Body | Mark |
+| --- | --- | --- |
+| `POST /v1/agent-servers/{id}/sync` | A sync, as `POST /v1/sync`, plus `"epoch":E,"revision":N`. `installation.kind` may be `agents`. | `sync` |
+| `PUT /v1/agent-servers/{id}/observations` | `{"schema":1,"epoch":E,"revision":N,"hosts":[…]}` | `observations` |
+| `PUT /v1/agent-servers/{id}/setup/items/{item}` | `{"status":"done","epoch":E,"revision":N}` | Per item and full checklist |
+
+Only an `active` record is written (`409 agent_server_inactive` with its `status`). Every write
+must name the record's current `link.epoch`. Other epochs receive `409 link_epoch_mismatch`
+with the Registry's current `epoch` before the Registry considers the revision. A sync is one
+transaction: it applies completely or not at all, and a completed sync removes only that
+server's products. An Agent server adds a catalog product the tenant does not know yet, and never
+changes one; the own release's catalog stays the owner of the shared rows. The versions an Agent
+server reports are recorded under its ID: the own installation's product views and pins list only
+the own release's versions, and an Agent server's views only its own, so a server cannot add an
+image to another installation's history or to the pins the controller checks. The own
+installation's views do not list a product only an Agent server added; for such an ID,
+`DELETE /v1/products/{id}` changes nothing and `PUT /v1/products/{id}` answers `409`, since the
+tenant's catalog already uses the name.
+
+An Agent server writes from its local state, live or later from its outbox when the Ops
+server is unreachable. Its controller keeps the outbox:
+
+- **Spool.** One file per entry, `outbox/<revision>-<kind>.json` (kind `sync`, `observations` or
+  `setup-<item>`), written to a temporary name, synced and renamed. Each body records the
+  link `epoch` and its increasing `revision` within that epoch. An item entry holds the
+  status of one item. A sync carries the full catalog, installed list and checklist.
+- **Counter.** The counter starts at 1 when the server joins, and the controller keeps the epoch it
+  joined under beside it. Before it flushes after a start, a restore or any doubt about its own
+  state, it reads its record (`GET /v1/agent-servers/{id}/installation`). If `link.epoch` is newer
+  than its own, the record was started afresh: it discards the spool and starts at 1 under the new
+  epoch. If the epochs match, it continues above the highest of `link.applied` and its own counter.
+  In either case it spools a fresh sync, observations and checklist of its current state.
+  If the Registry reports an older epoch, the controller holds the spool and reports the mismatch.
+- **Restored from an older backup.** The restored spool and counter are older than what the
+  registry applied, so without the step above every entry would be refused as stale and removed,
+  and the record would keep the newer, no longer true state until the next change. The read first
+  rule makes the fresh entries newer than anything applied, so the record matches the restored server
+  after one flush. A server whose record cannot be read (the Ops server is unreachable) keeps its
+  spool and does not flush until it can.
+- **Flush.** Oldest revision first, one at a time. On success (`200`) or `409 stale_revision`,
+  remove the entry. A network error or `5xx` holds the entry and stops the flush. On
+  `409 link_epoch_mismatch`, read the record and apply the counter rule above before sending
+  another entry. Report other `4xx` responses in `doctor` and keep the entry for the operator.
+  A newer update to the same setup item can supersede an older update to that item.
+- **Idempotency.** The Registry keeps separate revisions for syncs, observations, the full
+  checklist and each item. `link.applied.setup` reports the highest revision it has received
+  for the checklist or any item. An item update older than that item's latest update or the
+  latest full checklist receives `409 stale_revision` with `"applied":N`. A full checklist
+  applies the snapshot and keeps any newer status edits for the items it includes. A retry of
+  the same revision returns `200` with `"duplicate":true`. Reusing a recorded sync or item
+  revision with different content returns `409 revision_conflict`. Each success answers
+  `{"schema":1,"changes":N,"revision":R,"acknowledged":N}`,
+  where `revision` is the record's own change counter and `acknowledged` the outbox revision held.
+
+The registry's half of this is tested with duplicated, reordered, stale, conflicting and
+partially applied entries, a sync naming another installation, another origin or an inactive
+record, a re-join and a reinstall at another origin, and a registry process killed before its
+commit (`src/agent-servers.test.ts`).
+
+### Ingress
+
+The deployment's ingress does not route any of these paths yet. The Ops ingress needs, for the
+Ops UI, `GET /api/registry/v1/agent-servers` and `GET /api/registry/v1/agent-servers/{id}/installation|inventory`,
+and, for an Agent server's controller reaching the Ops origin, `GET` on
+`/api/registry/v1/agent-servers/{id}/installation|inventory|products…`, `POST …/{id}/sync` and
+`PUT …/{id}/observations` and `…/{id}/setup/items/{item}`, with a JSON body limit as for the
+installer. Both forward only a well-formed bearer credential and no cookie, as today.
+
 ## Storage
 
 SQLite in WAL mode at `/data/registry.sqlite`, with strict tables and immutable, checksummed
 migrations. An empty store gets its baseline on first start. Pending migrations on existing
 data need an explicit, signed release migration (`node /app/dist/cli.js migrate`).
+
+Migration `0002_installations` (suite v4) is one way: it turns the single installation row into
+the own record of an `installations` table, keys installed products by installation, and adds the
+installation to history (empty for every existing entry). An image before it refuses the migrated
+data, so the way back is the backup taken before the upgrade.
