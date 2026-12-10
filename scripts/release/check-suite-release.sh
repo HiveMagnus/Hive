@@ -85,6 +85,11 @@ if [[ -n "$kind" ]]; then
     ( export HIVE_ROOT=$root HIVE_VERSION=$version HIVE_MANIFEST=$agents HIVE_SIGNATURE=$agents.sig HIVE_TRUST_KEY=$trust HIVE_CONFIG=$temporary/agents-$profile.json HIVE_OPERATION=plan
       # shellcheck source=scripts/suite/controller.sh
       source "$root/scripts/suite/controller.sh"
+      # Load the same adapter and Skills validators used by hive.sh plan.
+      # shellcheck source=scripts/suite/adapters.sh
+      source "$root/scripts/suite/adapters.sh"
+      # shellcheck source=scripts/suite/skills-integration.sh
+      source "$root/scripts/suite/skills-integration.sh"
       hive_validate; hive_manifest
       [[ "$HIVE_PLAN_DIGEST" =~ ^[a-f0-9]{64}$ && "$HIVE_CONTROLLER_DIGEST" == "$(jq -r .controllerSHA256 "$agents")" ]] ) ||
       { echo "The controller refused the Agents manifest for the $profile profile" >&2; exit 1; }

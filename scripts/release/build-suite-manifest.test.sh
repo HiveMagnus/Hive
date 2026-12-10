@@ -616,6 +616,27 @@ grep -q 'differs from the Ops manifest' "$temporary/kinds-check.log" || { cat "$
 cp "$temporary/agents.original" "$agents"; sign "$agents"
 if HIVE_RELEASE_MANIFEST="$agents" HIVE_RELEASE_INPUTS="$temporary/kinds-inputs.json" "$root/scripts/release/check-suite-release.sh" 4.0.0 >/dev/null 2>&1; then echo 'The Agents manifest was checked as a release of its own' >&2; exit 1; fi
 kinds_check >/dev/null || { echo 'The restored release of two kinds was refused' >&2; exit 1; }
+
+# Simulate a builder emitting invalid Agents-only metadata so the signature and reproducibility
+# checks pass. Both signed fixtures must reach the controller's integration validators.
+cp "$root/scripts/release/build-suite-manifest.mjs" "$temporary/builder.original"
+sed -i "s/serialize(kindRelease(manifest, 'agents', { link, upgrade }))/serialize({ ...kindRelease(manifest, 'agents', { link, upgrade }), ...JSON.parse(process.env.FIXTURE_AGENT_METADATA ?? '{}') })/" \
+  "$root/scripts/release/build-suite-manifest.mjs"
+refuse_agent_metadata() {
+  local metadata=$1 diagnostic=$2
+  FIXTURE_AGENT_METADATA=$metadata build --version 4.0.0 --inputs "$temporary/kinds-inputs.json" --pinned "$temporary/pinned.json" --output "$ops" >/dev/null
+  sign "$ops"; sign "$agents"
+  if FIXTURE_AGENT_METADATA=$metadata kinds_check > "$temporary/kinds-check.log" 2>&1; then
+    echo "The signed Agents manifest skipped a controller check: $diagnostic" >&2; exit 1
+  fi
+  grep -Fq "$diagnostic" "$temporary/kinds-check.log" || { cat "$temporary/kinds-check.log" >&2; exit 1; }
+}
+refuse_agent_metadata '{"managedInference":{}}' 'Obsolete managed-inference release manifest'
+refuse_agent_metadata '{"nativeClients":{"hiveskills":{"version":"1.0.0"}}}' 'Invalid signed native Skills client'
+mv "$temporary/builder.original" "$root/scripts/release/build-suite-manifest.mjs"
+cp "$temporary/ops.original" "$ops"; sign "$ops"
+cp "$temporary/agents.original" "$agents"; sign "$agents"
+
 # A manifest without a kind beside an agents/ manifest of its name is refused.
 mkdir "$temporary/agents"; cp "$agents" "$temporary/agents/release.json"
 if "$root/scripts/release/check-suite-release.sh" 9.9.9 >/dev/null 2>&1; then echo 'A suite 3 release with an Agents manifest passed' >&2; exit 1; fi
