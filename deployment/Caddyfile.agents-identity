@@ -1,0 +1,33 @@
+	# Agents use the Ops issuer. This same-origin relay only serves the protocol
+	# endpoints needed by the linked public browser client.
+	@agent_identity expression <<CEL
+		"{$HIVE_OPS_IDENTITY_ORIGIN:}" != "" && (
+			({method} == "POST" && {path} == "/api/oathweave/oauth/token") ||
+			({method} == "GET" && {path} in [
+				"/api/oathweave/oauth/jwks",
+				"/api/oathweave/oauth/userinfo",
+				"/api/oathweave/oauth/.well-known/openid-configuration"
+			])
+		)
+		CEL
+	handle @agent_identity {
+		import body_limit 16KiB
+		@agent_identity_without_bearer not path /api/oathweave/oauth/userinfo
+		request_header @agent_identity_without_bearer -Authorization
+		reverse_proxy {$HIVE_OPS_IDENTITY_ORIGIN:https://unconfigured.invalid} {
+			transport http {
+				tls
+				tls_server_name {$HIVE_OPS_IDENTITY_TLS_NAME:unconfigured.invalid}
+				tls_trust_pool file {$HIVE_OPS_IDENTITY_TRUST_FILE:/etc/ssl/certs/ca-certificates.crt}
+				keepalive 2s
+			}
+			header_up -*
+			header_up Host {upstream_hostport}
+			header_up Accept {http.request.header.Accept}
+			header_up Authorization {http.request.header.Authorization}
+			header_up Content-Type {http.request.header.Content-Type}
+			header_up Origin {http.request.header.Origin}
+			header_up X-Forwarded-For {client_ip}
+			header_down -Set-Cookie
+		}
+	}

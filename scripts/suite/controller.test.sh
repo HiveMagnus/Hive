@@ -166,6 +166,28 @@ jq -e '(.services.chattermost.environment.TRUSTED_PROXIES=="10.0.0.0/8,172.16.0.
 jq -e '.services.chattermost.environment|.TRUSTED_PROXIES=="10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,fc00::/7" and .RELAX_AUTH_LIMITS=="true"' \
   "$temporary/suite-relaxed.compose.json" >/dev/null || fail 'Relaxed limits dropped the ChatterMost proxy trust'
 jq '.console.networkSubnet="10.200.0.0/24"' "$temporary/suite.json" > "$temporary/suite-subnet.json"
+for variant in linked public unlinked; do
+  jq --arg variant "$variant" '.kind="agents" |
+    if $variant=="unlinked" then del(.ops) else
+      .ops={url:"https://ops.example.com:8443",installation:"ops",linkProtocol:1} |
+      if $variant=="linked" then .ops.caFile="/opt/hive/config/ops-ca.pem" else . end
+    end' "$temporary/suite.json" > "$temporary/agents-ingress.json"
+  HIVE_CONFIG=$temporary/agents-ingress.json HIVE_MANIFEST=$temporary/suite-release.json hive_render control |
+    jq -e --arg variant "$variant" '
+      .services.ingress | .environment as $e |
+      if $variant=="unlinked" then $e.HIVE_OPS_IDENTITY_ORIGIN==""
+      else
+        $e.HIVE_OPS_IDENTITY_ORIGIN=="https://ops.example.com:8443" and
+        $e.HIVE_OPS_IDENTITY_TLS_NAME=="ops.example.com" and
+        (if $variant=="linked" then
+          $e.HIVE_OPS_IDENTITY_TRUST_FILE=="/run/hive-ops-ca.pem" and
+          any(.volumes[]; .source=="/opt/hive/config/ops-ca.pem" and .target=="/run/hive-ops-ca.pem" and .read_only and .bind.create_host_path==false)
+        else $e.HIVE_OPS_IDENTITY_TRUST_FILE=="/etc/ssl/certs/ca-certificates.crt" end)
+      end
+    ' >/dev/null || fail "Invalid Agent server identity relay for $variant"
+done
+jq -e '.services.ingress.environment.HIVE_OPS_IDENTITY_ORIGIN==null' "$temporary/suite-default.compose.json" >/dev/null ||
+  fail 'The v3 ingress got an Ops identity relay'
 HIVE_CONFIG=$temporary/suite-subnet.json hive_render control | jq -e '.services.chattermost.environment.TRUSTED_PROXIES=="10.200.0.0/24"' >/dev/null ||
   fail 'ChatterMost does not trust exactly the pinned suite network'
 # HiveSkills 1.10.0 and later trust the ingress on their host the same way; an older image, which

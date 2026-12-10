@@ -67,6 +67,7 @@
 	header_down -Set-Cookie
 }
 
+# @hive-kind begin ops
 # Magnus's browser routes. A Magnus in this installation is verified against the suite authority,
 # as every other product is. An external Magnus, on another host and managed separately, has a
 # publicly trusted certificate: setup sets MAGNUS_TRUST_FILE to this image's system trust store,
@@ -204,6 +205,8 @@
 	}
 }
 
+# @hive-kind end
+# @hive-kind begin ops
 # Hive Registry: this installation's install catalog, not the HiveSkills skills
 # registry. Default deny: GET only, an explicit route list, no cookies, and only a
 # well-formed bearer credential. The registry decides what that credential may see.
@@ -216,6 +219,7 @@
 	header_down -Set-Cookie
 }
 
+# @hive-kind end
 {$HIVE_CONSOLE_HOST} {
 	tls /config/console.crt /config/console.key
 	# Response security headers for everything the console origin serves. "?" sets a header only
@@ -245,6 +249,7 @@
 	handle /_hive/refused {
 		respond "API unavailable" 404
 	}
+# @hive-kind begin ops
 	# Present only on an installation migrated from native services (hive.sh migrate-native):
 	# the paths its clients already use on this port. Imported first, so these win.
 	import /config/native-routes*.caddy
@@ -270,6 +275,8 @@
 			header_down -Set-Cookie
 		}
 	}
+# @hive-kind end
+# @hive-kind begin agents
 	handle /api/emberpath/health/ready {
 		import body_limit 16KiB
 		rewrite * /health/ready
@@ -277,6 +284,8 @@
 			import stateless_backend {$EMBERPATH_TLS_NAME:unconfigured.invalid}
 		}
 	}
+# @hive-kind end
+# @hive-kind begin ops
 	handle /api/cindertrace/health/ready {
 		import body_limit 16KiB
 		rewrite * /ready
@@ -284,6 +293,8 @@
 			import stateless_backend {$CINDERTRACE_TLS_NAME:unconfigured.invalid}
 		}
 	}
+# @hive-kind end
+# @hive-kind begin agents
 	handle_path /api/emberpath/* {
 		# Emberpath's admin API takes 2 MiB (MAX_ADMIN_BODY_BYTES).
 		import body_limit {$HIVE_INGRESS_MAX_BODY_EMBERPATH:4MiB}
@@ -292,6 +303,8 @@
 			import product_backend {$EMBERPATH_TLS_NAME:unconfigured.invalid} "__Host-oathweave_sso|iam_refresh|hivemem_dash|hive_skills_session|cindertrace_session|MMSID|MMUSERID|MMCSRF"
 		}
 	}
+# @hive-kind end
+# @hive-kind begin ops
 	handle_path /api/oathweave/* {
 		# Oathweave takes 1 MiB, and at most 10 MiB when configured (MAX_REQUEST_BODY_BYTES).
 		import body_limit {$HIVE_INGRESS_MAX_BODY_OATHWEAVE:10MiB}
@@ -300,6 +313,8 @@
 			import product_backend {$OATHWEAVE_TLS_NAME:unconfigured.invalid} "hive_router_admin|hivemem_dash|hive_skills_session|cindertrace_session|MMSID|MMUSERID|MMCSRF"
 		}
 	}
+# @hive-kind end
+# @hive-kind begin agents
 	handle_path /api/hivemem/* {
 		# HiveMem takes 1 MiB (HIVEMEM_MAX_BODY_BYTES), and 64 MiB for a workspace import.
 		import body_limit {$HIVE_INGRESS_MAX_BODY_HIVEMEM:64MiB}
@@ -315,6 +330,8 @@
 			import product_backend {$HIVESKILLS_TLS_NAME:unconfigured.invalid} "__Host-oathweave_sso|iam_refresh|hive_router_admin|hivemem_dash|cindertrace_session|MMSID|MMUSERID|MMCSRF"
 		}
 	}
+# @hive-kind end
+# @hive-kind begin ops
 	handle_path /api/cindertrace/* {
 		# Cindertrace takes 256 KiB.
 		import body_limit {$HIVE_INGRESS_MAX_BODY_CINDERTRACE:1MiB}
@@ -323,6 +340,8 @@
 			import product_backend {$CINDERTRACE_TLS_NAME:unconfigured.invalid} "__Host-oathweave_sso|iam_refresh|hive_router_admin|hivemem_dash|hive_skills_session|MMSID|MMUSERID|MMCSRF"
 		}
 	}
+# @hive-kind end
+# @hive-kind begin agents
 	handle_path /api/chattermost/* {
 		# A ChatterMost file upload is at most 30 MiB.
 		import body_limit {$HIVE_INGRESS_MAX_BODY_CHATTERMOST:32MiB}
@@ -330,6 +349,8 @@
 			import product_backend {$CHATTERMOST_TLS_NAME:unconfigured.invalid} "__Host-oathweave_sso|iam_refresh|hive_router_admin|hivemem_dash|hive_skills_session|cindertrace_session"
 		}
 	}
+# @hive-kind end
+# @hive-kind begin ops
 	# Magnus is reached only by the browser console, with a bearer token. The
 	# routes below are the browser-facing rows of Magnus's docs/console-api.md and
 	# nothing else: machine-only, excluded and retired routes answer 404 here.
@@ -720,6 +741,8 @@
 			header_down -Set-Cookie
 		}
 	}
+# @hive-kind end
+# @hive-kind begin agents
 	# Emberfold has an optional co-located HTTP listener. HTTPS terminates here;
 	# its own bearer token remains mandatory and is supplied by the native client.
 	handle_path /api/emberfold/* {
@@ -751,12 +774,16 @@
 			import product_backend {$CHATTERMOST_TLS_NAME:unconfigured.invalid} "__Host-oathweave_sso|iam_refresh|hive_router_admin|hivemem_dash|hive_skills_session|cindertrace_session"
 		}
 	}
+# @hive-kind end
+# @hive-kind begin ops
 	handle /api/v1/security-fusion/* {
 		import body_limit {$HIVE_INGRESS_MAX_BODY_CINDERTRACE:1MiB}
 		reverse_proxy {$CINDERTRACE_ENDPOINT:https://unconfigured.invalid} {
 			import product_backend {$CINDERTRACE_TLS_NAME:unconfigured.invalid} "__Host-oathweave_sso|iam_refresh|hive_router_admin|hivemem_dash|hive_skills_session|MMSID|MMUSERID|MMCSRF"
 		}
 	}
+# @hive-kind end
+# @hive-kind agents-identity
 	@unknown_api path /api/* /api-docs/*
 	handle @unknown_api {
 		respond "API unavailable" 404
@@ -784,10 +811,12 @@
 	}
 }
 
+# @hive-kind begin ops
 # Present only on a migrated installation: the native listeners its clients already use. On a
 # fresh installation with a Magnus agent port, native-listeners-magnus-agents.caddy serves it.
 import /config/native-listeners*.caddy
 
+# @hive-kind end
 # Container-local readiness only; never published on the host.
 http://127.0.0.1:8081 {
 	respond /ready "ready" 200

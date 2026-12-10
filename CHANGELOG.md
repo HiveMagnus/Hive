@@ -15,6 +15,9 @@ All notable changes to this project are documented in this file. The format is b
     controller checks the new keys and installs an installation only from the manifest of its
     kind. An Agent server's offline plan verifies its Agents manifest and checks the configured
     Ops link protocol. The plan names its kind and Ops origin without adding a local Hive Registry.
+  - The kind-aware controller renders separate ingress routes for Ops and Agents. Linked Agent
+    servers can relay browser token exchange and issuer reads through a verified HTTPS hop to Ops.
+    The relay strips cookies and does not expose authorization or IAM administration routes.
   - From suite 4.0.0 the manifest builder writes two manifests from one inputs file: the Ops
     manifest `releases/X.Y.Z.json` and the Agents manifest `releases/agents/X.Y.Z.json`, each with
     `kind`, `link` and `upgrade.minSuiteFrom` and the same controller digest. Both are signed, and
