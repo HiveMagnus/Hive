@@ -32,6 +32,17 @@ jq -n '{schema:1,version:"9.9.9",user:"1000:1000",products:({
   "chattermost":"chattermost","chat-migrator":"chattermost-migrator","emberfold":"emberfold"}|with_entries(.value={image:("ghcr.io/example/"+.value+":1.0.0"),version:"1.0.0",platforms:["linux/amd64","linux/arm64"]}))}' > "$temporary/inputs.json"
 jq --arg digest "$(digest 7)" '.products|map_values(.image|sub(":[0-9.]+$";"@"+$digest))' "$temporary/inputs.json" > "$temporary/pinned.json"
 node "$root/scripts/release/build-suite-manifest.mjs" --version 9.9.9 --inputs "$temporary/inputs.json" --pinned "$temporary/pinned.json" --output "$temporary/release.json" >/dev/null
+# A Node rebuild changes the immutable image reference while preserving the product version.
+jq '.products.emberpath.image += "-node26.15.0"' "$temporary/inputs.json" > "$temporary/node-rebuild-inputs.json"
+node "$root/scripts/release/build-suite-manifest.mjs" --version 9.9.9 --inputs "$temporary/node-rebuild-inputs.json" --pinned "$temporary/pinned.json" --output "$temporary/node-rebuild.json" >/dev/null
+cmp "$temporary/release.json" "$temporary/node-rebuild.json"
+for change in '.products.emberpath.image += "-node26.15"' '.products.emberpath.image += "-rc.1"' '.products.emberpath.image += "-node26.15.0" | .products.emberpath.version="1.0.1"'; do
+  jq "$change" "$temporary/inputs.json" > "$temporary/bad-inputs.json"
+  if node "$root/scripts/release/build-suite-manifest.mjs" --version 9.9.9 --inputs "$temporary/bad-inputs.json" --pinned "$temporary/pinned.json" --output "$temporary/bad.json" >/dev/null 2>&1; then
+    echo "An invalid product image tag passed: $change" >&2
+    exit 1
+  fi
+done
 # The production builder must still refuse uncommitted controller changes.
 printf '\n' >> "$root/hive.sh"
 if node "$root/scripts/release/build-suite-manifest.mjs" --version 9.9.9 --inputs "$temporary/inputs.json" --pinned "$temporary/pinned.json" --output "$temporary/dirty.json" >/dev/null 2>&1; then echo 'An uncommitted controller was pinned' >&2; exit 1; fi

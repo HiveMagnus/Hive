@@ -6,7 +6,11 @@ All notable changes to this project are documented in this file. The format is b
 
 ## [Unreleased]
 
-- Verifies both native architectures before publishing image-only runtime rebuilds for suite products.
+## [3.25.8] - 2026-12-09
+
+- Pins 12 product images rebuilt with Node.js 26.15.0 for the December security fixes.
+- Keeps the existing application versions and uses the normal suite upgrade from 3.25.7.
+  See the [3.25.8 upgrade notes](UPGRADING.md#suite-3258-product-node-security-update).
 
 ## [3.25.7] - 2026-12-09
 
