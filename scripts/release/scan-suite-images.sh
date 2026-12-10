@@ -9,6 +9,8 @@
 # with --skip-db-update. It is downloaded again when it was built more than 24 hours ago (Trivy
 # publishes a new one daily). No image is scanned with a database downloaded more than 24 hours
 # ago or built more than 48 hours ago: the script fails closed and says so.
+# Given the Ops manifest of a release of two kinds (suite 4), the images of its Agents manifest
+# releases/agents/X.Y.Z.json are scanned with it; an Agents manifest is not scanned on its own.
 # Usage: scripts/release/scan-suite-images.sh releases/X.Y.Z.json [REPORT_DIR]
 set -Eeuo pipefail
 root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd)
@@ -22,7 +24,9 @@ trivy=aquasec/trivy@sha256:be1190afcb28352bfddc4ddeb71470835d16462af68d310f9f4bc
 cache=${TRIVY_CACHE_DIR:-${XDG_CACHE_HOME:-$HOME/.cache}/hive-trivy}
 mkdir -p "$reports" "$reports/raw" "$cache"
 failed=0
-images=$(jq -er '[.components[]|.image,(.initialization.image // empty)]|unique|if length==0 then error("No pinned images") else .[] end' "$manifest") || { echo 'Manifest must contain pinned images' >&2; exit 1; }
+# A release of two kinds is scanned whole: the Ops manifest brings its Agents manifest.
+manifests=$(bash "$root/scripts/release/release-manifests.sh" list "$manifest") && mapfile -t manifests <<< "$manifests" || exit 1
+images=$(jq -ers '[.[].components[]|.image,(.initialization.image // empty)]|unique|if length==0 then error("No pinned images") else .[] end' "${manifests[@]}") || { echo 'Manifest must contain pinned images' >&2; exit 1; }
 while IFS= read -r image; do
   [[ "$image" =~ ^[a-zA-Z0-9._:/-]+@sha256:[a-f0-9]{64}$ ]] || { echo 'Manifest image must be pinned to a SHA256 digest' >&2; exit 1; }
 done <<< "$images"

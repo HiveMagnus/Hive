@@ -7,7 +7,7 @@
 // Prose: Markdown at the root (README, CONTRIBUTING, UPGRADING, CHANGELOG, SECURITY,
 // CODE_OF_CONDUCT), Markdown anywhere under docs/, and the deployment guides (deployment/*.md).
 // None of these is a controller runtime file or read by the recovery corpus. A release pull request
-// may also add (never change) releases/X.Y.Z files and add or change deployment/upgrade-matrix.json.
+// may also add (never change) releases/X.Y.Z and releases/agents/X.Y.Z files and add or change deployment/upgrade-matrix.json.
 // Everything else, docs/acceptance JSON included, runs the full corpus and the whole CI.
 const prose = [
   /^(README|CONTRIBUTING|UPGRADING|CHANGELOG|SECURITY|CODE_OF_CONDUCT)\.md$/,
@@ -16,7 +16,10 @@ const prose = [
 ];
 // New signed release files: the manifest, its signature and inputs, and the signed reviewed
 // extension list with its signature. Committed release files are immutable, so only additions count.
+// A release of two kinds (suite 4) also adds its Agents manifest and signature in releases/agents/;
+// they count only with the new Ops manifest releases/X.Y.Z.json of the same version.
 const releaseFile = /^releases\/(\d+\.\d+\.\d+)\.(json|json\.sig|inputs\.json|reviewed-extensions\.json|reviewed-extensions\.json\.sig)$/;
+const agentsReleaseFile = /^releases\/agents\/(\d+\.\d+\.\d+)\.(json|json\.sig)$/;
 const releaseDocument = /^deployment\/upgrade-matrix\.json$/;
 import { execFileSync } from 'node:child_process';
 import { appendFileSync, readFileSync } from 'node:fs';
@@ -26,7 +29,7 @@ const result = (recovery, reason, releases = []) => ({ full: recovery === 'full'
 
 export function recoveryScope(changes) {
   if (!changes.length) return result('full', 'empty-or-unknown-diff');
-  const releases = new Set();
+  const releases = new Set(), agentsReleases = new Set();
   let releaseOnly = false;
   for (const { status, oldMode, newMode, path } of changes) {
     if (!['A', 'M'].includes(status) || newMode !== '100644' || (status === 'M' && oldMode !== '100644')) return result('full', 'special-change');
@@ -34,11 +37,14 @@ export function recoveryScope(changes) {
     if (prose.some((pattern) => pattern.test(path))) continue;
     const release = releaseFile.exec(path);
     if (release && status === 'A') { releases.add(release[1]); releaseOnly = true; continue; }
+    const agentsRelease = agentsReleaseFile.exec(path);
+    if (agentsRelease && status === 'A') { agentsReleases.add(agentsRelease[1]); releaseOnly = true; continue; }
     if (releaseDocument.test(path)) { releaseOnly = true; continue; }
     return result('full', 'installer-shared-or-unclassified-change');
   }
   // A release pull request adds at least one signed manifest; the matrix alone is not a release.
   const manifests = [...releases].filter((version) => changes.some(({ path, status }) => status === 'A' && path === `releases/${version}.json`));
+  if ([...agentsReleases].some((version) => !manifests.includes(version))) return result('full', 'agents-manifest-without-its-release');
   if (releaseOnly && !manifests.length) return result('full', 'release-files-without-a-new-manifest');
   if (releaseOnly) return result('none', 'release-only-pr', manifests.sort(compareVersions));
   return result('focused', 'prose-only-pr');

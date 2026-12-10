@@ -72,4 +72,26 @@ if SCAN_DB_FAIL=true bash "$root/scripts/release/scan-suite-images.sh" "$work/ma
 rm -rf "$work/cache"
 if SCAN_DB_FAIL=true bash "$root/scripts/release/scan-suite-images.sh" "$work/manifest.json" "$work/nodb" > "$work/nodb.log" 2>&1; then echo 'Scanned without a database' >&2; exit 1; fi
 grep -q 'could not be downloaded' "$work/nodb.log" || { echo 'The download failure is unclear' >&2; exit 1; }
-printf 'PASS: database downloaded once a day, reused across architectures and scans, never downloaded over 24 h or built over 48 h ago; retained full reports, unfixed finding refusal, both architectures, invalid policy, empty manifest, malformed report and scanner failure\n'
+# A release of two kinds: the Ops manifest brings the Agents manifest, each image scanned once.
+image() { printf 'example.com/%s@sha256:%064d' "$1" "$2"; }
+mkdir -p "$work/kinds/agents"; : > "$SCAN_CALLS"
+jq -n --arg shared "$(image ingress 1)" --arg ops "$(image magnus 2)" '{version:"4.0.0",kind:"ops",components:{ingress:{image:$shared},magnus:{image:$ops}}}' > "$work/kinds/4.0.0.json"
+jq -n --arg shared "$(image ingress 1)" --arg agents "$(image hivemem 3)" --arg migrator "$(image migrator 4)" '{version:"4.0.0",kind:"agents",components:{ingress:{image:$shared},hivemem:{image:$agents,initialization:{image:$migrator}}}}' > "$work/kinds/agents/4.0.0.json"
+HIVE_IMAGE_SECURITY_MODE=fixable bash "$root/scripts/release/scan-suite-images.sh" "$work/kinds/4.0.0.json" "$work/kinds-reports" > "$work/kinds.log"
+[[ $(find "$work/kinds-reports/raw" -type f | wc -l) == 8 ]] || { cat "$work/kinds.log" >&2; echo 'A release of two kinds was not scanned whole, once per image and architecture' >&2; exit 1; }
+for name in ingress magnus hivemem migrator; do grep -q "example.com/$name@" "$SCAN_CALLS" || { echo "The $name image of a release of two kinds was not scanned" >&2; exit 1; }; done
+# Fail closed: an Ops manifest without its Agents manifest, an Agents manifest alone, another
+# release's Agents manifest, and a suite 3 manifest beside an Agents manifest scan nothing.
+: > "$SCAN_CALLS"
+refused() { if bash "$root/scripts/release/scan-suite-images.sh" "$1" "$work/refused" > "$work/refused.log" 2>&1; then echo "Scanned: $2" >&2; exit 1; fi; [[ ! -s "$SCAN_CALLS" ]] || { echo "Images were scanned: $2" >&2; exit 1; }; }
+refused "$work/kinds/agents/4.0.0.json" 'an Agents manifest on its own'
+mv "$work/kinds/agents/4.0.0.json" "$work/kinds/agents.json"
+refused "$work/kinds/4.0.0.json" 'an Ops manifest without its Agents manifest'
+jq '.version="4.0.1"' "$work/kinds/agents.json" > "$work/kinds/agents/4.0.0.json"
+refused "$work/kinds/4.0.0.json" 'the Agents manifest of another release'
+jq 'del(.kind)' "$work/kinds/4.0.0.json" > "$work/kinds/next" && mv "$work/kinds/next" "$work/kinds/4.0.0.json"
+refused "$work/kinds/4.0.0.json" 'a suite 3 manifest beside an Agents manifest'
+rm -r "$work/kinds/agents"
+bash "$root/scripts/release/scan-suite-images.sh" "$work/kinds/4.0.0.json" "$work/single" > /dev/null
+[[ $(grep -c -- '--skip-db-update' "$SCAN_CALLS") == 8 ]] || { echo 'A manifest without a kind was not scanned alone' >&2; exit 1; }
+printf 'PASS: database downloaded once a day, reused across architectures and scans, never downloaded over 24 h or built over 48 h ago; retained full reports, unfixed finding refusal, both architectures, invalid policy, empty manifest, malformed report, scanner failure and a release of two kinds scanned whole\n'

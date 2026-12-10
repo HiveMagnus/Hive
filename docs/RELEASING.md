@@ -104,6 +104,15 @@ release's bytes only from the controller source of that release's tag.
    Images that are not public yet need `docker login ghcr.io` first.
    With `reviewedExtensions` in the inputs it also writes `releases/X.Y.Z.reviewed-extensions.json`
    and pins it in the manifest (see [below](#the-signed-reviewed-extension-list)).
+
+   From suite 4.0.0 a release is two manifests. When the inputs carry `link`
+   (`{"protocol": N, "accepts": [N, ...]}`) and `upgrade` (`{"minSuiteFrom": "X.Y.Z"}`), the same
+   command also writes `releases/agents/X.Y.Z.json`: the manifest of an Agent server, while
+   `releases/X.Y.Z.json` becomes the manifest of the Ops server. Both carry `kind`, the same
+   `controllerSHA256`, `link` and `upgrade`; which component belongs to which kind is
+   `KIND_COMPONENTS` in `scripts/suite/release-contracts.mjs`. Sign both in step 4, each with its own
+   `.sig` beside it; `--check` and `check-suite-release.sh` check both. The Agents manifest is in a
+   directory of its own because suite 3 launchers take every `releases/X.Y.Z*.json` for a release.
 4. **Sign it** offline, on the machine that holds the publisher key. Sign the manifest, and the
    reviewed-extension list when the release has one, each with its own detached signature:
 
