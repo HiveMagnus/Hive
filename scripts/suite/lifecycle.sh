@@ -3,6 +3,7 @@
 hive_action() {
   local host=$1 file script=''
   local HIVE_HOST_LOCAL_SUDO=${HIVE_HOST_LOCAL_SUDO:-false}
+  local HIVE_HOST_REMOTE_SUDO=${HIVE_HOST_REMOTE_SUDO:-false}
   # Native discovery and recovery read root-private product state. Use the same
   # interactive sudo transport as host-agent installation, only for these known
   # lifecycle actions on the host that actually places Magnus. Remote privilege
@@ -18,7 +19,12 @@ hive_action() {
       esac
       ;;
   esac
-  local -a files=(ownership-host.sh public-runtime.sh integrity-host.sh input-artifacts-host.sh native-initialization-host.sh adapters-host.sh native-backup-host.sh restore-recovery-host.sh inference-registration.sh magnus-environment-host.sh env-file-host.sh initialize-migrations-host.sh rehearsal-copy-host.sh host-runtime.sh)
+  if [[ "$2" == activate ]] && jq -e '.kind!=null' "$HIVE_CONFIG" >/dev/null; then
+    if jq -e --arg host "$host" '.hosts[$host].target=="local"' "$HIVE_CONFIG" >/dev/null; then
+      if [[ $(id -u) != 0 ]]; then HIVE_HOST_LOCAL_SUDO=true; fi
+    else HIVE_HOST_REMOTE_SUDO=true; fi
+  fi
+  local -a files=(ownership-host.sh public-runtime.sh integrity-host.sh input-artifacts-host.sh native-initialization-host.sh adapters-host.sh native-backup-host.sh restore-recovery-host.sh inference-registration.sh magnus-environment-host.sh env-file-host.sh initialize-migrations-host.sh rehearsal-copy-host.sh firewall-host.sh host-runtime.sh)
   [[ "$2" != snapshot ]] || files=(ownership-host.sh integrity-host.sh adapters-host.sh native-backup-host.sh snapshot-host.sh host-runtime.sh)
   for file in "${files[@]}"; do script+=$(cat "$HIVE_ROOT/scripts/suite/$file")$'\n'; done
   # The host script travels as one command-line argument, which the kernel bounds at 128 KiB.

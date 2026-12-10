@@ -106,7 +106,7 @@ hive_ingress_template() {
   local kind=suite
   if [[ -n "${HIVE_CONFIG:-}" ]]; then kind=$(jq -er '.kind // "suite"' "$HIVE_CONFIG"); fi
   if [[ "$kind" == ops || "$kind" == agents ]]; then
-    awk -v kind="$kind" -v identity="$caddyfile.agents-identity" -v legacy="$line" '
+    awk -v kind="$kind" -v caddyfile="$caddyfile" -v legacy="$line" '
       /^# @hive-kind begin (ops|agents)$/ {
         if (section != "") exit 1
         section = $4
@@ -118,18 +118,19 @@ hive_ingress_template() {
         section = ""
         next
       }
-      /^# @hive-kind agents-identity$/ {
-        if (section != "" || ++insertions != 1) exit 1
-        if (kind == "agents") {
-          while ((line_read = getline fragment < identity) > 0) print fragment
+      /^# @hive-kind (agents-identity|ops-access)$/ {
+        if (section != "" || ++insertions[$3] != 1) exit 1
+        if (index($3, kind "-") == 1) {
+          path = caddyfile "." $3
+          while ((line_read = getline fragment < path) > 0) print fragment
           if (line_read < 0) exit 1
-          close(identity)
+          close(path)
         }
         next
       }
       /^# @hive-kind/ { exit 1 }
       (section == "" || section == kind) && $0 != legacy { print }
-      END { if (section != "" || !seen["ops"] || !seen["agents"] || insertions != 1) exit 1 }
+      END { if (section != "" || !seen["ops"] || !seen["agents"] || insertions["ops-access"] != 1 || insertions["agents-identity"] != 1) exit 1 }
     ' "$caddyfile" | base64 -w0 || hive_die 'Cannot render the signed ingress routes for this installation kind'
     return
   fi
@@ -148,8 +149,8 @@ hive_cleanup() {
 }
 # Keep this a literal printf list: the launcher parses it without executing downloaded code.
 hive_runtime_files() {
-  printf '%s\n' LICENSE hive.sh deployment/Caddyfile deployment/Caddyfile.agents-identity \
-    scripts/suite/controller.sh scripts/suite/host-request.jq scripts/suite/entry-point.sh scripts/suite/hive-entry.sh scripts/suite/release-launcher.sh scripts/suite/lifecycle.sh scripts/suite/host-runtime.sh \
+  printf '%s\n' LICENSE hive.sh deployment/Caddyfile deployment/Caddyfile.agents-identity deployment/Caddyfile.ops-access \
+    scripts/suite/controller.sh scripts/suite/host-request.jq scripts/suite/entry-point.sh scripts/suite/hive-entry.sh scripts/suite/release-launcher.sh scripts/suite/lifecycle.sh scripts/suite/host-runtime.sh scripts/suite/firewall-host.sh \
     scripts/suite/guided-setup.sh scripts/suite/console-certificate-service.sh scripts/install-prerequisites.sh scripts/console-certificate.sh scripts/prepare-terminal.sh \
     scripts/suite/skills-integration.sh scripts/suite/skills-integration-host.sh scripts/suite/skills-preparation-host.sh scripts/suite/skills-executor.sh scripts/suite/skills-executor-host.sh \
     scripts/suite/adapters.sh scripts/suite/native-initialization-host.sh scripts/suite/adapters-host.sh scripts/suite/inference-registration.sh \
@@ -762,7 +763,7 @@ hive_validate() {
   jq -e '
     def id: type=="string" and test("^[a-z][a-z0-9-]{0,47}$");
     def path: type=="string" and startswith("/") and test("^/[A-Za-z0-9_./-]+$") and (split("/") | all(. != ".."));
-    (keys-["schema","installation","kind","tenant","ops","release","configurationRevision","profile","origin","hosts","components","console","bootstrap","agents","inference","skillsDeployment","nativeMigration","external","retention","containerLogs","containerLimits"]|length==0) and
+    (keys-["schema","installation","kind","tenant","ops","release","configurationRevision","profile","origin","hosts","components","console","bootstrap","agents","inference","skillsDeployment","nativeMigration","external","retention","containerLogs","containerLimits","firewall"]|length==0) and
     ((.configurationRevision // "1")|type=="string" and test("^[A-Za-z0-9][A-Za-z0-9._-]{0,95}$")) and
     .schema==1 and (.installation|id) and (.profile|IN("core","full","custom")) and
     (.origin|type=="string" and test("^https://[A-Za-z0-9.-]+(:[0-9]+)?$")) and
@@ -800,6 +801,18 @@ hive_validate() {
         (.linkProtocol|type=="number" and floor==. and .>=1 and .<=65535) and
         (if has("caFile") then .caFile|path else true end)) else true end)
     ' "$HIVE_CONFIG" >/dev/null 2>&1 || hive_die 'Hive 4 installations need kind "ops" or "agents" and one host. Only kind "agents" can name an Ops link at a separate HTTPS origin. See examples/installation.schema.json'
+  fi
+  if jq -e 'has("firewall")' "$HIVE_CONFIG" >/dev/null; then
+    jq -e '
+      . as $config |
+      (.kind|IN("ops","agents")) and .console!=null and .bootstrap.productEndpoints==null and
+      (.firewall|type=="object" and
+        (keys-(if $config.kind=="ops" then ["operators","signIn","links","nodes"] else ["operators","clients","ops","nodes"] end)|length==0) and
+        (.operators|type=="array" and length>0) and
+        all(.[];type=="array" and length<=64 and (unique|length)==length and
+          all(.[];type=="string" and length<=49 and test("^[0-9a-fA-F:.]+/[0-9]{1,3}$"))))
+    ' "$HIVE_CONFIG" >/dev/null ||
+      hive_die 'Invalid Hive 4 firewall source classes. Set operator CIDRs and publish only through the installation ingress.'
   fi
   if jq -e 'has("containerLogs")' "$HIVE_CONFIG" >/dev/null; then
     jq -e '
@@ -1185,6 +1198,18 @@ hive_doctor() {
   fi
 }
 
+hive_firewall_doctor() {
+  local host HIVE_HOST_LOCAL_SUDO=false
+  jq -e '.kind!=null' "$HIVE_CONFIG" >/dev/null || return 0
+  jq -e '.firewall!=null' "$HIVE_CONFIG" >/dev/null || hive_die 'Hive 4 firewall source classes are missing'
+  host=$(jq -er '.console.host' "$HIVE_CONFIG")
+  if [[ $(id -u) != 0 ]] && jq -e --arg h "$host" '.hosts[$h].target=="local"' "$HIVE_CONFIG" >/dev/null; then
+    HIVE_HOST_LOCAL_SUDO=true
+  fi
+  HIVE_HOST_ACTION=firewall-check hive_host "$host" "$(cat "$HIVE_ROOT/scripts/suite/firewall-host.sh"; printf '\nread -r input\nhive_host_firewall <<< "$input"\nhive_firewall_check_boot "$input"\n')" ||
+    hive_die 'The Hive 4 ingress firewall does not match its policy'
+}
+
 hive_render() {
   local host=$1
   jq -n --slurpfile config "$HIVE_CONFIG" --slurpfile release "$HIVE_MANIFEST" --arg host "$host" --argjson relax "${HIVE_RELAX_AUTH_LIMITS:-false}" '
@@ -1231,7 +1256,7 @@ hive_render() {
       .key as $name | .value as $placement |
       ($r.components[$name].kind // "application") as $kind |
       {key:$name,value:($r.components[$name].service + {
-        image:$r.components[$name].image, restart:"unless-stopped",
+        image:$r.components[$name].image, restart:(if $kind=="ingress" and $c.kind!=null then "no" else "unless-stopped" end),
         security_opt:["no-new-privileges:true"],cap_drop:["ALL"],read_only:true,init:true,stop_grace_period:"45s",logging:$logging,tmpfs:(["/tmp:mode=1777"] + (($r.components[$name].service.tmpfs // []) | map(. as $path | ($r.components[$name].service.user|split(":")) as $owner | $path+":uid="+$owner[0]+",gid="+$owner[1]+",mode=700")) + (if $kind=="static-ui" then ($r.components[$name].service.user|split(":")) as $user | ["/var/cache/nginx:uid="+$user[0]+",gid="+$user[1]+",mode=700","/var/run:uid="+$user[0]+",gid="+$user[1]+",mode=700"] else [] end)),
         volumes:((if $kind=="static-ui" then [{type:"bind",source:$c.console.runtimeFile,target:"/usr/share/nginx/html/runtime.json",read_only:true}] else [{type:"bind",source:($c.hosts[$host].directory+"/data/"+$name),target:"/data"}] end) +
           (if $placement.configDirectory then [{type:"bind",source:$placement.configDirectory,target:"/config",read_only:true}] else [] end))
@@ -1257,6 +1282,16 @@ hive_render() {
       if $c.ops.caFile then
         .services.ingress.volumes += [{type:"bind",source:$c.ops.caFile,target:"/run/hive-ops-ca.pem",read_only:true,bind:{create_host_path:false}}]
       else . end
+    elif $c.kind=="ops" and .services.ingress and $c.firewall then
+      def cidrs($class): $c.firewall[$class]|map(@json)|join(",");
+      .services.ingress.environment = ((.services.ingress.environment // {}) + {
+        HIVE_OPS_SOURCE_POLICY:"true",
+        HIVE_OPS_OPERATORS:cidrs("operators"),
+        HIVE_OPS_SIGN_IN_ENABLED:((($c.firewall.signIn // [])|length>0)|tostring),
+        HIVE_OPS_SIGN_IN:(if ($c.firewall.signIn // [])|length>0 then cidrs("signIn") else "\"192.0.2.255/32\"" end),
+        HIVE_OPS_LINKS_ENABLED:((($c.firewall.links // [])|length>0)|tostring),
+        HIVE_OPS_LINKS:(if ($c.firewall.links // [])|length>0 then cidrs("links") else "\"192.0.2.255/32\"" end)
+      })
     else . end |
     .services|=with_entries(.value+=limits(.key))'
 }
@@ -1504,6 +1539,13 @@ hive_main() {
   trap hive_cleanup EXIT
   hive_registry_configuration "$command"
   hive_validate
+  case "$command" in
+    init|install|adopt|upgrade|rollback|restore)
+      if jq -e '.kind!=null and .firewall==null' "$HIVE_CONFIG" >/dev/null; then
+        hive_die 'Hive 4 needs reviewed firewall source classes before installation or activation'
+      fi
+      ;;
+  esac
   # Every path to a release (--release, --manifest without it, the installation file or this
   # checkout's own release) ends in HIVE_VERSION, and hive_manifest requires the signed manifest
   # to name exactly it. A withdrawn release is refused here before anything is planned or changed.
@@ -1538,7 +1580,7 @@ hive_main() {
       return;;
     doctor)
       if [[ "$HIVE_JSON" == true ]]; then hive_doctor_json; return; fi
-      hive_registry_preflight; hive_registry_doctor; hive_agent_dependencies_doctor; return;;
+      hive_registry_preflight; hive_firewall_doctor; hive_registry_doctor; hive_agent_dependencies_doctor; return;;
     logs) hive_logs "${registry_arguments[@]}"; return;;
     support-bundle) hive_support_bundle; return;;
     registry) hive_registry_command "${registry_arguments[@]}"; return;;

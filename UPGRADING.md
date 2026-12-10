@@ -46,6 +46,13 @@ The Agent ingress reads its identity upstream from the installation's `ops.url` 
 private Ops certificate authority, set `ops.caFile` to the verified CA bundle on the Agent host.
 The controller mounts that bundle read-only for the OAuth relay.
 
+Before activating either kind, supply the operator networks in `firewall.operators`.
+An Ops server can also define `signIn`, `links` and `nodes`. An Agent server can define
+`clients`, `ops` and `nodes`. Use CIDRs for each source class. Hive scopes the Docker
+firewall to the installation bridge and configures the ingress to start after its filter
+is restored. Run `hive.sh doctor` on the installation to check its active and startup
+policies.
+
 ## Hive 4 Registry groundwork
 
 The Registry migration `0002_installations` keeps the existing installation and its

@@ -3,6 +3,7 @@
   "suite": [
     {"run": ["bash", "scripts/release/scan-suite-images.test.sh"]},
     {"run": ["bash", "scripts/release/release-manifests.test.sh"]},
+    {"run": ["bash", "scripts/suite/firewall-host.test.sh"]},
     {"run": ["bash", "scripts/suite/release-launcher.test.sh"]},
     {"run": ["bash", "scripts/suite/guided-setup-release.test.sh"]},
     {"run": ["bash", "scripts/suite/entry-point.test.sh"]},

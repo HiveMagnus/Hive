@@ -1,0 +1,27 @@
+	# The host firewall admits only the configured networks. This matcher further confines
+	# non-operator networks that share the Ops HTTPS listener.
+	@ops_source_denied expression <<CEL
+		"{$HIVE_OPS_SOURCE_POLICY:false}" == "true" && !(
+			client_ip({$HIVE_OPS_OPERATORS:"192.0.2.255/32"}) ||
+			(method("GET", "HEAD") && path("/_hive/ready")) ||
+			("{$HIVE_OPS_SIGN_IN_ENABLED:false}" == "true" &&
+				client_ip({$HIVE_OPS_SIGN_IN:"192.0.2.255/32"}) && (
+					(method("GET", "HEAD") && path("/auth/authorize", "/runtime.json", "/favicon.ico", "/assets/*", "/icons/*", "/brand/*",
+						"/api/oathweave/browser/session", "/api/oathweave/oauth/jwks", "/api/oathweave/oauth/.well-known/openid-configuration")) ||
+					(method("POST") && path("/api/oathweave/browser/logout", "/api/oathweave/auth/login", "/api/oathweave/auth/mfa/challenge",
+						"/api/oathweave/auth/forgot-password", "/api/oathweave/auth/reset-password",
+						"/api/oathweave/mfa/webauthn/authenticate-options", "/api/oathweave/mfa/webauthn/authenticate",
+						"/api/oathweave/mfa/webauthn/passwordless/options", "/api/oathweave/mfa/webauthn/passwordless/authenticate",
+						"/api/oathweave/oauth/authorize", "/api/oathweave/oauth/authorize/cancel", "/api/oathweave/oauth/token"))
+				)) ||
+			("{$HIVE_OPS_LINKS_ENABLED:false}" == "true" &&
+				client_ip({$HIVE_OPS_LINKS:"192.0.2.255/32"}) && (
+					(method("GET") && path("/api/oathweave/oauth/jwks", "/api/oathweave/oauth/userinfo",
+						"/api/oathweave/oauth/.well-known/openid-configuration", "/api/oathweave/installations/self")) ||
+					(method("POST") && path("/api/oathweave/oauth/token", "/api/oathweave/oauth/logout", "/api/oathweave/installations/join", "/api/oathweave/installations/self/registry-token",
+						"/api/oathweave/installations/self/leave", "/api/oathweave/installations/self/rotate-key",
+						"/api/oathweave/installations/self/rotate-secret"))
+				))
+		)
+		CEL
+	rewrite @ops_source_denied /_hive/refused

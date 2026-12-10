@@ -2,7 +2,7 @@
 	# endpoints needed by the linked public browser client.
 	@agent_identity expression <<CEL
 		"{$HIVE_OPS_IDENTITY_ORIGIN:}" != "" && (
-			({method} == "POST" && {path} == "/api/oathweave/oauth/token") ||
+			({method} == "POST" && {path} in ["/api/oathweave/oauth/token", "/api/oathweave/oauth/logout"]) ||
 			({method} == "GET" && {path} in [
 				"/api/oathweave/oauth/jwks",
 				"/api/oathweave/oauth/userinfo",
