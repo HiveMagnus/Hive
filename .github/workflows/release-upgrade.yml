@@ -6,7 +6,7 @@ name: Release upgrade round trip
 # release workflow calls it with the release it just published and the one before it (a release
 # published with GITHUB_TOKEN starts no other workflow by itself); it also runs weekly and on pull
 # requests that change the round trip for the two newest releases, and by hand for any pair.
-# The first split uses the signed bridge and rehearses both target kinds before release publication.
+# The first split rehearses both target kinds from the signed core and full bridge installations.
 # scripts/release/upgrade-pair.sh chooses the pair.
 on:
   workflow_call:
@@ -70,7 +70,7 @@ jobs:
           profiles='["core","full","embermend"]'
           if jq -e '(.kind // "suite")=="suite"' "releases/$from.json" >/dev/null &&
              jq -e '.kind=="ops"' "releases/$to.json" >/dev/null; then
-            profiles='["core"]'
+            profiles='["core","full"]'
           fi
           echo "from=$from" >> "$GITHUB_OUTPUT"; echo "to=$to" >> "$GITHUB_OUTPUT"
           echo "profiles=$profiles" >> "$GITHUB_OUTPUT"

@@ -22,8 +22,8 @@
 # from a release that pins Magnus 4.5.0 (MAGNUS_CONTROL_HOST_NODES) and nothing else.
 # --to-checkout runs TO from that checkout (a release candidate whose releases/TO.json is signed but
 # not yet tagged) instead of the tag; the release workflow never uses it.
-# A Suite 3 to Ops pair uses the core profile and rehearses the stopped bridge backup with both
-# signed split manifests. It also tests the original archive with the bridge's own restore verifier.
+# A Suite 3 to Ops pair takes a stopped backup of the core or full bridge profile, rehearses
+# the target core stores with both signed manifests, and checks recovery in the original controller.
 set -Eeuo pipefail
 umask 077
 ROOT=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd)
@@ -68,7 +68,8 @@ split=false
 if jq -e '(.kind // "suite")=="suite"' "$old/releases/$from.json" >/dev/null &&
    jq -e '.kind=="ops"' "$new/releases/$to.json" >/dev/null; then
   split=true
-  [[ "$profile" == core && "$rollback" == true ]] || die 'The split round trip requires the core profile and bridge recovery check'
+  [[ "$profile" == core || "$profile" == full ]] || die 'The split round trip uses the core or full bridge profile'
+  [[ "$rollback" == true ]] || die 'The split round trip requires the bridge recovery check'
   jq -e --arg from "$from" '.upgrade.minSuiteFrom==$from' "$new/releases/$to.json" >/dev/null ||
     die "The Ops manifest does not name $from as its Suite 3 bridge"
 fi
