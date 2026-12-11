@@ -69,8 +69,10 @@ jobs:
           read -r from to < <(bash scripts/release/upgrade-pair.sh "${arguments[@]}")
           # embermend: full with a hand-narrowed, double-quoted operator grant.
           profiles='["core","full","embermend"]'
-          if jq -e '(.kind // "suite")=="suite"' "releases/$from.json" >/dev/null &&
-             jq -e '.kind=="ops"' "releases/$to.json" >/dev/null; then
+          if jq -e '.kind=="ops"' "releases/$from.json" >/dev/null; then
+            # The signed Ops core profile already includes Magnus and its datastores.
+            profiles='["core"]'
+          elif jq -e '.kind=="ops"' "releases/$to.json" >/dev/null; then
             profiles='["core","full"]'
           fi
           echo "from=$from" >> "$GITHUB_OUTPUT"; echo "to=$to" >> "$GITHUB_OUTPUT"

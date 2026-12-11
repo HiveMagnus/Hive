@@ -118,12 +118,45 @@ fi
 if [[ -d "$directory/data" ]] && [[ -n $(find "$directory/data" -type f \( -iname '*.gguf' -o -iname '*.ggml' -o -iname '*.safetensors' -o -iname '*.pt' -o -iname '*.pth' \) -print -quit) ]]; then
   die 'Obsolete managed-inference model assets: preserve existing files in place and prepare a reviewed suite-only data inventory. Hive will not adopt or archive model weights; no host changes were made.'
 fi
-if [[ "$action" == prepare ]]; then
+create_runtime_directories() {
   install -d -m 700 "$directory" "$directory/releases" "$directory/data" "$directory/config" "$directory/backups" "$directory/rehearsals"
+}
+if [[ "$action" == prepare ]] && ! jq -e '.agentAdoption!=null' <<< "$input" >/dev/null; then
+  create_runtime_directories
 fi
 [[ -d "$directory" && ! -L "$directory/controller.lock" ]] || die 'Installation is not initialized'
 exec 9>"$directory/controller.lock"
 flock -n 9 || die 'Another controller holds this host'
+agent_adoption='null'
+if jq -e '.agentAdoption!=null' <<< "$input" >/dev/null; then
+  [[ "$action" =~ ^(prepare|stage|compatibility|adapters-preflight|adapters-stage|activate|adapters-accept|complete|abort|hold)$ ]] ||
+    die 'Unsupported action for Agent adoption'
+  adoption_record="$directory/agent-adoption.$plan.json"
+  agent_adoption=$(jq -ce .agentAdoption <<< "$input")
+  [[ ! -L "$adoption_record" ]] || die 'Unsafe Agent adoption record'
+  if [[ -e "$adoption_record" ]]; then
+    [[ -f "$adoption_record" ]] && cmp -s <(jq -Sc . <<< "$agent_adoption") <(jq -Sc . "$adoption_record") ||
+      die 'An unrelated Agent adoption already owns the reviewed plan'
+  else
+    [[ "$action" == prepare && ! -e "$directory/installation.json" && ! -L "$directory/installation.json" &&
+       ! -e "$directory/transaction.json" && ! -L "$directory/transaction.json" ]] ||
+      die 'Agent adoption requires a freshly initialized target without deployment ownership'
+  fi
+  if [[ "$action" == prepare || "$action" == activate ]]; then
+    [[ ! -e "$directory/compose.json" && ! -L "$directory/compose.json" &&
+       ! -e "$directory/receipt.json" && ! -L "$directory/receipt.json" &&
+       ! -e "$directory/data-formats.json" && ! -L "$directory/data-formats.json" ]] ||
+      die 'Agent adoption cannot replace a deployed installation'
+    if [[ -e "$directory/transaction.json" || -L "$directory/transaction.json" ]]; then
+      [[ -f "$directory/transaction.json" && ! -L "$directory/transaction.json" ]] &&
+        jq -e --arg plan "$plan" '.plan==$plan and .operation=="install" and (.phase|IN("prepared","aborted"))' \
+          "$directory/transaction.json" >/dev/null || die 'A previous activation needs recovery before Agent adoption'
+    fi
+    hive_verify_agent_adoption || die 'Reviewed Agent staging verification failed'
+    [[ -f "$adoption_record" ]] || atomic_json "$adoption_record" <<< "$agent_adoption"
+    if [[ "$action" == prepare ]]; then create_runtime_directories; fi
+  fi
+fi
 if [[ -e "$directory/installation.json" ]]; then
   jq -e --arg id "$installation" --arg host "$host" '.installation==$id and .host==$host' "$directory/installation.json" >/dev/null || die 'Installation or host ownership differs'
 elif [[ "$action" == prepare ]]; then
@@ -702,7 +735,10 @@ case "$action" in
     fi
     save_release_artifacts "$candidate"
     mv -T -- "$candidate" "$directory/compose.json"
-    jq --slurpfile inputs "$directory/deployment-inputs.$plan.json" '{schema:1,installation,host,version,digest,plan,controllerSourceSHA256,controllerArchiveSHA256,deploymentInputSHA256:$inputs[0].sha256}' <<< "$input" | atomic_json "$directory/receipt.json"
+    jq --slurpfile inputs "$directory/deployment-inputs.$plan.json" '
+      {schema:1,installation,host,version,digest,plan,controllerSourceSHA256,controllerArchiveSHA256,deploymentInputSHA256:$inputs[0].sha256} +
+      (if .agentAdoption!=null then {agentAdoption:(.agentAdoption.approval|{stagedReceiptSHA256,reviewSHA256})} else {} end)
+    ' <<< "$input" | atomic_json "$directory/receipt.json"
     record ready
     if [[ -n "$split_bridge_transaction_record" ]]; then
       jq --arg role "$split_live_phase" '.phase=($role+"-live")' "$split_bridge_transaction_record" |

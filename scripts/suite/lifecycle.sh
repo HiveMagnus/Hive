@@ -31,6 +31,7 @@ hive_action() {
   fi
   local -a files=(ownership-host.sh public-runtime.sh integrity-host.sh input-artifacts-host.sh native-initialization-host.sh adapters-host.sh native-backup-host.sh restore-recovery-host.sh inference-registration.sh magnus-environment-host.sh env-file-host.sh initialize-migrations-host.sh rehearsal-copy-host.sh firewall-host.sh host-runtime.sh)
   [[ "${HIVE_OPERATION:-}" != migrate-split ]] || files=(split-cutover-host.sh "${files[@]}")
+  [[ "${HIVE_AGENT_ADOPTION_INPUT:-null}" == null ]] || files=(agent-adoption-host.sh "${files[@]}")
   [[ "$2" != snapshot ]] || files=(ownership-host.sh integrity-host.sh adapters-host.sh native-backup-host.sh snapshot-host.sh host-runtime.sh)
   for file in "${files[@]}"; do script+=$(cat "$HIVE_ROOT/scripts/suite/$file")$'\n'; done
   # The host script travels as one command-line argument, which the kernel bounds at 128 KiB.
@@ -219,6 +220,7 @@ hive_lifecycle() {
         [[ "$operation" != upgrade ]] || hive_all migrate || hive_hold
       fi
       hive_registry_begin || hive_hold
+      if [[ "${HIVE_AGENT_ADOPTION_INPUT:-null}" != null ]]; then hive_agent_adoption_link || hive_hold; fi
       hive_all activate || hive_hold
       hive_all adapters-accept || hive_hold
       # Recorded before completion: a failed write leaves the transaction open and the

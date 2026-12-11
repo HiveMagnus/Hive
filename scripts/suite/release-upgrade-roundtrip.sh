@@ -24,6 +24,7 @@
 # not yet tagged) instead of the tag; the release workflow never uses it.
 # A Suite 3 to Ops pair takes a stopped backup of the core or full bridge profile, rehearses
 # the target core stores with both signed manifests, and restores the bridge with its own controller.
+# An Ops to Ops pair installs the signed Ops profile with its own tenant and console trust anchor.
 set -Eeuo pipefail
 umask 077
 ROOT=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd)
@@ -65,14 +66,20 @@ if [[ -n "$to_checkout" ]]; then
   new=$(realpath -e -- "$to_checkout") && [[ -f "$new/releases/$to.json" && -f "$new/releases/$to.json.sig" ]] || die "--to-checkout has no signed releases/$to.json"
 else new=$(checkout "$to"); fi
 split=false
-if jq -e '(.kind // "suite")=="suite"' "$old/releases/$from.json" >/dev/null &&
-   jq -e '.kind=="ops"' "$new/releases/$to.json" >/dev/null; then
-  split=true
-  [[ "$profile" == core || "$profile" == full ]] || die 'The split round trip uses the core or full bridge profile'
-  [[ "$rollback" == true ]] || die 'The split round trip requires the bridge recovery check'
-  jq -e --arg from "$from" '.upgrade.minSuiteFrom==$from' "$new/releases/$to.json" >/dev/null ||
-    die "The Ops manifest does not name $from as its Suite 3 bridge"
-fi
+from_kind=$(jq -er '.kind // "suite"' "$old/releases/$from.json")
+to_kind=$(jq -er '.kind // "suite"' "$new/releases/$to.json")
+case "$from_kind:$to_kind" in
+  suite:suite) ;;
+  suite:ops)
+    split=true
+    [[ "$profile" == core || "$profile" == full ]] || die 'The split round trip uses the core or full bridge profile'
+    [[ "$rollback" == true ]] || die 'The split round trip requires the bridge recovery check'
+    jq -e --arg from "$from" '.upgrade.minSuiteFrom==$from' "$new/releases/$to.json" >/dev/null ||
+      die "The Ops manifest does not name $from as its Suite 3 bridge";;
+  ops:ops)
+    [[ "$profile" == core || "$profile" == full ]] || die 'The Ops round trip uses the core or full Ops profile';;
+  *) die "The round trip does not support $from_kind to $to_kind";;
+esac
 
 # A core (or full) installation on this machine, as unattended setup takes it.
 installation="$output/installation"
@@ -84,17 +91,25 @@ openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 7 -su
 chmod 600 "$output/tls/console.key" "$output/tls/console.crt"
 config="$output/config/$id/installation.json"
 mkdir -p -m 700 "$(dirname -- "$config")"
-jq --arg id "$id" --arg release "$from" --arg profile "$profile" --slurpfile release_manifest "$old/releases/$from.json" --arg base "$installation" --arg origin "https://$name:$port" --argjson port "$port" \
+jq --arg id "$id" --arg release "$from" --arg kind "$from_kind" --arg profile "$profile" --slurpfile release_manifest "$old/releases/$from.json" --arg base "$installation" --arg origin "https://$name:$port" --argjson port "$port" \
   --arg certificate "$output/tls/console.crt" --arg key "$output/tls/console.key" '
+  def placements:
+    map({key:., value:({host:"control"}
+      + (if .=="hivexui" then {} else {configDirectory:("/opt/hive/config/"+.)} end)
+      + (if .=="hivexui" or test("-(postgres|redis|qdrant)$") then {} else {envFile:("/opt/hive/config/"+.+".env")} end))}) | from_entries;
   .installation=$id | .release=$release | .profile=$profile | .origin=$origin | .hosts.control.directory=$base |
-  # The full profile: every component the release lists for it, placed as guided setup places them.
-  (if $profile!="core" then .components += ($release_manifest[0].profiles.full + (if $profile=="embermend" then ["embermend","embermend-worker","embermend-postgres"] else [] end) - (.components|keys)
-    | map({key:., value:({host:"control",configDirectory:("/opt/hive/config/"+.)} + (if test("-(postgres|redis|qdrant)$") then {} else {envFile:("/opt/hive/config/"+.+".env")} end))}) | from_entries) else . end) |
+  (if $kind=="ops" then
+    .kind="ops" | .tenant=$id | .firewall={operators:["127.0.0.1/32","172.16.0.0/12"]} |
+    .components=($release_manifest[0].profiles[$profile] | placements)
+  elif $profile!="core" then
+    .components += ($release_manifest[0].profiles.full + (if $profile=="embermend" then ["embermend","embermend-worker","embermend-postgres"] else [] end) - (.components|keys) | placements)
+  else . end) |
   (if $profile=="embermend" then .profile="custom" else . end) |
   .components|=with_entries(.value|=(if .envFile then .envFile=($base+"/config/"+(.envFile|split("/")[-1])) else . end |
     if .configDirectory then .configDirectory=($base+"/config/"+(.configDirectory|split("/")[-1])) else . end)) |
   .console.bindAddress="127.0.0.1" | .console.httpsPort=$port | .console.runtimeFile=($base+"/config/runtime.json") |
-  .bootstrap={adminUsername:"admin",adminEmail:"admin@example.com",certificateFile:$certificate,privateKeyFile:$key}' \
+  .bootstrap={adminUsername:"admin",adminEmail:"admin@example.com",certificateFile:$certificate,privateKeyFile:$key} |
+  if $kind=="ops" then .bootstrap.opsLinkCaFile=$certificate else . end' \
   "$old/examples/installation.json" > "$config"
 chmod 600 "$config"
 

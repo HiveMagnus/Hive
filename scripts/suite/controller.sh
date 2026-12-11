@@ -158,7 +158,7 @@ hive_runtime_files() {
     scripts/suite/initialize-host.sh scripts/suite/initialize-full-host.sh scripts/suite/env-file-host.sh scripts/suite/magnus-environment-host.sh scripts/suite/initialize-migrations-host.sh scripts/suite/integrity-host.sh scripts/suite/input-artifacts-host.sh scripts/suite/check-data.mjs \
     scripts/suite/snapshot-host.sh scripts/suite/snapshot-data.mjs scripts/suite/native-backup-host.sh scripts/suite/native-backup-coordinator.mjs scripts/suite/restore-recovery-host.sh \
     scripts/suite/registry.sh scripts/suite/registry-host.sh \
-    scripts/suite/agent-link.sh scripts/suite/agent-link-host.sh \
+    scripts/suite/agent-link.sh scripts/suite/agent-link-host.sh scripts/suite/agent-adoption.sh scripts/suite/agent-adoption-host.sh \
     scripts/suite/memory-credential.sh scripts/suite/memory-credential-host.sh \
     scripts/suite/audit-collection.sh scripts/suite/audit-collection-host.sh \
     scripts/suite/security-inventory.sh scripts/suite/security-inventory-host.sh \
@@ -272,6 +272,7 @@ Usage: hive.sh [init|plan|install|join|leave|link|status|doctor|logs|support-bun
   --token-output FILE    magnus-agent issue-node-token on Ops: new private token file
   --yes                  Apply the displayed plan without an interactive prompt
   --archive ID           Protected installation backup ID
+  --agent-adoption FILE  Install an Agent from explicitly reviewed restored stores
   --stopped              backup only: stop every service while the archive is written, instead
                          of the default online backup that keeps the suite serving
   --allow-migrations     Allow pending signed product schema and storage migrations after rehearsal
@@ -1129,6 +1130,7 @@ hive_host() {
     --argjson backupTransfer "${HIVE_BACKUP_TRANSFER_INPUT:-null}" \
     --argjson splitPreflight "${HIVE_SPLIT_PREFLIGHT_INPUT:-null}" \
     --argjson splitCutover "${HIVE_SPLIT_CUTOVER_INPUT:-null}" \
+    --argjson agentAdoption "${HIVE_AGENT_ADOPTION_INPUT:-null}" \
     --argjson uninstall "${HIVE_UNINSTALL_INPUT:-null}" \
     --arg abortStep "${HIVE_ABORT_STEP:-}" \
     --rawfile nativeBackupTool <(printf '%s' "${HIVE_NATIVE_BACKUP_TOOL:-}") \
@@ -1453,7 +1455,7 @@ hive_main() {
   HIVE_CONTROLLER_DIGEST='' HIVE_CONTROLLER_ARCHIVE_DIGEST=''
   HIVE_RELEASE_SUMMARY='' HIVE_REGISTRY_FILE='' HIVE_REGISTRY_ORIGINAL_CONFIG='' HIVE_REGISTRY_TEMPORARY='' HIVE_OPERATION='' HIVE_CHECKLIST=''
   HIVE_AGENT_CONFIG_DIRECTORY='' HIVE_AGENT_SECRETS='' HIVE_AGENT_ENROLLMENT='' HIVE_ADD_TEMPORARY='' HIVE_ADD_INPUT=''
-  HIVE_AGENT_JOIN_TOKEN_FILE='' HIVE_AGENT_JOIN_CA_FILE=''
+  HIVE_AGENT_JOIN_TOKEN_FILE='' HIVE_AGENT_JOIN_CA_FILE='' HIVE_AGENT_ADOPTION_FILE='' HIVE_AGENT_ADOPTION_INPUT=null
   HIVE_JSON=false HIVE_LOGS_SINCE='' HIVE_LOGS_TAIL='' HIVE_BUNDLE_OUTPUT='' HIVE_DIAGNOSTICS_INPUT=''
   HIVE_BACKUP_TO='' HIVE_BACKUP_ENCRYPT='' HIVE_BACKUP_FROM='' HIVE_BACKUP_IDENTITY='' HIVE_BACKUP_TRANSFER_INPUT=''
   HIVE_UNINSTALL_PURGE=false HIVE_UNINSTALL_INPUT='' HIVE_AGENT_DELETE_PROFILES=false
@@ -1506,6 +1508,10 @@ hive_main() {
         HIVE_BUNDLE_OUTPUT=$2; shift 2;;
       --stopped) [[ "$command" == backup ]] || hive_die '--stopped applies only to backup'; HIVE_BACKUP_STOPPED=true; shift;;
       --prepare-reconciliation) [[ "$command" == restore ]] || hive_die '--prepare-reconciliation applies only to restore'; HIVE_PREPARE_RECONCILIATION=true; shift;;
+      --agent-adoption)
+        [[ "$command" == install && -z "$HIVE_AGENT_ADOPTION_FILE" ]] || hive_die 'Use --agent-adoption once with install'
+        (($#>=2)) && [[ -n $2 && $2 != --* ]] || hive_die 'Missing value: --agent-adoption'
+        HIVE_AGENT_ADOPTION_FILE=$2; shift 2;;
       --native-recovery)
         [[ "$command" == backup || "$command" == restore ]] || hive_die '--native-recovery applies only to backup or restore'
         (($#>=2)) && [[ -n $2 && $2 != --* ]] || hive_die 'Missing value: --native-recovery'
@@ -1616,6 +1622,10 @@ hive_main() {
     case "$command" in plan|install|upgrade) ;; *) hive_die '--relax-auth-limits applies only to plan, install and upgrade';; esac
   fi
   hive_need jq
+  if [[ -n "$HIVE_AGENT_ADOPTION_FILE" ]]; then
+    [[ -n "$HIVE_CONFIG" && "$HIVE_ALLOW_MIGRATIONS" != true && "$HIVE_RELAX_AUTH_LIMITS" != true ]] ||
+      hive_die 'Agent adoption requires an explicit --config and does not run migrations or relax limits'
+  fi
   if [[ -z "$HIVE_CONFIG" ]]; then
     case "$command" in install|init|plan) ;; *) hive_discover_config "$interactive";; esac
   fi
@@ -1632,6 +1642,10 @@ hive_main() {
   trap hive_cleanup EXIT
   hive_registry_configuration "$command"
   hive_validate
+  if [[ -n "$HIVE_AGENT_ADOPTION_FILE" ]]; then
+    jq -e '.kind=="agents" and .bootstrap==null' "$HIVE_CONFIG" >/dev/null ||
+      hive_die 'Agent adoption requires an approved Agent configuration without bootstrap'
+  fi
   if [[ -n "${HIVE_INSTALL_KIND:-}" ]]; then
     jq -e --arg kind "$HIVE_INSTALL_KIND" '.kind==$kind' "$HIVE_CONFIG" >/dev/null ||
       hive_die 'The configuration kind differs from --kind'
@@ -1753,7 +1767,9 @@ hive_main() {
     init) hive_initialize;;
     restore) if [[ -n "$HIVE_NATIVE_RECOVERY_FILE" ]]; then hive_restore_native_recovery; else hive_lifecycle restore; fi;;
     install|upgrade|rollback|adopt|rehearse|agents-accept)
-      if [[ "$command" == install && ${HIVE_V4_GUIDED:-false} == true && ${HIVE_INSTALL_KIND:-} == agents ]]; then
+      if [[ -n "$HIVE_AGENT_ADOPTION_FILE" ]]; then
+        hive_agent_adoption_prepare
+      elif [[ "$command" == install && ${HIVE_V4_GUIDED:-false} == true && ${HIVE_INSTALL_KIND:-} == agents ]]; then
         hive_guided_agent_join
       fi
       hive_lifecycle "$command";;
