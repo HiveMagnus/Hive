@@ -234,7 +234,7 @@ write_environment() {
     # has stay exactly as they are (its records MACed with them must stay readable).
     owned='CONTROL_API_URL|HOST_FQDN|NODE_ENV|MAGNUS_AGENT_PRIVILEGED|NODE_MANAGER_PORT|TLS_CERT_PATH|TLS_KEY_PATH|LOG_LEVEL|MAGNUS_AGENT_TLS_RENEWAL|NODE_MANAGER_SECRET|RESULT_SIGNING_SECRET|COMMAND_RECONCILIATION_SECRET|ARDENT_OWNER_USER|ARDENT_STAGED_PACKAGE|MAGNUS_EXECUTION_SUPERVISOR_ENABLED|MAGNUS_AGENT_MANAGED_TERMINAL_USER'
     [[ "$keys_only" != true ]] || owned='CONTROL_API_URL|HOST_FQDN|NODE_ENV|MAGNUS_AGENT_PRIVILEGED|NODE_MANAGER_PORT|TLS_CERT_PATH|TLS_KEY_PATH|LOG_LEVEL|MAGNUS_AGENT_TLS_RENEWAL|ARDENT_OWNER_USER|ARDENT_STAGED_PACKAGE|MAGNUS_EXECUTION_SUPERVISOR_ENABLED|MAGNUS_AGENT_MANAGED_TERMINAL_USER'
-    if [[ -n "$linked_control_ca" ]]; then owned+='|NODE_EXTRA_CA_CERTS'; fi
+    if [[ -n "$linked_control_ca" ]]; then owned+='|NODE_EXTRA_CA_CERTS|CONTROL_API_CA_PATH|MAGNUS_AGENT_INSTALLATION_KIND'; fi
     if [[ -f "$environment" ]]; then
       awk -v owned="^($owned)=" '$0 !~ owned' "$environment"
     fi
@@ -244,7 +244,9 @@ write_environment() {
     [[ -z "$staged_path" ]] || printf 'ARDENT_STAGED_PACKAGE=%s\n' "$staged_path"
     printf 'CONTROL_API_URL=%s\nHOST_FQDN=%s\nNODE_ENV=production\nMAGNUS_AGENT_PRIVILEGED=true\nNODE_MANAGER_PORT=%s\n' "$control" "$fqdn" "$port"
     printf 'TLS_CERT_PATH=%s\nTLS_KEY_PATH=%s\nLOG_LEVEL=info\n' "$certificate" "$key"
-    [[ -z "$linked_control_ca" ]] || printf 'NODE_EXTRA_CA_CERTS=%s\n' "$linked_control_ca"
+    if [[ -n "$linked_control_ca" ]]; then
+      printf 'NODE_EXTRA_CA_CERTS=%s\nCONTROL_API_CA_PATH=%s\nMAGNUS_AGENT_INSTALLATION_KIND=agents\n' "$linked_control_ca" "$linked_control_ca"
+    fi
     [[ "$renewal" != tailscale ]] || printf 'MAGNUS_AGENT_TLS_RENEWAL=tailscale\n'
     # The credentials: from the Magnus host's configuration on that host, or from the request.
     # Before Magnus 3.0.0 they are written for agents enrolled with a node key too: mixed fleets
@@ -426,7 +428,7 @@ prepare_certificate() {
 install_agent() {
   need_root
   node_ok || die "Node.js $(node --version 2>/dev/null || echo 'is missing and') does not satisfy ^24.24.0 || ^26.15.0"
-  local wanted current work tarball changed=false fresh=false enroll=false approved_ca ca_sha control authority control_host existing_control existing_ca
+  local wanted current work tarball changed=false fresh=false enroll=false approved_ca ca_sha control authority control_host existing_control existing_ca unit_root marker
   wanted=$(jq -er .package.version <<< "$request")
   if jq -e '.nodeCredentials=="token"' <<< "$request" >/dev/null; then
     jq -e '.secret.enrollmentToken|type=="string" and test("^mne_[A-Za-z0-9_-]{43}$")' <<< "$input" >/dev/null || die 'The one-time enrollment token is missing or malformed; nothing was changed'
@@ -448,11 +450,24 @@ install_agent() {
       die 'Invalid Ops trust anchor'
     linked_control_ca="$root/ops-ca-$ca_sha.pem"
     [[ ! -L "$root/.env" && ! -L "$linked_control_ca" ]] || die 'Unsafe native agent configuration path'
+    if [[ -e "$root/.env" || -e "$unit" ]]; then
+      marker="$root.native-owner.json"
+      [[ -n "$installation" && -f "$marker" && ! -L "$marker" && -O "$marker" ]] &&
+        jq -e --arg installation "$installation" '.installation==$installation' "$marker" >/dev/null ||
+        die 'The existing native Magnus agent belongs to an independent installation; review its enrollment before moving it'
+    fi
+    if [[ -e "$unit" ]]; then
+      unit_root=$(systemctl show magnus-agent.service --property=WorkingDirectory --value) ||
+        die 'The existing native agent service could not be inspected'
+      [[ "$unit_root" == "$root" ]] || die 'The existing Magnus service uses a different install directory'
+    fi
     if [[ -f "$root/.env" ]]; then
       existing_control=$(get "$root/.env" CONTROL_API_URL)
       [[ "$existing_control" == "$control" ]] || die 'The existing node belongs to a different control endpoint'
       existing_ca=$(get "$root/.env" NODE_EXTRA_CA_CERTS)
       [[ -z "$existing_ca" || "$existing_ca" == "$root"/ops-ca-*.pem ]] || die 'The existing node uses an operator-owned CA bundle'
+      existing_ca=$(get "$root/.env" CONTROL_API_CA_PATH)
+      [[ -z "$existing_ca" || "$existing_ca" == "$root"/ops-ca-*.pem ]] || die 'The existing node uses an operator-owned Control API CA bundle'
     fi
     timeout 15 openssl s_client -connect "$authority" -servername "$control_host" -verify_hostname "$control_host" \
       -verify_return_error -partial_chain -CAfile <(printf '%s\n' "$approved_ca") </dev/null >/dev/null 2>&1 ||

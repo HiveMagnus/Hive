@@ -26,7 +26,9 @@ server and the Ops Magnus listener port. The signed Agents manifest pins the pac
 Agent link pins its Ops trust anchor.
 
 The guided Agent installer offers native enrollment after the products start. Have the Ops
-listener port and bound enrollment token ready.
+listener port and bound enrollment token ready. The privileged host service uses the
+root-owned `/opt/magnus-agent` directory. Review and re-enroll any independent native
+installation before assigning it to this Agent server.
 
 From the Ops controller, use the registered Magnus node ID and the linked Agent server ID to
 issue the token into a new owner-only file. Deliver it securely to the Agent host operator.

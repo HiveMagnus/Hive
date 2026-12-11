@@ -25,9 +25,10 @@ hive_agent_link() {
 }
 hive_magnus_agent_action() {
   [[ "$1" == control ]]
+  jq -e '.root=="/opt/magnus-agent"' <<< "$3" >/dev/null
   case "$2" in
     magnus-agent-preflight)
-      printf '{"systemd":true,"port":{"state":"free"},"node":{"ok":true},"installedVersion":"1.0.0","service":"active"}\n';;
+      printf '{"systemd":true,"port":{"state":"free"},"node":{"ok":true},"installedVersion":"","service":"active"}\n';;
     magnus-agent-identity)
       printf '{"installedVersion":"1.0.0","unit":true,"identity":{"state":"bound"}}\n';;
     magnus-agent-install)
