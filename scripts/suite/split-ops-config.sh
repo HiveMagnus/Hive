@@ -119,7 +119,10 @@ hive_split_configure_ops() (
     hive_split_env_setting "$staged/magnus" MAGNUS_ARDENT_HIVEMEM_WORKSPACE_ID "${value:-ardent-agents}"
   fi
   if [[ -f "$staged/ardentstudio" ]]; then
+    hive_env_render_unset "$staged/ardentstudio" ARDENT_STUDIO_HIVEMEM_URL > "$staged/ardentstudio.next"
+    mv -T -- "$staged/ardentstudio.next" "$staged/ardentstudio"
     hive_split_env_setting "$staged/ardentstudio" ARDENT_STUDIO_AGENT_DIRECTORY_URL "$endpoint"
+    hive_split_env_setting "$staged/ardentstudio" ARDENT_STUDIO_OATHWEAVE_TOKEN_URL "$endpoint/oauth/token"
     hive_split_ops_credential "$staged/ardentstudio" ARDENT_STUDIO_HIVEMEM "$studio_hivemem_client"
     hive_split_ops_credential "$staged/ardentstudio" ARDENT_STUDIO_MAGNUS "$studio_magnus_client"
   fi

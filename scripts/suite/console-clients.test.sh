@@ -71,7 +71,8 @@ settings() { # CONFIG
   chmod 600 "$directory/config/oathweave.env"
 }
 settings "$temporary/config.json"
-run() { "$ROOT/hive.sh" console-clients add --config "$temporary/config.json" --non-interactive "$@"; }
+legacy_clients() { "$ROOT/hive.sh" console-clients "$1" --release 0.1.0 "${@:2}"; }
+run() { legacy_clients add --config "$temporary/config.json" --non-interactive "$@"; }
 
 store
 refused 'Unattended use needs --yes' run
@@ -114,13 +115,13 @@ jq -e '[.clients[]|select(.id=="hivexui-registry")|.clientType=="public" and .re
 cp "$HIVE_TEST_STORE" "$temporary/after-first.json"
 # Without the external Magnus or Studio, only the optional registry client is wanted.
 jq 'del(.external,.components.ardentstudio)' "$temporary/config.json" > "$temporary/none.json"
-"$ROOT/hive.sh" console-clients add --config "$temporary/none.json" --non-interactive --yes > "$temporary/none.log" 2>&1 || { cat "$temporary/none.log" >&2; fail 'A core installation run failed'; }
+legacy_clients add --config "$temporary/none.json" --non-interactive --yes > "$temporary/none.log" 2>&1 || { cat "$temporary/none.log" >&2; fail 'A core installation run failed'; }
 grep -q 'Nothing to add' "$temporary/none.log" || { cat "$temporary/none.log" >&2; fail 'A core installation run changed clients'; }
 # An installation that grants the web terminal: hivexui-magnus stays with fresh setup, the rest are added.
 store
 jq --arg directory "$directory" 'del(.external)|.components+={magnus:{host:"control",envFile:($directory+"/config/magnus.env"),configDirectory:($directory+"/config/magnus")},"magnus-postgres":{host:"control",configDirectory:($directory+"/config/magnus-postgres")},"magnus-redis":{host:"control",configDirectory:($directory+"/config/magnus-redis")},"magnus-gateway":{host:"control",envFile:($directory+"/config/magnus-gateway.env"),configDirectory:($directory+"/config/magnus-gateway")}}|.bootstrap={adminUsername:"admin",adminEmail:"admin@example.com",certificateFile:($directory+"/console.crt"),privateKeyFile:($directory+"/console.key"),magnusGateway:{sshUsername:"deploy",sshPrivateKeyFile:($directory+"/gateway.key"),grantTerminalToInitialOperator:true}}' "$temporary/config.json" > "$temporary/terminal.json"
 settings "$temporary/terminal.json"
-HIVE_TEST_POLICIES=$(jq -c --argjson registry "$registry" '.+{"hivexui-registry":$registry}' <<< "$HIVE_TEST_POLICIES") "$ROOT/hive.sh" console-clients add --config "$temporary/terminal.json" --non-interactive --yes > "$temporary/terminal.log" 2>&1 || { cat "$temporary/terminal.log" >&2; fail 'A terminal-granting installation run failed'; }
+HIVE_TEST_POLICIES=$(jq -c --argjson registry "$registry" '.+{"hivexui-registry":$registry}' <<< "$HIVE_TEST_POLICIES") legacy_clients add --config "$temporary/terminal.json" --non-interactive --yes > "$temporary/terminal.log" 2>&1 || { cat "$temporary/terminal.log" >&2; fail 'A terminal-granting installation run failed'; }
 grep -q 'fresh setup manages hivexui-magnus' "$temporary/terminal.log" || { cat "$temporary/terminal.log" >&2; fail 'The Magnus client was not named as left to fresh setup'; }
 grep -q 'Created clients: hivexui-ardentstudio, hivexui-registry' "$temporary/terminal.log" || { cat "$temporary/terminal.log" >&2; fail 'The other clients were not created'; }
 jq -e 'all(.clients[];.id!="hivexui-magnus")' "$HIVE_TEST_STORE" >/dev/null || fail 'The Magnus client was created on a terminal-granting installation'
@@ -187,6 +188,6 @@ grep -q 'Browser sign-in settings: nothing to add' "$temporary/jobs-widened.log"
   { cat "$temporary/jobs-widened.log" >&2; fail 'console-clients check refused the widened Embermend policy of a release with Embermend 0.7.0'; }
 # Unknown subcommands are refused before any host is contacted.
 : > "$HIVE_TEST_DOCKER_LOG"
-refused 'Use: console-clients add' "$ROOT/hive.sh" console-clients remove --config "$temporary/config.json" --non-interactive --yes
+refused 'Use: console-clients add' legacy_clients remove --config "$temporary/config.json" --non-interactive --yes
 [[ ! -s "$HIVE_TEST_DOCKER_LOG" ]] || fail 'A refused subcommand reached the host'
 printf 'Passed: console clients created once with the reviewed grants, SUITE_ADMIN extended by exactly their permissions, a no-op repeat that needs no confirmation, and refusals that leave the store unchanged.\n'

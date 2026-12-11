@@ -12,9 +12,8 @@ refused() { # MESSAGE COMMAND...
 }
 
 # A suite 3 release: every answer is what the release workflow read from the one manifest before.
-newest=$(find "$root/releases" -maxdepth 1 -type f -name '[0-9]*.[0-9]*.[0-9]*.json' ! -name '*.inputs.json' ! -name '*.reviewed-extensions.json' -printf '%f\n' | sort -V | tail -n 1)
-release=$root/releases/$newest
-jq -e 'has("kind")|not' "$release" >/dev/null || fail "$newest has a kind: compare a suite 3 release here"
+release=$root/releases/3.25.9.json
+jq -e 'has("kind")|not' "$release" >/dev/null || fail 'The bridge fixture must be a suite 3 manifest'
 [[ $(manifests list "$release") == "$release" ]] || fail 'A suite 3 release does not list its one manifest'
 while read -r product; do
   before=$(jq -r --arg name "$product" 'if $name=="chat-migrator" then .components.chattermost.initialization.image else .components[$name].image end' "$release")
