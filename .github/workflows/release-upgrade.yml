@@ -123,9 +123,12 @@ jobs:
         if: always()
         run: |
           if sudo test -f /srv/hive-round-trip/run/steps.log; then { echo '```'; sudo cat /srv/hive-round-trip/run/steps.log; echo '```'; } >> "$GITHUB_STEP_SUMMARY"; fi
-          if sudo test -s /srv/hive-round-trip/run/split-storage-rehearsal.json; then
-            { echo '```json'; sudo cat /srv/hive-round-trip/run/split-storage-rehearsal.json; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
-          fi
+          for name in split-storage-rehearsal bridge-restore; do
+            receipt="/srv/hive-round-trip/run/$name.json"
+            if sudo test -s "$receipt"; then
+              { echo '```json'; sudo cat "$receipt"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+            fi
+          done
       - name: Command logs
         if: failure()
         run: |
