@@ -68,6 +68,8 @@ HiveMem, HiveSkills, ChatterMost and Emberfold configuration. Keep the rehearsal
 The command reads the Agent server's protected link information and applies the issuer, scoped
 audiences, product origins and trusted CA to the restored files it will use. It generates the
 Agents browser runtime and the rehearsal ingress trust anchor from the same approved link.
+When the Agent configuration provides its console certificate and key, this step verifies them
+against the approved Agent authority and prepares the signed ingress in the protected workspace.
 
 ```sh
 ./hive.sh migrate-split configure-agents --config bridge.json --ops-config ops.json --agents-config agents.json \

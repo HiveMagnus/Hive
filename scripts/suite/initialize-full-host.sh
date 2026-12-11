@@ -11,6 +11,52 @@ studio_hivemem_client=ardentstudio-hivemem
 magnus_hivemem_client=magnus-hivemem
 magnus_hivemem_permissions='["admin:agents","workspaces:write","memories:read","memories:write","sessions:read","sessions:write"]'
 
+hive_bootstrap_product_endpoint() {
+  local input=$1 component=$2 fallback=$3 field=${4:-origin}
+  jq -r --arg name "$component" --arg field "$field" --arg fallback "$fallback" '.bootstrap.productEndpoints[$name][$field] // $fallback' <<< "$input"
+}
+
+# The selected products include remote placements on a distributed installation.
+hive_console_ingress_environment() {
+  local input=$1 origin hostname external_magnus outer_proxies component label port endpoint
+  origin=$(jq -er .origin <<< "$input")
+  hostname=${origin#https://}; hostname=${hostname%%:*}
+  external_magnus=$(jq -r '.external.magnus.url // empty' <<< "$input")
+  printf 'HIVE_CONSOLE_HOST=%s\nXDG_CONFIG_HOME=/data/config\nXDG_DATA_HOME=/data\n' "$hostname"
+  outer_proxies=$(jq -r '(.console.trustedProxies // [])|join(" ")' <<< "$input")
+  if [[ "$outer_proxies" =~ ^[0-9A-Fa-f:./\ ]+$ ]]; then
+    printf "HIVE_INGRESS_TRUSTED_PROXIES='%s'\n" "$outer_proxies"
+  fi
+  while IFS=: read -r component label port; do
+    # An external Magnus uses the ingress image's system trust store.
+    if [[ "$component" == magnus && -n "$external_magnus" ]]; then
+      endpoint="$external_magnus"
+    else
+      jq -e --arg name "$component" '.bootstrapServiceUsers[$name]!=null' <<< "$input" >/dev/null || continue
+      endpoint=$(hive_bootstrap_product_endpoint "$input" "$component" "https://$component:$port")
+    fi
+    hostname=${endpoint#https://}; hostname=${hostname%%:*}
+    printf '%s_ENDPOINT=%s\n%s_TLS_NAME=%s\n' "$label" "$endpoint" "$label" "$hostname"
+    if [[ "$component" == magnus && -n "$external_magnus" ]]; then printf 'MAGNUS_TRUST_FILE=/etc/ssl/certs/ca-certificates.crt\n'; fi
+  done <<'BACKENDS'
+oathweave:OATHWEAVE:4200
+emberpath:EMBERPATH:9443
+hivemem:HIVEMEM:18790
+hiveskills:HIVESKILLS:4030
+cindertrace:CINDERTRACE:4101
+chattermost:CHATTERMOST:8065
+magnus:MAGNUS:4000
+magnus-gateway:MAGNUS_GATEWAY:4310
+BACKENDS
+  if jq -e '.bootstrapServiceUsers.embermend!=null' <<< "$input" >/dev/null; then printf 'EMBERMEND_ENDPOINT=http://embermend:4180\n'; fi
+  if jq -e '.bootstrapServiceUsers.ardentstudio!=null' <<< "$input" >/dev/null; then printf 'ARDENTSTUDIO_ENDPOINT=http://ardentstudio:8097\n'; fi
+  if jq -e '.bootstrapServiceUsers.emberpath!=null' <<< "$input" >/dev/null; then
+    endpoint=$(hive_bootstrap_product_endpoint "$input" emberpath https://emberpath:4020 inferenceOrigin)
+    hostname=${endpoint#https://}; hostname=${hostname%%:*}
+    printf 'EMBERPATH_API_ENDPOINT=%s\nEMBERPATH_API_TLS_NAME=%s\n' "$endpoint" "$hostname"
+  fi
+}
+
 # The Agent browser uses the approved link client across the products on its own origin.
 hive_agents_public_runtime() {
   jq -n --argjson approved "$1" --argjson selection "$2" '

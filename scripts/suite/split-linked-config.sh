@@ -4,8 +4,10 @@
 # describe command authenticates to Ops and owns the protected receipt it can reuse offline.
 hive_split_configure_agents() (
   set -Eeuo pipefail
+  set +x +v
   umask 077
   local verified=$1 workspace=$2 spec approved stage product file config ca origin audience auxiliary runtime='' relay_ca='' server
+  local ingress='' ingress_env='' ingress_data ingress_owner
   python3 "$HIVE_ROOT/scripts/suite/split-archive.py" verify-preparation "$verified/plan.json" "$workspace" > "$verified/prepared.json"
   workspace=$(realpath -e -- "$workspace")
   [[ ! -L "$workspace/.rehearsal.lock" ]] || hive_die 'Unsafe split rehearsal lock'
@@ -33,10 +35,10 @@ hive_split_configure_agents() (
   openssl x509 -in "$verified/ops-ca.pem" -noout || hive_die 'The approved Ops CA is not a certificate'
 
   source "$HIVE_ROOT/scripts/suite/env-file-host.sh"
+  source "$HIVE_ROOT/scripts/suite/initialize-full-host.sh"
   origin=$(jq -er .agentOrigin "$approved")
   local -a products=() sources=() targets=()
   if jq -e '.services.hivexui!=null' "$spec" >/dev/null; then
-    source "$HIVE_ROOT/scripts/suite/initialize-full-host.sh"
     source "$HIVE_ROOT/scripts/suite/public-runtime.sh"
     server=$(jq -er .link.serverId "$approved")
     runtime=$(jq -er '.services.hivexui.volumes[] | select(.target=="/usr/share/nginx/html/runtime.json") | .source' "$spec")
@@ -54,6 +56,40 @@ hive_split_configure_agents() (
     if [[ -e "$relay_ca" ]] && ! cmp -s "$relay_ca" "$verified/agent-relay-ca.pem"; then
       hive_die 'The Agent relay authority path already holds a different file'
     fi
+  fi
+  if jq -e '.services.ingress!=null' "$spec" >/dev/null && jq -e '.config.bootstrap!=null' "$verified/agents.json" >/dev/null; then
+    ingress=$(jq -er '.services.ingress.volumes[]|select(.target=="/config")|.source' "$spec")
+    ingress_env=$(jq -er '.services.ingress.env_file|select(length==1)|.[0]' "$spec")
+    ingress_data=$(jq -er '.services.ingress.volumes[]|select(.target=="/data")|.source' "$spec")
+    ingress_owner=$(jq -er '.services.ingress.user|select(test("^[1-9][0-9]*:[1-9][0-9]*$"))' "$spec")
+    [[ "$ingress" == "$workspace/agents/config/"* && "$ingress" == "$(realpath -m -- "$ingress")" &&
+       -d "$(dirname -- "$ingress")" && ( ! -e "$ingress" || -d "$ingress" ) ]] &&
+      hive_split_agent_public_path "$workspace" "$ingress_env" || hive_die 'The restored Agent ingress paths are unsafe'
+    [[ "$ingress_data" == "$workspace/agents/data/ingress" && "$ingress_data" == "$(realpath -m -- "$ingress_data")" &&
+       ( ! -e "$ingress_data" || -d "$ingress_data" ) ]] || hive_die 'The restored Agent ingress data path is unsafe'
+    [[ $(id -u) == 0 || "$(id -u):$(id -g)" == "$ingress_owner" ]] ||
+      hive_die 'Stage the Agent ingress as its signed service owner or a host administrator'
+    jq -e --arg root "$ingress" --arg env "$ingress_env" '
+      def overlaps($root): . as $path | $path==$root or ($path|startswith($root+"/")) or ($root|startswith($path+"/"));
+      all(.services|to_entries[]|select(.key!="ingress");
+        all(.value.volumes[]?; .source|overlaps($root)|not) and
+        all(.value.env_file[]?; .!=$env and (overlaps($root)|not)))
+    ' "$spec" >/dev/null || hive_die 'The Agent ingress shares its protected files with another service'
+    hive_split_agent_ingress_inputs "$verified" "$workspace" "$approved"
+    for file in Caddyfile console.crt console.key backend-ca.pem link-agent-ca.pem; do
+      sources+=("$verified/agent-ingress/$file")
+      targets+=("$ingress/$file")
+    done
+    sources+=("$verified/agent-ingress.env")
+    targets+=("$ingress_env")
+    local i
+    for i in "${!targets[@]}"; do
+      file=${targets[$i]}
+      if [[ -e "$file" || -L "$file" ]]; then
+        hive_split_agent_config_file "$file" "$workspace" && cmp -s "$file" "${sources[$i]}" ||
+          hive_die 'The restored Agent ingress already holds different configuration'
+      fi
+    done
   fi
   for product in emberpath hivemem hiveskills chattermost emberfold; do
     jq -e --arg product "$product" '.placements[$product]!=null' "$verified/prepared.json" >/dev/null || continue
@@ -121,16 +157,51 @@ hive_split_configure_agents() (
     hive_die 'Restored Agent settings share a destination path'
   fi
 
-  local index mode target
+  if [[ -n "$ingress" ]]; then
+    install -d -m 700 -o "${ingress_owner%:*}" -g "${ingress_owner#*:}" -- "$ingress" "$ingress_data"
+  fi
+  local index mode target owner
   for index in "${!targets[@]}"; do
     target=${targets[$index]}
     mode=600
+    owner=
+    if [[ -n "$ingress" && "$target" == "$ingress/"* ]]; then owner=$ingress_owner; fi
     [[ "$target" == */authority.pem || "$target" == "$runtime" || "$target" == "$relay_ca" ]] && mode=644
-    hive_split_publish_config "${sources[$index]}" "$target" "$mode" ||
+    hive_split_publish_config "${sources[$index]}" "$target" "$mode" "$owner" ||
       hive_die 'Could not install the approved link settings into the rehearsal copy'
   done
   jq -n --args '{stage:"agent-products-configured",products:$ARGS.positional}' "${products[@]}"
 )
+
+hive_split_agent_ingress_inputs() {
+  local verified=$1 workspace=$2 approved=$3 host hostname verify_name=-verify_hostname tls="$1/agent-ingress" backup_ca
+  host=$(jq -er '.config.hosts|keys[0]' "$verified/agents.json")
+  hostname=$(jq -er '.config.origin|sub("^https://";"")|split(":")[0]' "$verified/agents.json")
+  if [[ "$hostname" =~ ^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$ ]]; then verify_name=-verify_ip; fi
+  install -d -m 700 "$tls"
+  HIVE_HOST_ACTION=split-agent-certificate hive_host "$host" "$(cat "$HIVE_ROOT/scripts/suite/split-agent-ingress-host.sh")" > "$verified/tls.json"
+  jq -je '.certificate|select(type=="string" and length>0)' "$verified/tls.json" > "$tls/console.crt"
+  jq -je '.privateKey|select(type=="string" and length>0)' "$verified/tls.json" > "$tls/console.key"
+  jq -er '.agentCa|select(type=="string" and length>0)' "$approved" | openssl x509 -outform PEM > "$tls/link-agent-ca.pem"
+  openssl verify -partial_chain -trusted "$tls/link-agent-ca.pem" -untrusted "$tls/console.crt" \
+    "$verify_name" "$hostname" "$tls/console.crt" >/dev/null || hive_die 'The Agent console certificate does not verify against its approved authority'
+  openssl x509 -in "$tls/console.crt" -noout -checkend 86400 >/dev/null || hive_die 'The Agent console certificate expires within one day'
+  local certificate_key private_key
+  certificate_key=$(openssl x509 -in "$tls/console.crt" -pubkey -noout | openssl pkey -pubin -outform DER | sha256sum)
+  private_key=$(openssl pkey -in "$tls/console.key" -passin pass: -pubout -outform DER 2>/dev/null | sha256sum) ||
+    hive_die 'The Agent console private key is invalid'
+  [[ "$certificate_key" == "$private_key" ]] || hive_die 'The Agent console certificate and private key do not match'
+  backup_ca=$(hive_split_render_candidate "$verified/ops.json" "$workspace" |
+    jq -er '.services.ingress.volumes[]|select(.target=="/config")|.source')/backend-ca.pem
+  [[ "$backup_ca" == "$workspace/ops/config/"* && -f "$backup_ca" && "$backup_ca" == "$(realpath -e -- "$backup_ca")" ]] ||
+    hive_die 'The restored bridge ingress backend authority is missing or unsafe'
+  openssl crl2pkcs7 -nocrl -certfile "$backup_ca" | openssl pkcs7 -print_certs -noout >/dev/null ||
+    hive_die 'The restored bridge backend authority is not a certificate bundle'
+  cp -- "$backup_ca" "$tls/backend-ca.pem"
+  hive_ingress_template | base64 -d > "$tls/Caddyfile"
+  [[ -s "$tls/Caddyfile" ]] || hive_die 'The signed Agent ingress template is empty'
+  hive_console_ingress_environment "$(jq -c '.config | .bootstrapServiceUsers=.components' "$verified/agents.json")" > "$verified/agent-ingress.env"
+}
 
 hive_split_publish_config() {
   local source=$1 target=$2 mode=$3 owner=${4:-} next

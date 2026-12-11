@@ -6,6 +6,8 @@ All notable changes to this project are documented in this file. The format is b
 
 ## [Unreleased]
 
+- Restored Agent workspaces can prepare the signed ingress using the approved Agent certificate
+  and the archived backend authority.
 - Restored Ops workspaces prepare the signed Ops ingress alongside the original console certificate
   and the Ops browser runtime.
 - Split preparation records qualification when the completed rehearsal matches the exact held

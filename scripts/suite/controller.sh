@@ -169,7 +169,7 @@ hive_runtime_files() {
     scripts/suite/console-clients.sh scripts/suite/console-clients-host.sh scripts/suite/browser-signin-host.sh \
     scripts/suite/admin-access.sh scripts/suite/admin-access-host.sh scripts/suite/admin-access-files-host.sh scripts/suite/admin-access-data.mjs scripts/suite/admin-access-identity.mjs scripts/suite/admin-access-native.mjs \
     scripts/suite/ops-agent-servers.sh scripts/suite/ops-agent-servers-host.sh scripts/suite/ops-agent-servers.mjs \
-    scripts/suite/migrate-split.sh scripts/suite/split-preflight-host.sh scripts/suite/split-cutover.sh scripts/suite/split-cutover-host.sh scripts/suite/split-rehearsal.sh scripts/suite/split-linked-config.sh scripts/suite/split-ops-config.sh scripts/suite/split-archive.py \
+    scripts/suite/migrate-split.sh scripts/suite/split-preflight-host.sh scripts/suite/split-cutover.sh scripts/suite/split-cutover-host.sh scripts/suite/split-rehearsal.sh scripts/suite/split-linked-config.sh scripts/suite/split-agent-ingress-host.sh scripts/suite/split-ops-config.sh scripts/suite/split-archive.py \
     scripts/suite/post-upgrade.sh scripts/suite/setup-checklist.sh \
     scripts/suite/retention.sh scripts/suite/retention-host.sh scripts/suite/retention-schedule.sh scripts/suite/rehearsal-copy-host.sh \
     scripts/suite/add-product.sh scripts/suite/add-product-host.sh scripts/suite/product-files-host.sh scripts/suite/remove-product-host.sh \

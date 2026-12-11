@@ -234,6 +234,7 @@ printf 'COOKIE_SECRET=synthetic-runtime-cookie\n' > "$restored/config/chattermos
 printf 'EMBERFOLD_API_TOKEN=synthetic-context-token\n' >> "$restored/config/emberfold.env"
 jq -n '{providers:[{name:"fixture"}],oathweave:{issuer:"https://old.example.com",timeout_ms:2000}}' > "$restored/config/emberfold/service.json"
 cp "$ops_certificate" "$restored/config/ingress/console.crt"
+cp "$ops_certificate" "$restored/config/ingress/backend-ca.pem"
 policies=$(jq -cn --argjson magnus "$(hive_full_machine_clients magnus)" --argjson studio "$(hive_full_machine_clients ardentstudio)" '
   (($magnus+$studio)|map_values(.policy))+{"unrelated-client":{audience:"oathweave",permissions:["iam:users:read"]}} |
   .["magnus-hivemem"].lifetimeSeconds=120 | .["magnus-hivemem"].permissions|=reverse')
@@ -473,6 +474,47 @@ if configure_agents "$temporary/approved.json" "$temporary/agents-runtime-confli
 fi
 grep -Fq 'runtime path already holds other configuration' "$temporary/rejected"
 cmp "$conflicting_workspace/agents/config/emberpath.env" "$restored/config/emberpath.env"
+jq --arg certificate "$agent_certificate" --arg key "$agent_key" '
+  .bootstrap={adminUsername:"admin",adminEmail:"admin@example.com",certificateFile:$certificate,privateKeyFile:$key}
+' "$temporary/agents-linked.json" > "$temporary/agents-console.json"
+console_workspace="$temporary/agent-console"
+"$controller/hive.sh" migrate-split prepare-rehearsal --config "$temporary/bridge.json" --ops-config "$temporary/ops.json" \
+  --agents-config "$temporary/agents-console.json" --backup-directory "$backup" --workspace "$console_workspace" \
+  --non-interactive --allow-migrations >/dev/null
+jq --rawfile anchor "$temporary/ops-fixture.pem" '.agentCa=$anchor' "$temporary/approved.json" > "$temporary/wrong-console-ca.json"
+if configure_agents "$temporary/wrong-console-ca.json" "$temporary/agents-console.json" "$console_workspace" > "$temporary/rejected" 2>&1; then
+  fail 'The Agent console accepted an authority that did not issue its certificate'
+fi
+grep -Fq 'Agent console certificate does not verify against its approved authority' "$temporary/rejected"
+[[ ! -e "$console_workspace/agents/config/ingress" && ! -e "$console_workspace/agents/config/runtime.json" ]]
+jq --rawfile anchor "$agent_certificate" '.agentCa=$anchor' "$temporary/approved.json" > "$temporary/console-approved.json"
+configure_agents "$temporary/console-approved.json" "$temporary/agents-console.json" "$console_workspace" >/dev/null
+console_dir="$console_workspace/agents/config"
+HIVE_ROOT="$controller" HIVE_CONFIG="$temporary/agents-console.json" hive_ingress_template | base64 -d > "$temporary/expected-agent-caddyfile"
+cmp "$temporary/expected-agent-caddyfile" "$console_dir/ingress/Caddyfile"
+cmp "$agent_certificate" "$console_dir/ingress/console.crt"
+cmp "$agent_key" "$console_dir/ingress/console.key"
+cmp "$ops_certificate" "$console_dir/ingress/backend-ca.pem"
+[[ $(stat -c '%a %u:%g' "$console_dir/ingress/console.key") == "600 $fixture_service_owner" &&
+   $(stat -c '%a %u:%g' "$console_workspace/agents/data/ingress") == "700 $fixture_service_owner" ]]
+[[ $(hive_env_get "$console_dir/ingress.env" HIVE_CONSOLE_HOST) == agents.example.com &&
+   $(hive_env_get "$console_dir/ingress.env" EMBERPATH_ENDPOINT) == https://emberpath:9443 &&
+   $(hive_env_get "$console_dir/ingress.env" HIVEMEM_ENDPOINT) == https://hivemem:18790 &&
+   -z $(hive_env_get "$console_dir/ingress.env" OATHWEAVE_ENDPOINT) ]]
+configured_console=$(test_tree_digest "$console_dir")
+configure_agents "$temporary/console-approved.json" "$temporary/agents-console.json" "$console_workspace" >/dev/null
+[[ $(test_tree_digest "$console_dir") == "$configured_console" ]]
+jq '.components.ingress.configDirectory=.components.emberpath.configDirectory' \
+  "$temporary/agents-console.json" > "$temporary/agents-shared-console.json"
+shared_console="$temporary/agent-console-shared-with-product"
+"$controller/hive.sh" migrate-split prepare-rehearsal --config "$temporary/bridge.json" --ops-config "$temporary/ops.json" \
+  --agents-config "$temporary/agents-shared-console.json" --backup-directory "$backup" --workspace "$shared_console" \
+  --non-interactive --allow-migrations >/dev/null
+if configure_agents "$temporary/console-approved.json" "$temporary/agents-shared-console.json" "$shared_console" > "$temporary/rejected" 2>&1; then
+  fail 'The Agent ingress wrote its private key into a product configuration directory'
+fi
+grep -Fq 'Agent ingress shares its protected files with another service' "$temporary/rejected"
+[[ ! -e "$shared_console/agents/config/emberpath/console.key" ]]
 jq '.services.oathweave.ports=["4200:4200"]' "$runtime/ops/compose.rehearsal.json" > "$runtime/ops/modified.json"
 mv -T "$runtime/ops/modified.json" "$runtime/ops/compose.rehearsal.json"
 if rehearse > "$temporary/drift.log" 2>&1; then fail 'The altered rehearsal Compose file was accepted'; fi

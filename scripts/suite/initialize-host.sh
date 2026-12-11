@@ -409,10 +409,7 @@ line() { printf '%s=%s\n' "$1" "$2"; }
 common_environment() {
   line NODE_ENV production; line HIVE_HOME /data; line HIVE_AUTO_MIGRATE false; line HIVE_AUTO_UPGRADE false; line HIVE_UPDATE_CHECK false; line NODE_EXTRA_CA_CERTS /config/authority.pem
 }
-product_endpoint() {
-  local component=$1 fallback=$2 field=${3:-origin}
-  jq -r --arg name "$component" --arg field "$field" --arg fallback "$fallback" '.bootstrap.productEndpoints[$name][$field] // $fallback' <<< "$input"
-}
+product_endpoint() { hive_bootstrap_product_endpoint "$input" "$@"; }
 resource_identity() {
   local product=${1:-} identity_endpoint
   if [[ "$installation_kind" == agents ]]; then
@@ -560,41 +557,7 @@ if has_component hivemem-qdrant; then
 } | publish_file hivemem-qdrant "$directory/config/hivemem-qdrant/qdrant.yaml"
 fi
 if has_component ingress; then
-{
-  line HIVE_CONSOLE_HOST "$console_hostname"; line XDG_CONFIG_HOME /data/config; line XDG_DATA_HOME /data
-  # Reverse proxies in front of this console (console.trustedProxies): only their forwarded
-  # client address is believed. See the Caddyfile's trusted_proxies.
-  outer_proxies=$(jq -r '(.console.trustedProxies // [])|join(" ")' <<< "$input")
-  [[ ! "$outer_proxies" =~ ^[0-9A-Fa-f:./\ ]+$ ]] || line HIVE_INGRESS_TRUSTED_PROXIES "'$outer_proxies'"
-  for mapping in oathweave:OATHWEAVE:4200 emberpath:EMBERPATH:9443 hivemem:HIVEMEM:18790 hiveskills:HIVESKILLS:4030; do
-    component=${mapping%%:*}; tail=${mapping#*:}; label=${tail%%:*}; port=${tail##*:}
-    jq -e --arg name "$component" '.bootstrapServiceUsers[$name]!=null' <<< "$input" >/dev/null || continue
-    endpoint=$(product_endpoint "$component" "https://$component:$port")
-    hostname=${endpoint#https://}; hostname=${hostname%%:*}
-    line "${label}_ENDPOINT" "$endpoint"; line "${label}_TLS_NAME" "$hostname"
-  done
-  for mapping in cindertrace:CINDERTRACE:4101 chattermost:CHATTERMOST:8065 magnus:MAGNUS:4000 magnus-gateway:MAGNUS_GATEWAY:4310; do
-    component=${mapping%%:*}; tail=${mapping#*:}; label=${tail%%:*}; port=${tail##*:}
-    # An external Magnus is verified on its own name against the ingress image's system trust
-    # store, never against the suite authority, which certifies only this installation's products.
-    if [[ "$component" == magnus && -n "$external_magnus" ]]; then
-      hostname=${external_magnus#https://}; hostname=${hostname%%:*}
-      line MAGNUS_ENDPOINT "$external_magnus"; line MAGNUS_TLS_NAME "$hostname"; line MAGNUS_TRUST_FILE /etc/ssl/certs/ca-certificates.crt
-      continue
-    fi
-    jq -e --arg name "$component" '.bootstrapServiceUsers[$name]!=null' <<< "$input" >/dev/null || continue
-    endpoint=$(product_endpoint "$component" "https://$component:$port"); hostname=${endpoint#https://}; hostname=${hostname%%:*}
-    line "${label}_ENDPOINT" "$endpoint"; line "${label}_TLS_NAME" "$hostname"
-  done
-  # Studio is plain HTTP on this host's private network; without it the route answers 404.
-  if selected embermend; then line EMBERMEND_ENDPOINT http://embermend:4180; fi
-  if selected ardentstudio; then line ARDENTSTUDIO_ENDPOINT http://ardentstudio:8097; fi
-  if jq -e '.bootstrapServiceUsers.emberpath!=null' <<< "$input" >/dev/null; then
-  endpoint=$(product_endpoint emberpath https://emberpath:4020 inferenceOrigin)
-  hostname=${endpoint#https://}; hostname=${hostname%%:*}
-  line EMBERPATH_API_ENDPOINT "$endpoint"; line EMBERPATH_API_TLS_NAME "$hostname"
-  fi
-} | publish_file ingress "$directory/config/ingress.env"
+  hive_console_ingress_environment "$input" | publish_file ingress "$directory/config/ingress.env"
 fi
 hive_full_configuration
 if has_component hivexui; then
