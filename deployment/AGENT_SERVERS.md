@@ -25,6 +25,13 @@ To install the native Magnus node, use an Ops-issued node enrollment token bound
 server and the Ops Magnus listener port. The signed Agents manifest pins the package and the
 Agent link pins its Ops trust anchor.
 
+From the Ops controller, use the registered Magnus node ID and the linked Agent server ID to
+issue the token into a new owner-only file. Deliver it securely to the Agent host operator.
+
+```sh
+./hive.sh magnus-agent issue-node-token NODE-ID SERVER-ID --config installation.json --token-output /run/hive/node-token
+```
+
 ```sh
 ./hive.sh magnus-agent install --config installation.json --magnus-port 4000 --enrollment-token-file /run/hive/node-token
 ./hive.sh magnus-agent status --config installation.json

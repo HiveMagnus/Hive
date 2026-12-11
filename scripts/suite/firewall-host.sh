@@ -190,6 +190,72 @@ hive_firewall_check_boot() (
   systemctl is-enabled --quiet "hive-ingress-firewall-$key.service"
 )
 
+# An Agent host can flush a retained snapshot with only its pinned link tool. The timer runs as
+# the same account that owns the link key and takes the manual synchronization lock.
+hive_agent_registry_timer() (
+  set -Eeuo pipefail
+  umask 077
+  local configuration=$1 manifest=$2 base=/etc/hive/agent-registry key state prefix image uid gid temp file
+  key=$(jq -jr '.installation+"-"+.host' <<< "$configuration" | sha256sum | cut -c1-16)
+  state=$(jq -er '.directory|select(test("^/[A-Za-z0-9_./-]+$") and (split("/")|index("..")==null))' <<< "$configuration")/config/agent-link
+  image=$(jq -er '.link.toolImage|select(test("^[a-zA-Z0-9./:_-]+@sha256:[a-f0-9]{64}$"))' "$manifest")
+  [[ -d "$state" && ! -L "$state" && "$state" == "$(realpath -m -- "$state")" ]] || return 1
+  [[ $(stat -c %a "$state") == 700 && ! -L /etc/hive && ! -L "$base" ]] || return 1
+  uid=$(stat -c %u "$state"); gid=$(stat -c %g "$state")
+  prefix="hive-agent-registry-$key"
+  install -d -m 755 "$base"
+  [[ $(stat -c '%u:%a' "$base") == '0:755' ]] || return 1
+  for file in "$base/$key.sh" "/etc/systemd/system/$prefix.service" "/etc/systemd/system/$prefix.timer"; do
+    [[ ! -L "$file" ]] || return 1
+  done
+  if [[ ! -f "$base/$key.sh" ]]; then
+    [[ ! -e "/etc/systemd/system/$prefix.service" && ! -e "/etc/systemd/system/$prefix.timer" ]] || return 1
+  fi
+  temp=$(mktemp -d "$base/.$key.XXXXXX")
+  trap 'rm -rf -- "$temp"' EXIT
+  cat > "$temp/run.sh" <<'SH'
+#!/usr/bin/env bash
+set -Eeuo pipefail
+umask 077
+state=$1 image=$2
+[[ -d "$state" && ! -L "$state" && ! -L "$state/.registry.lock" ]] || exit 1
+[[ ! -f "$state/left.json" ]] || exit 0
+exec flock -xn -E 0 "$state/.registry.lock" docker run --rm --pull=never --network host --cap-drop ALL \
+  --security-opt no-new-privileges:true --read-only --user "$(id -u):$(id -g)" \
+  --mount "type=bind,source=$state,target=/state" --entrypoint node "$image" /app/dist/cli.js agent-link flush /state
+SH
+  cat > "$temp/flush.service" <<UNIT
+[Unit]
+Description=Hive Agent Registry outbox delivery
+Requires=docker.service
+After=docker.service
+
+[Service]
+Type=oneshot
+User=$uid
+Group=$gid
+NoNewPrivileges=true
+TimeoutStartSec=90
+ExecStart=/bin/bash $base/$key.sh $state $image
+UNIT
+  cat > "$temp/flush.timer" <<UNIT
+[Unit]
+Description=Retry pending Hive Agent Registry updates
+
+[Timer]
+OnActiveSec=1min
+OnUnitInactiveSec=1min
+
+[Install]
+WantedBy=timers.target
+UNIT
+  install -m 755 "$temp/run.sh" "$base/$key.sh"
+  install -m 644 "$temp/flush.service" "/etc/systemd/system/$prefix.service"
+  install -m 644 "$temp/flush.timer" "/etc/systemd/system/$prefix.timer"
+  systemctl daemon-reload
+  systemctl enable --now "$prefix.timer"
+)
+
 hive_firewall_remove() (
   set -Eeuo pipefail
   local configuration=$1 project key base unit firewall rule current
@@ -201,6 +267,12 @@ hive_firewall_remove() (
   [[ -f "$base/$key.json" && ! -L "$base/$key.json" ]] || return 1
   [[ $(jq -r '.installation+"-"+.host' "$base/$key.json") == "$project" ]] || return 1
   if [[ -f "/etc/systemd/system/$unit" ]]; then systemctl disable --now "$unit"; fi
+  if [[ -f "/etc/hive/agent-registry/$key.sh" && ! -L "/etc/hive/agent-registry/$key.sh" ]]; then
+    local prefix="hive-agent-registry-$key"
+    if [[ -f "/etc/systemd/system/$prefix.timer" ]]; then systemctl disable --now "$prefix.timer"; fi
+    if [[ -f "/etc/systemd/system/$prefix.service" ]]; then systemctl stop "$prefix.service"; fi
+    rm -f -- "/etc/systemd/system/$prefix.timer" "/etc/systemd/system/$prefix.service" "/etc/hive/agent-registry/$key.sh"
+  fi
   for firewall in iptables ip6tables; do
     if ! "$firewall" -w -S "HIVE-$key" >/dev/null 2>&1; then continue; fi
     current=$("$firewall" -w -S DOCKER-USER)

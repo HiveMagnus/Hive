@@ -107,8 +107,8 @@ hive_split_render_candidate() ( # VERIFIED_TARGET WORKSPACE
 )
 
 hive_migrate_split() (
-  [[ $# == 1 && ( "$1" == plan || "$1" == prepare-rehearsal ) ]] ||
-    hive_die 'Use hive.sh migrate-split plan or prepare-rehearsal with --config, --ops-config and --agents-config'
+  [[ $# == 1 && "$1" =~ ^(plan|prepare-rehearsal|verify-identity)$ ]] ||
+    hive_die 'Use hive.sh migrate-split plan, prepare-rehearsal or verify-identity with --config, --ops-config and --agents-config'
   [[ -n "${HIVE_SPLIT_OPS_CONFIG:-}" && -n "${HIVE_SPLIT_AGENTS_CONFIG:-}" ]] || hive_die 'Supply both proposed installation configuration files'
   for config in "$HIVE_SPLIT_OPS_CONFIG" "$HIVE_SPLIT_AGENTS_CONFIG"; do
     [[ -f "$config" && ! -L "$config" ]] || hive_die 'Split target configurations must be regular files'
@@ -124,6 +124,12 @@ hive_migrate_split() (
   if [[ "$1" == plan ]]; then
     [[ -z "${HIVE_SPLIT_BACKUP_DIRECTORY:-}${HIVE_SPLIT_WORKSPACE:-}" ]] || hive_die 'Backup and workspace arguments apply to prepare-rehearsal'
     hive_split_map "$temporary/bridge.json" "$temporary/ops.json" "$temporary/agents.json"
+  elif [[ "$1" == verify-identity ]]; then
+    [[ -n "${HIVE_SPLIT_WORKSPACE:-}" && -z "${HIVE_SPLIT_BACKUP_DIRECTORY:-}" ]] ||
+      hive_die 'Verifying restored identity needs only the existing --workspace'
+    hive_need python3
+    hive_split_map "$temporary/bridge.json" "$temporary/ops.json" "$temporary/agents.json" > "$temporary/plan.json"
+    python3 "$HIVE_ROOT/scripts/suite/split-archive.py" verify-identity "$temporary/plan.json" "$HIVE_SPLIT_WORKSPACE"
   else
     [[ -n "${HIVE_SPLIT_BACKUP_DIRECTORY:-}" && -n "${HIVE_SPLIT_WORKSPACE:-}" ]] ||
       hive_die 'Preparing a split rehearsal needs --backup-directory and --workspace'
@@ -134,7 +140,18 @@ hive_migrate_split() (
     for kind in ops agents; do
       hive_split_render_candidate "$temporary/$kind.json" "$workspace" > "$temporary/$kind.compose.json"
     done
-    python3 "$HIVE_ROOT/scripts/suite/split-archive.py" "$temporary/plan.json" "$HIVE_SPLIT_BACKUP_DIRECTORY" "$HIVE_SPLIT_WORKSPACE" > "$temporary/prepared.json"
+    python3 "$HIVE_ROOT/scripts/suite/split-archive.py" prepare "$temporary/plan.json" "$HIVE_SPLIT_WORKSPACE" \
+      "$HIVE_SPLIT_BACKUP_DIRECTORY" > "$temporary/prepared.json"
+    local runtime
+    runtime=$(jq -r '.services.hivexui.volumes[]? | select(.target=="/usr/share/nginx/html/runtime.json") | .source' \
+      "$temporary/ops.compose.json")
+    if [[ -n "$runtime" && -e "$runtime" ]]; then
+      # Archive extraction protects every file. The validated public console document must
+      # still be readable through its individual bind mount by the unprivileged UI.
+      source "$HIVE_ROOT/scripts/suite/public-runtime.sh"
+      hive_check_public_runtime "$runtime" || hive_die 'The restored console runtime contains unsupported fields'
+      chmod 644 "$runtime"
+    fi
     for kind in ops agents; do
       (set -o noclobber; cat "$temporary/$kind.compose.json" > "$workspace/$kind/compose.rehearsal.json")
     done

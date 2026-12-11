@@ -8,7 +8,8 @@ All notable changes to this project are documented in this file. The format is b
 
 - Updates the ingress Zstandard dependency to `github.com/klauspost/compress` 1.20.2.
 - Split rehearsal preparation verifies a protected Suite 3 backup against the signed bridge and
-  creates private Ops and Agent workspaces from the verified archive.
+  creates private Ops and Agent workspaces from the verified archive. The identity check compares
+  retained Ops accounts and passkeys with the archive after an isolated startup.
 - `hive.sh leave` asks Ops to revoke the Agent server link after operator confirmation. A signed
   retry can confirm a completed leave when the first response was lost.
 - A fresh Agent server initializes from an approved Ops link. Its products use scoped identities
@@ -37,7 +38,8 @@ All notable changes to this project are documented in this file. The format is b
     prints the key fingerprint for approval. `hive.sh link status` reads the server's own link over
     the pinned Ops connection.
   - `hive.sh link sync` publishes the active Agent installation's signed release and current
-    container observations to the Ops Registry. The Agent host keeps a private outbox for retries.
+    container observations to the Ops Registry. A host timer retries the private outbox after
+    restart and stops delivery after signed leave.
   - The Ops `agent-servers` commands list links, mint join tokens, approve verified fingerprints,
     suspend, resume and revoke links, and reconcile their records in the local Registry.
   - From suite 4.0.0 the manifest builder writes two manifests from one inputs file: the Ops

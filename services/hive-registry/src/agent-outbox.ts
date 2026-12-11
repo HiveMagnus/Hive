@@ -121,6 +121,10 @@ export class AgentRegistryOutbox {
     this.write(join(this.directory, 'desired.json'), JSON.stringify(batch));
   }
 
+  hasPending(): boolean {
+    return this.read('desired.json') !== null || this.entries().length > 0;
+  }
+
   stageDesired(): void {
     const body = this.read('desired.json');
     if (body === null) return;

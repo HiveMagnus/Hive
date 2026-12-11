@@ -51,9 +51,11 @@ test('the latest local snapshot survives a restart before the initial Registry r
   const root = mkdtempSync(join(tmpdir(), 'hive-agent-outbox-'));
   try {
     const outbox = new AgentRegistryOutbox(root);
+    assert.equal(outbox.hasPending(), false);
     outbox.saveDesired([{ kind: 'setup-create-agent', body: { status: 'pending' } }]);
     outbox.saveDesired([{ kind: 'setup-create-agent', body: { status: 'done' } }]);
     const next = new AgentRegistryOutbox(root);
+    assert.equal(next.hasPending(), true);
     assert.throws(() => next.stageDesired(), /has not read/);
     next.reconcile(4, 24);
     next.stageDesired();
@@ -62,6 +64,7 @@ test('the latest local snapshot survives a restart before the initial Registry r
       return Response.json({ schema: 1, acknowledged: 25 });
     }), { remaining: 0 });
     assert.deepEqual(readdirSync(root), ['counter.json']);
+    assert.equal(next.hasPending(), false);
   } finally { rmSync(root, { recursive: true, force: true }); }
 });
 

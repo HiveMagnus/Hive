@@ -81,9 +81,24 @@ reject_plan "$temporary/ops.json" "$temporary/other-ops.json" 'an Ops link to th
 
 backup="$temporary/backup"; restored="$temporary/fixture"; work="$temporary/rehearsal"
 mkdir -p "$backup" "$restored"/{data/{hivemem,oathweave},config/hivemem,native-profiles,releases}
+mkdir -p "$restored/data/oathweave/iam"
+python3 - "$restored/data/oathweave/iam/iam.db" <<'PY'
+import sqlite3
+import sys
+
+with sqlite3.connect(sys.argv[1]) as database:
+    database.executescript("""
+        CREATE TABLE users (id TEXT, email TEXT, username TEXT, passwordHash TEXT, active INTEGER);
+        CREATE TABLE webauthn_credentials (id TEXT, userId TEXT, credentialId TEXT, publicKey TEXT);
+        INSERT INTO users VALUES ('fixture', 'alice@example.com', 'alice', 'synthetic-hash', 1);
+        INSERT INTO webauthn_credentials VALUES ('fixture-passkey', 'fixture', 'synthetic-id', 'synthetic-key');
+    """)
+PY
 printf 'fixture memory\n' > "$restored/data/hivemem/record"
 printf 'fixture identity\n' > "$restored/data/oathweave/record"
 printf 'fixture setting\n' > "$restored/config/hivemem.env"
+jq -n '{schema:1,products:{oathweave:"/api/oathweave"},identity:{issuer:"https://ops.example.com",
+  apiPrefix:"/api/oathweave",clients:{oathweave:"hivexui-oathweave"}}}' > "$restored/config/runtime.json"
 printf 'fixture profile\n' > "$restored/native-profiles/profile"
 jq '{services:(.components|map_values({}))}' "$temporary/bridge.json" > "$restored/compose.json"
 jq -n --arg digest "$(jq -r '.bridge.manifestDigest' "$temporary/plan.json")" \
@@ -103,10 +118,32 @@ prepare() {
 }
 write_fixture_backup
 source_sum=$(sha256sum "$backup/state.tar.gz")
-prepare "$work" | jq -e '.stage=="prepared" and .productsStarted==false and .placements.hivemem=="transfer-to-agents"' >/dev/null
+prepare "$work" | jq -e '.stage=="prepared" and .productsStarted==false and .placements.hivemem=="transfer-to-agents" and
+  .oathweaveBaseline.accounts==1 and .oathweaveBaseline.passkeys==1 and
+  (.oathweaveBaseline.identitySHA256|test("^[a-f0-9]{64}$"))' >/dev/null
+! grep -Eq 'alice@example\.com|synthetic-hash|synthetic-key' "$work/prepared.json"
+verify_identity() {
+  "$controller/hive.sh" migrate-split verify-identity --config "$temporary/bridge.json" --ops-config "$temporary/ops.json" \
+    --agents-config "$temporary/agents.json" --workspace "$work" --non-interactive
+}
+verify_identity | jq -e '.stage=="identity-verified" and .accounts==1 and .passkeys==1' >/dev/null
+sqlite="$work/ops/data/oathweave/iam/iam.db"
+python3 - "$sqlite" <<'PYTHON'
+import sqlite3
+import sys
+
+with sqlite3.connect(sys.argv[1]) as database:
+    database.execute("UPDATE webauthn_credentials SET publicKey='different-synthetic-key'")
+PYTHON
+if verify_identity > "$temporary/rejected" 2>&1; then fail 'A changed restored passkey was accepted'; fi
+grep -Fq 'accounts or passkeys differ from the archived baseline' "$temporary/rejected"
+! grep -Fq 'different-synthetic-key' "$temporary/rejected"
 cmp "$work/ops/data/oathweave/record" "$restored/data/oathweave/record"
 cmp "$work/agents/data/hivemem/record" "$restored/data/hivemem/record"
 cmp "$work/agents/config/hivemem.env" "$restored/config/hivemem.env"
+cmp "$work/ops/config/runtime.json" "$restored/config/runtime.json"
+[[ $(stat -c %a "$work/ops/config/runtime.json") == 644 &&
+   $(stat -c %a "$work/agents/config/hivemem.env") == 600 ]] || fail 'Public runtime or protected environment mode is incorrect'
 cmp "$work/agents/native-profiles/profile" "$restored/native-profiles/profile"
 for kind in ops agents; do
   jq -e --arg base "$work/$kind/" '

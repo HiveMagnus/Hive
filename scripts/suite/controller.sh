@@ -266,9 +266,10 @@ Usage: hive.sh [init|plan|install|join|leave|link|status|doctor|logs|support-bun
   --ops-config FILE      migrate-split: proposed configuration for the retained Ops server
   --agents-config FILE   migrate-split: proposed configuration for the Agent server
   --backup-directory DIR  migrate-split prepare-rehearsal: protected local backup directory
-  --workspace DIR        migrate-split prepare-rehearsal: new local directory for restored copies
+  --workspace DIR        migrate-split: private local directory for restored copies
   --enrollment-token-file PATH  magnus-agent install on Agents: protected Ops node token (or -)
   --magnus-port PORT      magnus-agent install on Agents: Ops Magnus listener port
+  --token-output FILE    magnus-agent issue-node-token on Ops: new private token file
   --yes                  Apply the displayed plan without an interactive prompt
   --archive ID           Protected installation backup ID
   --stopped              backup only: stop every service while the archive is written, instead
@@ -1552,6 +1553,10 @@ hive_main() {
           hive_die "$1 needs a value and applies to magnus-agent install on Agent servers"
         if [[ "$1" == --enrollment-token-file ]]; then HIVE_LINKED_NODE_TOKEN_FILE=$2; else HIVE_LINKED_NODE_PORT=$2; fi
         shift 2;;
+      --token-output)
+        [[ "$command" == magnus-agent && $# -ge 2 && -n "$2" && "$2" != --* ]] ||
+          hive_die '--token-output FILE applies to magnus-agent issue-node-token'
+        HIVE_LINKED_NODE_TOKEN_OUTPUT=$2; shift 2;;
       --kind)
         [[ "$command" == install && -z "${HIVE_INSTALL_KIND:-}" && $# -ge 2 && "$2" =~ ^(ops|agents)$ ]] ||
           hive_die 'Use --kind ops or --kind agents once with install'
