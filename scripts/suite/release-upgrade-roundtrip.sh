@@ -212,6 +212,35 @@ PY
       flatten | select((map(.Service)|sort)==($compose[0].services|keys) and all(.[];.State=="running" and .Health=="healthy")) |
       {stage:"bridge-restored",archiveSHA256:$archive,healthyServices:length}
     ' > "$output/bridge-restore.json" || die 'The original bridge services did not all recover'
+  step 'Capture the current bridge without reopening writes, then roll back the hold'
+  "$new/hive.sh" migrate-split prepare-cutover "${split_args[@]}" --workspace "$workspace" --yes > "$output/bridge-hold.out"
+  jq -eRsc 'split("\n") | map(fromjson?) | map(select(.stage=="bridge-held")) | select(length==1) | .[0]' \
+    "$output/bridge-hold.out" > "$output/bridge-hold.json"
+  jq -e '.archive!=null and .archive!="before-split" and (.archiveSHA256|test("^[a-f0-9]{64}$"))' "$output/bridge-hold.json" >/dev/null ||
+    die 'Cutover preparation did not capture a fresh stopped archive'
+  [[ -z $(docker compose -f "$installation/compose.json" ps --status running -q) ]] || die 'The bridge reopened writes after capture'
+  if run "$old" backup --release "$from" --stopped --yes; then die 'An ordinary backup took over the held bridge'; fi
+  "$new/hive.sh" migrate-split prepare-cutover "${split_args[@]}" --workspace "$workspace" --yes > "$output/bridge-hold-retry.json"
+  cmp -s "$output/bridge-hold-retry.json" "$output/bridge-hold.json" || die 'Retry changed the held cutover archive'
+  # Simulate interruption after the archive receipt reached disk and before the transaction recorded it.
+  jq '.phase="quiesced" | del(.archive)' "$installation/transaction.json" > "$installation/transaction.next"
+  mv -T -- "$installation/transaction.next" "$installation/transaction.json"
+  "$new/hive.sh" migrate-split prepare-cutover "${split_args[@]}" --workspace "$workspace" --yes > "$output/bridge-hold-recovered.json"
+  cmp -s "$output/bridge-hold-recovered.json" "$output/bridge-hold.json" || die 'Recovery changed the previously captured archive'
+  held_archive=$(jq -er '.archive|select(test("^before-split-[0-9]{14}-[a-f0-9]{8}$"))' "$output/bridge-hold.json")
+  held_workspace="$output/split-cutover-rehearsal"
+  "$new/hive.sh" migrate-split prepare-rehearsal "${split_args[@]}" \
+    --backup-directory "$installation/backups/$held_archive" --workspace "$held_workspace" > "$output/bridge-hold-prepared.json"
+  "$new/hive.sh" migrate-split rehearse "${split_args[@]}" --workspace "$held_workspace" > "$output/bridge-hold-rehearsal.json"
+  jq -e --slurpfile hold "$output/bridge-hold.json" '
+    .stage=="stores-verified" and .sourceBridge==$hold[0].sourceBridge and .archiveSHA256==$hold[0].archiveSHA256
+  ' "$output/bridge-hold-rehearsal.json" >/dev/null || die 'The final rehearsal differs from the held bridge archive'
+  [[ -z $(docker compose -f "$installation/compose.json" ps --status running -q) ]] || die 'Rehearsal reopened bridge writes'
+  "$new/hive.sh" migrate-split rollback "${split_args[@]}" --yes > "$output/bridge-resume.out"
+  jq -e '.phase=="complete" and .operation=="migrate-split"' "$installation/transaction.json" >/dev/null ||
+    die 'The bridge hold did not close after rollback'
+  "$new/hive.sh" migrate-split rollback "${split_args[@]}" --yes > "$output/bridge-resume-retry.json"
+  cmp -s "$output/bridge-resume.out" "$output/bridge-resume-retry.json" || die 'Rollback retry did not recognize the previously resumed bridge'
   run "$old" doctor --release "$from"
   exit 0
 fi

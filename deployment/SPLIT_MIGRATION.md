@@ -77,6 +77,20 @@ bridge backup and the matching signed release. Before rollout, the full
 rehearsal must verify existing identity access, product record counts, native profile placement
 and recovery from that backup in the lab.
 
+`prepare-cutover` takes a fresh stopped archive on the bridge host and leaves the source stores
+stopped. It requires the matching completed rehearsal and `--yes`. It records the archive in a
+host transaction and returns the same verified archive when retried. Prepare and rehearse that
+exact archive before promoting either target.
+
+```sh
+./hive.sh migrate-split prepare-cutover --config bridge.json --ops-config ops.json \
+  --agents-config agents.json --workspace /srv/hive-lab/rehearsal --allow-migrations --yes
+```
+
+To cancel the hold before promotion, use `migrate-split rollback` with the same three
+configuration files, migration flag and `--yes`. Rollback resumes the original bridge and closes
+the host transaction. If a completed capture exists, it checks that the stopped files still match it.
+
 For an installation with Ardent Project Studio, stop Studio before assigning the restored projects
 and pending retirements to the Agent server that receives their HiveMem workspaces. Use the server
 ID from the approved link. Run `ardent-studio migrate --backup-dir /data/migration-backups --hivemem-agent-server ID`

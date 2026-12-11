@@ -9,9 +9,9 @@ hive_action() {
   # lifecycle actions on the host that actually places Magnus. Remote privilege
   # remains an explicit property of its reviewed SSH transport.
   case "${HIVE_OPERATION:-}" in
-    backup|upgrade|rollback|restore|rehearse)
+    backup|upgrade|rollback|restore|rehearse|migrate-split)
       case "$2" in
-        snapshot|native-backup-begin|backup|rehearse|restore-check|restore-preview-check|restore-preview|restore|resume-current|complete|abort|native-backup-recover|restore-recovery-check|restore-recovery-apply|restore-recovery-resume)
+        snapshot|native-backup-begin|backup|rehearse|restore-check|restore-preview-check|restore-preview|restore|resume-current|split-bridge-resume|complete|abort|native-backup-recover|restore-recovery-check|restore-recovery-apply|restore-recovery-resume)
           if [[ -n "${HIVE_LINKED_NATIVE_CONTEXT:-}" ]]; then
             linked_native=true
             if jq -e --arg host "$host" '.hosts[$host].target=="local"' "$HIVE_CONFIG" >/dev/null; then
@@ -30,6 +30,7 @@ hive_action() {
     else HIVE_HOST_REMOTE_SUDO=true; fi
   fi
   local -a files=(ownership-host.sh public-runtime.sh integrity-host.sh input-artifacts-host.sh native-initialization-host.sh adapters-host.sh native-backup-host.sh restore-recovery-host.sh inference-registration.sh magnus-environment-host.sh env-file-host.sh initialize-migrations-host.sh rehearsal-copy-host.sh firewall-host.sh host-runtime.sh)
+  [[ "${HIVE_OPERATION:-}" != migrate-split ]] || files=(split-cutover-host.sh "${files[@]}")
   [[ "$2" != snapshot ]] || files=(ownership-host.sh integrity-host.sh adapters-host.sh native-backup-host.sh snapshot-host.sh host-runtime.sh)
   for file in "${files[@]}"; do script+=$(cat "$HIVE_ROOT/scripts/suite/$file")$'\n'; done
   # The host script travels as one command-line argument, which the kernel bounds at 128 KiB.

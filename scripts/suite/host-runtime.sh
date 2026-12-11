@@ -136,15 +136,18 @@ phase() { jq -r '.phase // "none"' "$transaction" 2>/dev/null || printf 'none\n'
 # A complete transaction, or one aborted before it changed anything, lets the next plan start.
 closed() { [[ $(phase) == complete || $(phase) == aborted ]]; }
 record() {
-  local taken=null
+  local held='{}'
   # The pre-change archive an open transaction of this plan took stays named through its phases,
   # so that a rerun after a hold continues from it (transaction-archive) instead of archiving what
   # the first attempt already changed.
   if [[ -f "$transaction" ]] && ! closed; then
-    taken=$(jq -c --arg plan "$plan" 'if .plan==$plan and (.archive|type)=="string" then .archive else null end' "$transaction" 2>/dev/null) || taken=null
+    held=$(jq -c --arg plan "$plan" 'if .plan==$plan then
+      {archive,split} | with_entries(select(if .key=="archive" then (.value|type)=="string" else .value!=null end))
+      else {} end' "$transaction" 2>/dev/null) || held='{}'
   fi
-  jq -n --arg plan "$plan" --arg phase "$1" --arg version "$version" --arg operation "$(jq -r '.operation' <<< "$input")" --argjson archive "${taken:-null}" \
-    '{schema:1,plan:$plan,phase:$phase,version:$version,operation:$operation}+(if $archive then {archive:$archive} else {} end)' | atomic_json "$transaction"
+  if (($# == 2)); then held=$(jq -c --arg archive "$2" '.archive=$archive' <<< "$held"); fi
+  jq -n --arg plan "$plan" --arg phase "$1" --arg version "$version" --arg operation "$(jq -r '.operation' <<< "$input")" --argjson held "$held" \
+    '{schema:1,plan:$plan,phase:$phase,version:$version,operation:$operation}+$held' | atomic_json "$transaction"
 }
 # What a plan leaves on this host that an abort must not close over: its data initialization
 # receipt, its staged native agent files and an activation receipt. Plans are content digests, so a
@@ -320,6 +323,15 @@ hive_unchanged_failed_rehearsal() (
 )
 RESTORE_RECOVERY_MODE=''
 case "$action" in
+  split-bridge-status|split-bridge-prepare|split-bridge-evidence) split_bridge_action "$action"; exit 0;;
+  split-bridge-resume)
+    split_bridge_action "$action"
+    record split-resuming
+    compose up -d --wait --wait-timeout 180
+    adapter_agents_service start
+    native_backup_finish
+    record complete
+    printf '{"stage":"bridge-resumed"}\n'; exit 0;;
   restore-recovery-check)
     (restore_recovery_preflight "$(jq -ce .nativeRecovery <<< "$input")") || die 'Restore continuation preflight refused; original state remains held'
     printf '{"verified":true,"prePromotion":true}\n'; exit 0;;
@@ -330,6 +342,9 @@ case "$action" in
     restore_recovery_resume "$(jq -ce .nativeRecovery <<< "$input")" || die 'Restore continuation activation refused; retain its protected evidence'
     RESTORE_RECOVERY_MODE=resume; action=resume-current; input=$(jq -c '.action="resume-current"' <<< "$input");;
 esac
+if [[ $(jq -r .operation <<< "$input") == migrate-split && "$action" =~ ^(native-backup-begin|quiesce|backup)$ ]]; then
+  split_bridge_validate_operation
+fi
 case "$action" in
   adapters-preflight) assert_transaction; adapter_preflight;;
   adapters-stage) assert_transaction; adapter_stage_agents;;
@@ -339,6 +354,7 @@ case "$action" in
     adapter_accept_agents true;;
   prepare)
     if [[ -f "$transaction" ]] && ! closed; then
+      if jq -e '.operation=="migrate-split"' "$transaction" >/dev/null; then die 'A split cutover is holding this bridge; use migrate-split rollback or continue the split'; fi
       if [[ $(jq -r .operation <<< "$input") == restore ]]; then
         # Restore is the way back from a held upgrade. Its preview (--prepare-reconciliation) only
         # holds services and prints the approval template, so it needs no approval yet; the
@@ -467,7 +483,14 @@ case "$action" in
     assert_stopped
     [[ "$archive" =~ ^[a-zA-Z0-9][a-zA-Z0-9.-]{0,95}$ ]] || die 'A backup ID is required'
     backup="$directory/backups/$archive"
-    if [[ -e "$backup" ]]; then verify_archive; exit 0; fi
+    if [[ -e "$backup" ]]; then
+      if [[ $(jq -r .operation <<< "$input") == migrate-split ]]; then
+        # The verified archive can have reached disk before the phase receipt did.
+        split_bridge_verify_archive "$(split_bridge_source)"
+        record backed-up "$archive"
+      else verify_archive; fi
+      exit 0
+    fi
     # This transaction already took this archive: retaking it now would archive what the first
     # attempt changed since, beside the earlier release.
     if jq -e --arg plan "$plan" --arg archive "$archive" '.plan==$plan and .archive==$archive' "$transaction" >/dev/null 2>&1; then
@@ -500,8 +523,7 @@ case "$action" in
       --slurpfile release "$directory/receipt.json" '{schema:1,uuid:$uuid,installation:$id,host:$host,sha256:$sha,dataSHA256:$dataSHA,configSHA256:$configSHA,verified:true,release:$release[0]} + (if $native==null then {} else {nativeProfiles:$native} end)' | atomic_json "$backup/receipt.json"
     verify_archive
     [[ ! -d "$native_capture" ]] || rm -rf -- "$native_capture"
-    record backed-up
-    jq --arg archive "$archive" '.archive=$archive' "$transaction" | atomic_json "$transaction"
+    record backed-up "$archive"
     ;;
   # The default backup: every store is captured while the suite serves (snapshot-host.sh).
   snapshot) snapshot_online;;
