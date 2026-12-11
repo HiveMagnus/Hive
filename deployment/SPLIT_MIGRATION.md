@@ -48,3 +48,10 @@ Use browser sign-in with the existing Ops origin to verify credential usability.
 bridge backup and the matching signed release. Before rollout, the full
 rehearsal must verify existing identity access, product record counts, native profile placement
 and recovery from that backup in the lab.
+
+For an installation with Ardent Project Studio, stop Studio before assigning the restored projects
+and pending retirements to the Agent server that receives their HiveMem workspaces. Use the server
+ID from the approved link. Run `ardent-studio migrate --backup-dir /data/migration-backups --hivemem-agent-server ID`
+with the restored Studio data mounted at `/data` in the image pinned by the Ops manifest. The
+migration takes a Studio backup before writing the assignments. Rehearse recovery with the matching
+pre-split image and backup.
