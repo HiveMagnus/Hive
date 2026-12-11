@@ -1,5 +1,5 @@
-import { constants, closeSync, fstatSync, fsyncSync, linkSync, lstatSync, mkdirSync, mkdtempSync, openSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { createPrivateKey, randomBytes, X509Certificate } from 'node:crypto';
+import { constants, closeSync, fstatSync, fsyncSync, linkSync, lstatSync, mkdirSync, mkdtempSync, openSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { createPrivateKey, randomBytes, randomUUID, X509Certificate } from 'node:crypto';
 import { join } from 'node:path';
 import { z } from 'zod';
 import { parseJsonBytes, readBodyBounded } from '@hivemagnus/hive-common/fetch';
@@ -151,13 +151,18 @@ function signedAgentRequest(state: LinkState, method: 'GET' | 'POST', pathWithQu
   return createCaFetch({ ca: state.opsCa })(url, { method, headers, redirect: 'error', signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS) });
 }
 
-async function readLinkDocument(response: Response, state: LinkState) {
-  const result = validateLinkDocument(await body(response, 200));
+function ownLinkDocument(value: unknown, state: LinkState) {
+  const result = validateLinkDocument(value);
   if (!result.ok || result.value.serverId !== state.serverId || result.value.registry.recordId !== state.serverId ||
+      JSON.stringify(Object.keys(result.value.audiences).sort()) !== JSON.stringify(state.products) ||
       [result.value.issuer, ...Object.values(result.value.endpoints), ...(result.value.registry.url ? [result.value.registry.url] : [])]
         .some((url) => new URL(url).origin !== state.opsOrigin))
     throw new InstallationLinkError('The link document does not match this Agent server and its configured Ops origin');
   return result.value;
+}
+
+async function readLinkDocument(response: Response, state: LinkState) {
+  return ownLinkDocument(await body(response, 200), state);
 }
 
 async function fetchAgentLinkStatus(state: LinkState): Promise<LinkStatus> {
@@ -169,6 +174,51 @@ async function fetchAgentLinkStatus(state: LinkState): Promise<LinkStatus> {
 
 export function readAgentLinkStatus(directory: string): Promise<LinkStatus> {
   return fetchAgentLinkStatus(requireState(directory));
+}
+
+/** Leave over the pinned link. A second signed request confirms an already completed leave. */
+export async function leaveAgentServer(directory: string) {
+  const state = requireState(directory);
+  const path = '/installations/self/leave';
+  const response = await signedAgentRequest(state, 'POST', path, new URL('/api/oathweave' + path, state.opsOrigin));
+  if (response.status !== 204) {
+    await response.body?.cancel().catch(() => {});
+    throw new InstallationLinkError(`Ops did not confirm leave (HTTP ${response.status})`);
+  }
+  return { serverId: state.serverId, status: 'left' as const };
+}
+
+/** Fresh initialization consumes only public connection details. A verified active reply can be
+ * used again after a local interruption even if Ops is offline by then. */
+export async function readAgentBootstrapLink(directory: string) {
+  const state = requireState(directory);
+  const snapshot = join(directory, 'bootstrap-link.json');
+  const describe = (link: ReturnType<typeof ownLinkDocument>) => ({
+    link, opsCa: state.opsCa, agentCa: state.ca, agentOrigin: state.origin, opsOrigin: state.opsOrigin,
+  });
+  let response: Response;
+  try {
+    response = await fetchAgentLink(state);
+  } catch {
+    // A transport failure may use the previously authorized local configuration. HTTP refusals
+    // and invalid link replies cannot manufacture a local approval.
+    const handle = openSync(snapshot, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+    try {
+      const stat = fstatSync(handle);
+      if (!stat.isFile() || stat.uid !== process.getuid?.() || (stat.mode & 0o777) !== 0o600 || stat.size > 128 * 1024)
+        throw new InstallationLinkError('Invalid protected Agent bootstrap receipt');
+      return describe(ownLinkDocument(JSON.parse(readFileSync(handle, 'utf8')), state));
+    } finally { closeSync(handle); }
+  }
+  const link = await readLinkDocument(response, state);
+  const pending = join(directory, '.bootstrap-' + randomUUID());
+  try {
+    writeFileSync(pending, JSON.stringify(link), { flag: 'wx', mode: 0o600, flush: true });
+    renameSync(pending, snapshot);
+    const directoryHandle = openSync(directory, constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW);
+    try { fsyncSync(directoryHandle); } finally { closeSync(directoryHandle); }
+  } finally { rmSync(pending, { force: true }); }
+  return describe(link);
 }
 
 const syncInput = z.strictObject({ inventory: z.record(z.string(), z.unknown()), observations: z.record(z.string(), z.unknown()) });

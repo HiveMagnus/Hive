@@ -10,10 +10,11 @@ reject() {
   if "$@" > "$temporary/output" 2> "$temporary/error"; then fail 'Unsafe launch was accepted'; fi
   [[ ! -e "$TEST_RESULT" ]] || fail 'Rejected launch executed the controller'
 }
-export REAL_GIT TEST_REMOTE TEST_RESULT TEST_API TEST_LOG XDG_DATA_HOME TEST_ROOT
+export REAL_GIT TEST_REMOTE TEST_RESULT TEST_API TEST_LEGACY_API TEST_LOG XDG_DATA_HOME TEST_ROOT
 REAL_GIT=$(command -v git)
 TEST_REMOTE=$temporary/remote TEST_ROOT=$temporary/launcher
 TEST_RESULT=$temporary/result TEST_API=$temporary/api TEST_LOG=$temporary/log
+TEST_LEGACY_API=$temporary/api-legacy
 XDG_DATA_HOME=$temporary/data
 mkdir -p "$TEST_REMOTE/releases" "$TEST_REMOTE/trust" "$TEST_REMOTE/scripts/suite" "$TEST_ROOT/scripts/suite" "$TEST_ROOT/trust" "$temporary/bin" "$temporary/work dir"
 openssl genpkey -algorithm ED25519 -out "$temporary/key" >/dev/null 2>&1
@@ -58,9 +59,12 @@ done
 cat > "$temporary/bin/curl" <<'SH'
 #!/usr/bin/env bash
 printf 'api\n' >> "$TEST_LOG"
-[[ ${*: -1} == https://api.github.com/repos/HiveMagnus/Hive/releases/latest ]] || exit 91
 [[ ${TEST_API_FAIL:-false} != true ]] || exit 22
-cat "$TEST_API"
+case ${*: -1} in
+  https://api.github.com/repos/HiveMagnus/Hive/releases/latest) cat "$TEST_API";;
+  'https://api.github.com/repos/HiveMagnus/Hive/releases?per_page=100') cat "$TEST_LEGACY_API";;
+  *) exit 91;;
+esac
 SH
 cat > "$temporary/bin/git" <<'SH'
 #!/usr/bin/env bash
@@ -326,6 +330,28 @@ bash "$TEST_ROOT/hive.sh" admin-access setup 2>/dev/null
 [[ $(cat "$TEST_RESULT") == local ]] || fail 'The recorded controller ran although this checkout is that controller'
 rm -rf -- "$XDG_STATE_HOME"
 unset XDG_STATE_HOME
+# A published split release cannot turn a saved Suite 3 upgrade into a kind conversion.
+for version in 3.25.9 4.0.0; do
+  jq -n --arg version "$version" --arg digest "$digest" '
+    {schema:1,$version,controllerSHA256:$digest} + (if $version=="4.0.0" then {kind:"ops"} else {} end)
+  ' > "$TEST_REMOTE/releases/$version.json"
+  openssl pkeyutl -sign -inkey "$temporary/key" -rawin -in "$TEST_REMOTE/releases/$version.json" -out "$TEST_REMOTE/releases/$version.json.sig"
+  "$REAL_GIT" -C "$TEST_REMOTE" add .
+  "$REAL_GIT" -C "$TEST_REMOTE" commit -qm "Synthetic $version"
+  "$REAL_GIT" -C "$TEST_REMOTE" tag "v$version"
+  cp "$TEST_REMOTE/releases/$version.json" "$TEST_REMOTE/releases/$version.json.sig" "$TEST_ROOT/releases/"
+done
+printf '%s\n' '{"draft":false,"prerelease":false,"tag_name":"v4.0.0"}' > "$TEST_API"
+printf '%s\n' '[{"draft":false,"prerelease":false,"tag_name":"v4.0.0"},{"draft":true,"prerelease":false,"tag_name":"v3.26.0"},{"draft":false,"prerelease":false,"tag_name":"v3.25.9"}]' > "$TEST_LEGACY_API"
+printf '%s\n' '{"schema":1,"release":"3.25.8"}' > 'suite config.json'
+bash "$TEST_ROOT/hive.sh" upgrade --config 'suite config.json' --release latest 2> "$temporary/error"
+jq -e '.args==["upgrade","--config","suite config.json","--release","3.25.9"]' "$TEST_RESULT" >/dev/null || fail 'Suite 3 crossed into Hive 4 through latest'
+printf '%s\n' '{"schema":1,"release":"4.0.0","kind":"agents"}' > 'agent config.json'
+bash "$TEST_ROOT/hive.sh" plan --config 'agent config.json' --release latest 2> "$temporary/error"
+jq -e '.args==["plan","--config","agent config.json","--release","4.0.0"]' "$TEST_RESULT" >/dev/null || fail 'A linked installation was taken back to Suite 3'
+printf '%s\n' '[{"draft":false,"prerelease":false,"tag_name":"v3.25.8"}]' > "$TEST_LEGACY_API"
+reject bash "$TEST_ROOT/hive.sh" upgrade --config 'suite config.json' --release latest
+grep -q 'older than release 3.25.9' "$temporary/error" || fail 'The signed Suite 3 latest floor was lost'
 # The repository's own rotation history is a valid chain ending at trust/publisher.pub.
 bash "$ROOT/scripts/release/publisher-key-rotation.sh" check >/dev/null || fail 'The repository publisher key rotation history is invalid'
 printf 'Passed: latest and explicit versions, exact forwarding, offline reuse, stdin, exit status, signed checkouts, publisher key rotation, withdrawn releases, the latest floor, an ignored releases/agents directory, the hand-off to the controller that installed an installation, and fail-closed resolution.\n'

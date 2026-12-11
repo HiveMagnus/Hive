@@ -6,6 +6,17 @@ All notable changes to this project are documented in this file. The format is b
 
 ## [Unreleased]
 
+- Updates the ingress Zstandard dependency to `github.com/klauspost/compress` 1.20.2.
+- Split rehearsal preparation verifies a protected Suite 3 backup against the signed bridge and
+  creates private Ops and Agent workspaces from the verified archive.
+- `hive.sh leave` asks Ops to revoke the Agent server link after operator confirmation. A signed
+  retry can confirm a completed leave when the first response was lost.
+- A fresh Agent server initializes from an approved Ops link. Its products use scoped identities
+  and the verified Ops CA. The controller queues a Registry update after the services start.
+- Ops configures scoped service grants for Magnus, Studio and Cindertrace on approved Agent servers.
+- The guided installer configures either Hive 4 installation kind. Agent setup shows the signed
+  join fingerprint and waits for Ops approval before starting products.
+
 - Documents the planned Hive 4 design, an Ops server with joined Agent servers, in
   [docs/HIVE_V4_ARCHITECTURE.md](docs/HIVE_V4_ARCHITECTURE.md). No behaviour change.
 - Groundwork for Hive 4, which installs an Ops server and Agent servers separately. Nothing changes
@@ -34,11 +45,13 @@ All notable changes to this project are documented in this file. The format is b
     `kind`, `link` and `upgrade.minSuiteFrom` and the same controller digest. Both are signed, and
     `--check` and `check-suite-release.sh` check both. The release check runs the Agents core and
     full profiles through the controller's checks, including inference and native Skills client
-    validation. The CI release-file scope, the release workflow's image, notes and asset steps,
-    and the image scans read both manifests. Reporting and scanning refuse a shared component
-    whose signed definition differs between the two manifests.
+    validation. The release workflow checks, reports and scans both manifests. HiveXUI has
+    a separate image digest for each edition at the same version. All other shared component
+    definitions match exactly.
   - A suite 3 installation offered a Hive 4 manifest is told that it must be converted first; the
     conversion arrives with Hive 4.0.
+  - `hive.sh migrate-split plan` verifies the signed bridge and target releases, preserves the Ops
+    identity and origin, and maps each existing product to the target that will own its data.
   - The Hive Registry keeps one record per installation (migration `0002_installations`, one way):
     its own, and one per Agent server under `/v1/agent-servers`, which an Agent server writes with
     its own Oathweave token and current link epoch. Outbox ordering preserves independent

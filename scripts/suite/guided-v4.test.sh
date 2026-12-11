@@ -1,0 +1,79 @@
+#!/usr/bin/env bash
+set -Eeuo pipefail
+umask 077
+HIVE_ROOT=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd)
+source "$HIVE_ROOT/scripts/suite/controller.sh"
+source "$HIVE_ROOT/scripts/suite/guided-v4.sh"
+source "$HIVE_ROOT/scripts/suite/registry.sh"
+source "$HIVE_ROOT/scripts/suite/adapters.sh"
+source "$HIVE_ROOT/scripts/suite/skills-integration.sh"
+source "$HIVE_ROOT/scripts/suite/initialize.sh"
+fixture_root=$(mktemp -d)
+trap 'rm -rf -- "$fixture_root"' EXIT
+export XDG_CONFIG_HOME="$fixture_root/settings"
+HIVE_VERSION=4.0.0
+HIVE_TRUST_KEY="$fixture_root/publisher.pub"
+openssl genpkey -algorithm ED25519 -out "$fixture_root/publisher.key"
+openssl pkey -in "$fixture_root/publisher.key" -pubout -out "$HIVE_TRUST_KEY"
+digest=$(hive_controller_digest)
+for kind in ops agents; do
+  jq --arg kind "$kind" --arg digest "$digest" '
+    .components["hive-registry"].image as $tool |
+    .version="4.0.0" | .kind=$kind | .controllerSHA256=$digest |
+    .link={toolImage:$tool,protocol:1,accepts:[1]} | .upgrade={minSuiteFrom:"3.25.9"} |
+    (if $kind=="ops" then ["hive-registry","hivexui","ingress","oathweave","oathweave-redis"]
+     else ["emberpath","hivemem","hivemem-qdrant","hiveskills","hivexui","ingress"] end) as $names |
+    .profiles={core:$names,full:$names} |
+    .components|=with_entries(.key as $name|select($names|index($name)!=null))
+  ' "$HIVE_ROOT/releases/3.25.9.json" > "$fixture_root/$kind.json"
+  openssl pkeyutl -sign -inkey "$fixture_root/publisher.key" -rawin \
+    -in "$fixture_root/$kind.json" -out "$fixture_root/$kind.json.sig"
+done
+hive_setup_directory() { mkdir -m 700 "$1"; }
+hive_setup_origin() { HIVE_SETUP_ORIGIN="https://$test_kind.example.com:65447"; }
+hive_setup_certificate() {
+  HIVE_SETUP_CERTIFICATE="$fixture_root/$test_kind.crt"
+  HIVE_SETUP_PRIVATE_KEY="$fixture_root/$test_kind.key"
+}
+hive_prompt() {
+  local variable=$1 label=$2 value=${3:-}
+  case "$label" in
+    'Installation name') value="fixture-$test_kind";;
+    'Installation directory on this host') value="$fixture_root/$test_kind";;
+    'Bootstrap account email') value='admin@example.com';;
+    'Verified Ops HTTPS origin') value='https://ops.example.com:65447';;
+    'Public CA certificate pinned by the Ops join token') value="$fixture_root/ops-ca.pem";;
+    'Additional browser sign-in source CIDRs (blank for none)') value='192.0.2.10/32';;
+    'Linked Agent server source CIDRs (blank for none)'|'Ops source CIDRs for product access (blank for none)') value='192.0.2.11/32';;
+  esac
+  printf -v "$variable" '%s' "$value"
+}
+for test_kind in ops agents; do
+  HIVE_MANIFEST="$fixture_root/$test_kind.json"
+  HIVE_SIGNATURE="$HIVE_MANIFEST.sig"
+  HIVE_INSTALL_KIND=$test_kind
+  hive_configure_v4
+  jq -e --arg kind "$test_kind" --arg dir "$fixture_root" '
+    .kind==$kind and .hosts.control.target=="local" and .console.httpsPort==65447 and
+    .firewall.operators==["127.0.0.1/32","::1/128"] and
+    (if $kind=="agents" then
+      .ops.caFile==($dir+"/ops-ca.pem") and .ops.agentServerId=="fixture-agents" and
+      .firewall.ops==["192.0.2.11/32"] and .components["hive-registry"]==null
+     else .bootstrap.opsLinkCaFile==($dir+"/ops.crt") and
+      .firewall.links==["192.0.2.11/32"] and .firewall.signIn==["192.0.2.10/32"] end)
+  ' "$HIVE_CONFIG" >/dev/null
+  [[ $(stat -c %a "$HIVE_CONFIG") == 600 ]]
+done
+
+hive_confirm() { return 0; }
+hive_agent_link() {
+  case "$1" in
+    read) [[ -f "$fixture_root/joined" ]] && printf '{"status":"active"}\n';;
+    join)
+      [[ $HIVE_AGENT_LINK_INTERACTIVE == true && $HIVE_AGENT_JOIN_CA_FILE == "$fixture_root/agents.crt" ]]
+      touch "$fixture_root/joined"
+      printf '{"serverId":"fixture-agents","status":"pending","keyFingerprint":"sha256:fixture"}\n';;
+  esac
+}
+hive_guided_agent_join | grep -Fq 'Approve fingerprint sha256:fixture'
+printf 'Passed: separate guided configurations, protected settings, and an approval step before Agent activation.\n'

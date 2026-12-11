@@ -21,10 +21,13 @@
 # {version,sha256,list,signature} (the files base64-encoded), or nothing when the release pins none.
 hive_magnus_reviewed_extensions() {
   local pin list
-  pin=$(jq -c '.components.magnus.reviewedExtensions // empty' "$HIVE_MANIFEST") || hive_die 'The release manifest could not be read'
+  pin=$(jq -c '(.components.magnus.reviewedExtensions // .reviewedExtensions) // empty' "$HIVE_MANIFEST") || hive_die 'The release manifest could not be read'
   [[ -n "$pin" ]] || return 0
   jq -e '(.version|type=="number" and .>0 and floor==.) and (.sha256|type=="string" and test("^[a-f0-9]{64}$"))' <<< "$pin" >/dev/null || hive_die 'The release pins an invalid reviewed-extension list'
   list="${HIVE_MANIFEST%.json}.reviewed-extensions.json"
+  if jq -e '.kind=="agents"' "$HIVE_MANIFEST" >/dev/null; then
+    list="$HIVE_ROOT/releases/$HIVE_VERSION.reviewed-extensions.json"
+  fi
   [[ -f "$list" && ! -L "$list" && -f "$list.sig" && ! -L "$list.sig" ]] ||
     hive_die "Release $HIVE_VERSION pins signed reviewed-extension list $(jq -r .version <<< "$pin"), but $list or its signature $list.sig is missing; nothing was changed"
   [[ $(sha256sum "$list" | cut -d' ' -f1) == $(jq -r .sha256 <<< "$pin") ]] || hive_die "$list differs from the list release $HIVE_VERSION pins; nothing was changed"
@@ -48,7 +51,7 @@ hive_magnus_reviewed_extensions_report() { # RESULT
 }
 
 hive_magnus_agent_release() {
-  jq -ce '.components.magnus.agentPackage|select(.name=="@hivemagnus/magnus-agent" and (.version|test("^[0-9]+\\.[0-9]+\\.[0-9]+$")) and (.integrity|test("^sha512-[A-Za-z0-9+/]{86}==$")))' "$HIVE_MANIFEST" 2>/dev/null ||
+  jq -ce '(.components.magnus.agentPackage // .agentPackage)|select(.name=="@hivemagnus/magnus-agent" and (.version|test("^[0-9]+\\.[0-9]+\\.[0-9]+$")) and (.integrity|test("^sha512-[A-Za-z0-9+/]{86}==$")))' "$HIVE_MANIFEST" 2>/dev/null ||
     hive_die "Release $HIVE_VERSION pins no Magnus agent package. Use the checkout of a release that does (2.0.4 or later)"
 }
 
@@ -262,8 +265,86 @@ hive_magnus_agent_remove_owned() { # DELETE_PROFILES
   fi
 }
 
+hive_magnus_agent_linked() (
+  local action=$1 host origin root port description package certificate request preflight identity token='' token_file secrets='' result reviewed
+  [[ "$action" == install || "$action" == status ]] || hive_die 'Use magnus-agent install or status on an Agent server'
+  jq -e '.kind=="agents" and (.hosts|length)==1 and .bootstrap!=null' "$HIVE_CONFIG" >/dev/null ||
+    hive_die 'Linked node enrollment needs the local Agent installation configuration'
+  host=$(jq -er '.console.host' "$HIVE_CONFIG")
+  root=$(jq -er --arg host "$host" '.hosts[$host].directory+"/magnus-agent"' "$HIVE_CONFIG")
+  HIVE_AGENT_HOST=$host
+  request=$(jq -nc --arg root "$root" '{$root}')
+  if [[ "$action" == status ]]; then
+    preflight=$(hive_magnus_agent_action "$host" magnus-agent-preflight "$request")
+    identity=$(hive_magnus_agent_action "$host" magnus-agent-identity "$request" true)
+    jq -n --argjson preflight "$preflight" --argjson identity "$identity" +      '{installedVersion:$preflight.installedVersion,service:$preflight.service,nodeCredential:$identity}'
+    return
+  fi
+  [[ -z "${HIVE_AGENT_TARGET:-}" && ${HIVE_AGENT_TRUST:-false} != true ]] ||
+    hive_die 'Install the native agent on this Agent installation without a separate host or web-terminal approval'
+  port=${HIVE_LINKED_NODE_PORT:-}
+  hive_valid_port "$port" || hive_die 'Supply the Magnus listener port on Ops with --magnus-port'
+  description=$(hive_agent_link describe) || hive_die 'The Agent server needs an approved Ops link'
+  jq -e --slurpfile config "$HIVE_CONFIG" '
+    .opsOrigin==$config[0].ops.url and .agentOrigin==$config[0].origin and
+    .link.serverId==($config[0].ops.agentServerId // $config[0].installation)
+  ' <<< "$description" >/dev/null || hive_die 'The approved link does not match the Agent configuration'
+  package=$(hive_magnus_agent_release)
+  reviewed=$(hive_magnus_reviewed_extensions)
+  origin=$(jq -er '.opsOrigin|capture("^https://(?<host>[A-Za-z0-9.-]+)").host' <<< "$description")
+  certificate=$(jq -ce '.bootstrap|{certificate:.certificateFile,key:.privateKeyFile,renewal:"console"}' "$HIVE_CONFIG")
+  request=$(jq -nc --arg root "$root" --arg control "https://$origin:$port" --arg fqdn "$(jq -er '.origin|capture("^https://(?<host>[A-Za-z0-9.-]+)").host' "$HIVE_CONFIG")" \
+    --arg ca "$(jq -er '.opsCa' <<< "$description")" --argjson package "$package" --argjson certificate "$certificate" --argjson reviewed "${reviewed:-null}" '
+    {$root,$package,$certificate,nodeKeysOnly:true,controlApiUrl:$control,hostFqdn:$fqdn,linkedControlCa:$ca} +
+    (if $reviewed then {reviewedExtensions:$reviewed} else {} end)
+  ')
+  preflight=$(hive_magnus_agent_action "$host" magnus-agent-preflight "$request") || hive_die 'The Agent host could not be checked'
+  jq -e '.systemd==true and .port.state!="occupied"' <<< "$preflight" >/dev/null ||
+    hive_die 'The Magnus agent needs systemd and its own listener port'
+  identity=$(hive_magnus_agent_action "$host" magnus-agent-identity "$request" true)
+  token_file=${HIVE_LINKED_NODE_TOKEN_FILE:-}
+  if [[ "$token_file" == '-' ]]; then
+    IFS= read -r -n 48 token || [[ -n "$token" ]]
+  elif [[ -n "$token_file" ]]; then
+    [[ -f "$token_file" && ! -L "$token_file" && -O "$token_file" ]] || hive_die 'The enrollment token file must be operator-owned'
+    (( (8#$(stat -c %a "$token_file") & 077)==0 )) || hive_die 'The enrollment token file must be owner-only'
+    IFS= read -r -n 48 token < "$token_file" || [[ -n "$token" ]]
+  elif [[ $(jq -r '.state' <<< "$identity") != bound ]]; then
+    [[ -t 0 ]] || hive_die 'Supply an Ops enrollment token with --enrollment-token-file'
+    IFS= read -r -s -n 48 -p 'One-time Magnus node token issued for this Agent server: ' token || [[ -n "$token" ]]
+    printf '\n' >&2
+  fi
+  if [[ -n "$token_file" || -n "$token" ]]; then
+    [[ "$token" =~ ^mne_[A-Za-z0-9_-]{43}$ ]] || hive_die 'Invalid Magnus node enrollment token'
+    secrets=$(mktemp)
+    trap 'unlink "$secrets"' EXIT
+    jq -Rs '{enrollmentToken:.}' <<< "$token" | jq '.enrollmentToken |= rtrimstr("\n")' > "$secrets"
+    unset token
+    request=$(jq -c '.nodeCredentials="token"' <<< "$request")
+  elif [[ $(jq -r '.state' <<< "$identity") != bound ]]; then
+    hive_die 'A node enrollment token is required'
+  fi
+  hive_magnus_agent_confirm "${HIVE_CONFIRMED:-false}" "Install the signed Magnus agent on $host?" || hive_die 'Installation needs confirmation'
+  if ! jq -e '.node.ok==true' <<< "$preflight" >/dev/null; then
+    hive_magnus_agent_confirm "${HIVE_AGENT_INSTALL_NODE:-false}" 'Install the pinned Node.js major from the signed repository?' ||
+      hive_die 'The Magnus agent needs a supported Node.js release'
+    hive_magnus_agent_action "$host" magnus-agent-node '{}' true >/dev/null
+  fi
+  result=$(HIVE_HOST_SECRET_FILE=$secrets hive_magnus_agent_action "$host" magnus-agent-install "$request" true) ||
+    hive_die 'The linked Magnus node could not be installed'
+  jq -e '.service=="active" and .nodeCredential.state=="bound"' <<< "$result" >/dev/null ||
+    hive_die 'The Magnus agent did not report an active, bound node'
+  printf '%s\n' "$result"
+)
+
 hive_magnus_agent() {
   local subcommand=${1:-} port origin console_name preflight package fqdn request certificate magnus_directory started record fingerprint result
+  if jq -e '.kind=="agents"' "$HIVE_CONFIG" >/dev/null; then
+    hive_magnus_agent_linked "$subcommand"
+    return
+  fi
+  [[ -z "${HIVE_LINKED_NODE_TOKEN_FILE:-}${HIVE_LINKED_NODE_PORT:-}" ]] ||
+    hive_die 'Linked node enrollment options apply only to Agent servers'
   jq -e '.components.magnus!=null' "$HIVE_CONFIG" >/dev/null || hive_die 'This installation has no Magnus'
   case "$subcommand" in install|status|remove|prepare-ardent|enroll|reviewed-extensions) ;; *) hive_die 'Use: magnus-agent install|status|remove|prepare-ardent|enroll|reviewed-extensions --config FILE [--host TARGET] [--install-node] [--trust] [--delete-agent-profiles] [--yes]';; esac
   [[ "${HIVE_AGENT_DELETE_PROFILES:-false}" != true || "$subcommand" == remove ]] || hive_die '--delete-agent-profiles applies only to magnus-agent remove'

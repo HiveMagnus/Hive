@@ -1165,7 +1165,7 @@ gateway.listen(4310,'0.0.0.0');
     assert.equal(body.headers['x-log-token'], 'obviously-fake-log-token');
   }
   assert.equal((await request('/api/v1/node-enrollment/legacy-upgrade', forged, 'POST', '{}', keysOnly)).status, 404, 'The Magnus 3 agent port routed the legacy upgrade');
-  const splitIngress = async (kind, extraEnv = [], suffix = kind) => {
+  const splitIngress = async (kind, extraEnv = [], suffix = kind, publishAgentPort = false) => {
     const configuration = join(temporary, suffix + '.json');
     writeFileSync(configuration, JSON.stringify({ kind }), { mode: 0o600 });
     const template = execFileSync('bash', ['-c',
@@ -1175,7 +1175,8 @@ gateway.listen(4310,'0.0.0.0');
     const config = 'Caddyfile-' + suffix;
     writeFileSync(join(temporary, config), Buffer.from(template, 'base64'), { mode: 0o600 });
     containers.push(name);
-    const target = { ...options, port: await startIngress(name, [...env, ...extraEnv], join(temporary, 'state-' + suffix), [], [], '/config/' + config) };
+    const target = { ...options, port: await startIngress(name, [...env, ...extraEnv], join(temporary, 'state-' + suffix),
+      publishAgentPort ? [4000] : [], [], '/config/' + config) };
     await waitReady(target);
     return target;
   };
@@ -1189,7 +1190,18 @@ gateway.listen(4310,'0.0.0.0');
     '-e', 'HIVE_OPS_SIGN_IN="192.0.2.11/32"',
     '-e', 'HIVE_OPS_LINKS_ENABLED=true',
     '-e', 'HIVE_OPS_LINKS="192.0.2.12/32"',
-  ], 'ops-restricted');
+  ], 'ops-restricted', true);
+  const opsAgentPort = { ...options, port: agentPort };
+  const readerPath = '/api/v1/embermend-read/findings';
+  const routedRead = await request(readerPath, forged, 'GET', undefined, opsAgentPort);
+  assert.equal(routedRead.status, 200, 'The Ops Agent listener refused the Embermend reader request');
+  const readerHeaders = JSON.parse(routedRead.body).headers;
+  assert.equal(readerHeaders.authorization, forged.Authorization);
+  assert.equal(readerHeaders.cookie, undefined);
+  assert.equal(readerHeaders['x-node-token'], undefined);
+  assert.equal((await request(readerPath, forged, 'POST', '{}', opsAgentPort)).status, 404);
+  assert.equal((await request(readerPath, forged, 'GET', undefined, keysOnly)).status, 404);
+  assert.equal((await request('/api/magnus/embermend-read/findings', { 'X-Forwarded-For': '192.0.2.10' }, 'GET', undefined, restrictedOps)).status, 404);
   for (const [source, method, path, status] of [
     ['192.0.2.10', 'GET', '/api/magnus/health/ready', 200],
     ['192.0.2.11', 'GET', '/auth/authorize', 200],

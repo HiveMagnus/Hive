@@ -1,0 +1,52 @@
+#!/usr/bin/env bash
+set -Eeuo pipefail
+umask 077
+HIVE_ROOT=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd)
+source "$HIVE_ROOT/scripts/suite/controller.sh"
+source "$HIVE_ROOT/scripts/suite/magnus-agent.sh"
+fixture=$(mktemp -d)
+trap 'rm -rf -- "$fixture"' EXIT
+HIVE_VERSION=4.0.0
+HIVE_MANIFEST="$fixture/manifest.json"
+HIVE_CONFIG="$fixture/installation.json"
+HIVE_LINKED_NODE_PORT=4400
+HIVE_LINKED_NODE_TOKEN_FILE="$fixture/node-token"
+HIVE_CONFIRMED=true
+jq -n --arg dir "$fixture/install" '
+  {installation:"fixture-agent",kind:"agents",origin:"https://agents.example.com",
+   ops:{url:"https://ops.example.com",agentServerId:"fixture-agent"},hosts:{control:{directory:$dir}},
+   console:{host:"control"},bootstrap:{certificateFile:"/opt/example/console.crt",privateKeyFile:"/opt/example/console.key"}}
+' > "$HIVE_CONFIG"
+jq -n '{kind:"agents",agentPackage:{name:"@hivemagnus/magnus-agent",version:"1.0.0",integrity:("sha512-"+("a"*86)+"==")}}' > "$HIVE_MANIFEST"
+printf 'mne_%043d\n' 0 > "$HIVE_LINKED_NODE_TOKEN_FILE"
+hive_agent_link() {
+  [[ "$1" == describe ]]
+  jq -n --arg server "${test_server:-fixture-agent}" '{opsOrigin:"https://ops.example.com",agentOrigin:"https://agents.example.com",opsCa:"fixture CA",link:{serverId:$server}}'
+}
+hive_magnus_agent_action() {
+  [[ "$1" == control ]]
+  case "$2" in
+    magnus-agent-preflight) printf '{"systemd":true,"port":{"state":"free"},"node":{"ok":true}}\n';;
+    magnus-agent-identity) printf '{"state":"none"}\n';;
+    magnus-agent-install)
+      jq -e '
+        .controlApiUrl=="https://ops.example.com:4400" and .hostFqdn=="agents.example.com" and
+        .nodeKeysOnly and .linkedControlCa=="fixture CA" and .nodeCredentials=="token" and .package.version=="1.0.0"
+      ' <<< "$3" >/dev/null
+      [[ "$(stat -c %a "$HIVE_HOST_SECRET_FILE")" == 600 && "$3" != *mne_* ]]
+      jq -e '.enrollmentToken|test("^mne_0{43}$")' "$HIVE_HOST_SECRET_FILE" >/dev/null
+      printf '{"service":"active","nodeCredential":{"state":"bound"}}\n';;
+    *) return 1;;
+  esac
+}
+hive_magnus_agent install | jq -e '.nodeCredential.state=="bound"' >/dev/null
+if test_server=foreign-agent hive_magnus_agent install > "$fixture/refusal" 2>&1; then
+  printf 'Accepted a foreign Agent installation\n' >&2; exit 1
+fi
+grep -Fq 'approved link does not match' "$fixture/refusal"
+chmod 644 "$HIVE_LINKED_NODE_TOKEN_FILE"
+if hive_magnus_agent install > "$fixture/refusal" 2>&1; then
+  printf 'Accepted an exposed enrollment token\n' >&2; exit 1
+fi
+grep -Fq 'must be owner-only' "$fixture/refusal"
+printf 'Passed: protected node enrollment uses the approved Agent link and its signed package.\n'
