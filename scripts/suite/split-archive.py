@@ -178,6 +178,10 @@ def prepare(plan, backup, workspace):
             or receipt["release"]["digest"] != expected_release["manifestDigest"]
             or not re.fullmatch(r"[a-f0-9]{64}", receipt["sha256"])):
         raise ValueError("Backup receipt does not match the verified source bridge and installation")
+    # Legacy stopped receipts omit the mode. A verified online snapshot is still
+    # unsuitable for rehearsing the stopped source of a split cutover.
+    if receipt.get("mode", "stopped") != "stopped":
+        raise ValueError("Split rehearsal requires a stopped bridge backup")
     if digest(archive) != receipt["sha256"]:
         raise ValueError("Backup archive checksum differs")
     validate_members(archive)

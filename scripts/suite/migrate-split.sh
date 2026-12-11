@@ -26,6 +26,7 @@ hive_split_map() { # bridge JSON, Ops JSON, Agents JSON as files
     $input[0] as $source | $ops[0] as $ops | $agents[0] as $agents |
     def singleHost($site): if ($site.config.hosts|length)==1 then ($site.config.hosts|to_entries[0]) else error("A split uses single-host installations") end;
     def directory($host): $host.value.directory | rtrimstr("/");
+    def hostname: sub("^https://";"") | split(":")[0] | ascii_downcase | rtrimstr(".");
     def keepable($name): $name=="hivexui" or $name=="ingress";
     def plannedComponent($site;$name): $site.config.components[$name]!=null and $site.manifest.components[$name]!=null;
     singleHost($source) as $oldHost | singleHost($ops) as $opsHost | singleHost($agents) as $agentHost |
@@ -39,10 +40,12 @@ hive_split_map() { # bridge JSON, Ops JSON, Agents JSON as files
     elif $ops.config.origin!=$source.config.origin or $ops.config.installation!=$source.config.installation or
          directory($opsHost)!=$oldDirectory or $opsHost.value.target!=$oldHost.value.target then
          error("Ops must retain the source installation ID, public origin and host directory")
-    elif $agents.config.installation==$ops.config.installation or $agents.config.origin==$ops.config.origin or
+    elif $agents.config.installation==$ops.config.installation or
          $agents.config.ops.installation!=$ops.config.installation or $agents.config.ops.url!=$ops.config.origin or
          $agents.config.ops.linkProtocol!=$ops.manifest.link.protocol or $agents.config.tenant!=$ops.config.tenant then
          error("The Agent target needs a distinct identity and an Ops link to the retained installation and tenant")
+    elif ($ops.config.origin|hostname)==($agents.config.origin|hostname) then
+      error("The Ops and Agent consoles must use distinct hostnames")
     elif $agents.config.ops.agentServerId==$ops.config.installation or
          $agentDirectory==$oldDirectory or ($agentDirectory|startswith($oldDirectory+"/")) or
          ($oldDirectory|startswith($agentDirectory+"/")) then error("The Agent target must have a separate identity and non-overlapping installation directory")
@@ -109,9 +112,47 @@ hive_split_render_candidate() ( # VERIFIED_TARGET WORKSPACE
   '
 )
 
+hive_split_preflight() (
+  local verified=$1 host
+  host=$(jq -er '.hosts|keys[0]' "$HIVE_CONFIG")
+  HIVE_SPLIT_PREFLIGHT_INPUT=$(jq -cen --slurpfile plan "$verified/plan.json" \
+    --slurpfile bridge "$HIVE_CONFIG" --slurpfile ops "$verified/ops.json" --slurpfile agents "$verified/agents.json" '
+    def destination: .hosts[] | {target,sshConfig,sudoPasswordFile};
+    def listener: .console | {bindAddress,httpsPort,nativeListeners:(.nativeListeners // [])};
+    $bridge[0] as $bridge | $ops[0].config as $ops | $agents[0].config as $agents |
+    if ($bridge|destination)!=($ops|destination) or ($bridge|destination)!=($agents|destination)
+    then error("The co-located cutover needs the same host transport on all three configurations")
+    elif ($bridge.hosts|keys)!=($ops.hosts|keys)
+    then error("Ops must retain the bridge host ownership key")
+    elif $bridge.console==null or $ops.console==null or $agents.console==null
+    then error("The cutover needs a console on the bridge and both targets")
+    elif ($bridge|listener)!=($ops|listener)
+    then error("Ops must retain the bridge console and native listeners during cutover")
+    elif $agents.bootstrap==null or ($agents.ops.caFile // "")==""
+    then error("Supply the Agent console certificate, key and Ops CA in its configuration")
+    else {
+      directory:$plan[0].agents.directory,
+      installation:$agents.installation,
+      host:$plan[0].agents.host,
+      console:($agents|listener),
+      origin:$agents.origin,
+      certificate:$agents.bootstrap.certificateFile,
+      privateKey:$agents.bootstrap.privateKeyFile,
+      opsCA:$agents.ops.caFile,
+      configuredOpsCA:($ops.bootstrap.opsLinkCaFile // $agents.ops.caFile),
+      minimumFreeMiB:($agents.hosts[].minimumFreeMiB // 2048)
+    } end
+  ') || hive_die 'The proposed cutover configurations failed preflight'
+  HIVE_HOST_ACTION=split-preflight hive_host "$host" "$(cat "$HIVE_ROOT/scripts/suite/split-preflight-host.sh")" |
+    jq -ce --slurpfile plan "$verified/plan.json" '
+      select(.stage=="preflight-passed") |
+      . + {planDigests:($plan[0]|{bridge:.bridge.planDigest,ops:.ops.planDigest,agents:.agents.planDigest})}
+    '
+)
+
 hive_migrate_split() (
-  [[ $# == 1 && "$1" =~ ^(plan|prepare-rehearsal|configure-agents|rehearse|verify-identity)$ ]] ||
-    hive_die 'Use hive.sh migrate-split plan, prepare-rehearsal, configure-agents, rehearse or verify-identity with both target configurations'
+  [[ $# == 1 && "$1" =~ ^(plan|preflight|prepare-rehearsal|configure-agents|rehearse|verify-identity)$ ]] ||
+    hive_die 'Use hive.sh migrate-split plan, preflight, prepare-rehearsal, configure-agents, rehearse or verify-identity with both target configurations'
   [[ -n "${HIVE_SPLIT_OPS_CONFIG:-}" && -n "${HIVE_SPLIT_AGENTS_CONFIG:-}" ]] || hive_die 'Supply both proposed installation configuration files'
   for config in "$HIVE_SPLIT_OPS_CONFIG" "$HIVE_SPLIT_AGENTS_CONFIG"; do
     [[ -f "$config" && ! -L "$config" ]] || hive_die 'Split target configurations must be regular files'
@@ -124,9 +165,10 @@ hive_migrate_split() (
     --arg digest "$HIVE_MANIFEST_DIGEST" '{config:$config[0],manifest:$manifest[0],planDigest:$plan,manifestDigest:$digest}' > "$temporary/bridge.json"
   hive_split_target "$HIVE_SPLIT_OPS_CONFIG" ops > "$temporary/ops.json"
   hive_split_target "$HIVE_SPLIT_AGENTS_CONFIG" agents > "$temporary/agents.json"
-  if [[ "$1" == plan ]]; then
+  if [[ "$1" == plan || "$1" == preflight ]]; then
     [[ -z "${HIVE_SPLIT_BACKUP_DIRECTORY:-}${HIVE_SPLIT_WORKSPACE:-}" ]] || hive_die 'Backup and workspace arguments apply to prepare-rehearsal'
-    hive_split_map "$temporary/bridge.json" "$temporary/ops.json" "$temporary/agents.json"
+    hive_split_map "$temporary/bridge.json" "$temporary/ops.json" "$temporary/agents.json" > "$temporary/plan.json"
+    if [[ "$1" == plan ]]; then cat "$temporary/plan.json"; else hive_split_preflight "$temporary"; fi
   elif [[ "$1" == configure-agents ]]; then
     [[ -n "${HIVE_SPLIT_WORKSPACE:-}" && -z "${HIVE_SPLIT_BACKUP_DIRECTORY:-}" ]] ||
       hive_die 'Configuring restored Agent products needs only the prepared --workspace'

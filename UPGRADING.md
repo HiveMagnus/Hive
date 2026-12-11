@@ -42,6 +42,10 @@ Agent server plans use `releases/agents/VERSION.json` and check any configured O
 against the manifest. A suite 3 installation must go through the split migration before it can
 use a Hive 4 manifest.
 
+For a co-located split, run `migrate-split preflight` from the candidate controller with both
+target configurations. After preflight passes, take a stopped backup of the bridge for the split
+rehearsal. Follow [the split migration procedure](deployment/SPLIT_MIGRATION.md).
+
 The Agent ingress reads its identity upstream from the installation's `ops.url` link. With a
 private Ops certificate authority, set `ops.caFile` to the verified CA bundle on the Agent host.
 The controller mounts that bundle read-only for the OAuth relay.
