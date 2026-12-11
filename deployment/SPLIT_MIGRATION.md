@@ -36,9 +36,9 @@ the checks finish.
 ```
 
 After Ops approves the planned Agent link, update the private copy of the restored Emberpath,
-HiveMem and HiveSkills configuration. Keep the rehearsal services stopped. The command reads the
-Agent server's protected link information and applies the issuer, scoped audiences, product
-origins and trusted CA to the restored files it will use.
+HiveMem, HiveSkills, ChatterMost and Emberfold configuration. Keep the rehearsal services stopped.
+The command reads the Agent server's protected link information and applies the issuer, scoped
+audiences, product origins and trusted CA to the restored files it will use.
 
 ```sh
 ./hive.sh migrate-split configure-agents --config bridge.json --ops-config ops.json --agents-config agents.json \

@@ -17,11 +17,16 @@ digest=$(HIVE_ROOT=$controller hive_controller_digest)
 jq '
   .installation="fixture-ops" | .origin="https://ops.example.com" | .release="3.90.0" | .profile="custom" |
   .hosts.control.target="local" | .hosts.control.directory="/opt/fixture-ops" | del(.bootstrap) |
-  walk(if type=="string" and startswith("/opt/hive/") then "/opt/fixture-ops/"+ltrimstr("/opt/hive/") else . end)
+  walk(if type=="string" and startswith("/opt/hive/") then "/opt/fixture-ops/"+ltrimstr("/opt/hive/") else . end) |
+  reduce ("chattermost", "emberfold") as $name
+    (. ; .components[$name]={host:"control",envFile:("/opt/fixture-ops/config/"+$name+".env"),
+      configDirectory:("/opt/fixture-ops/config/"+$name)}) |
+  .components["chattermost-postgres"]={host:"control",configDirectory:"/opt/fixture-ops/config/chattermost-postgres"}
 ' "$ROOT/examples/installation.json" > "$temporary/bridge.json"
 jq '
   .kind="ops" | .tenant="fixture" | .release="4.0.0" |
-  del(.components.emberpath,.components.hivemem,.components["hivemem-qdrant"],.components.hiveskills)
+  del(.components.emberpath,.components.hivemem,.components["hivemem-qdrant"],.components.hiveskills,
+    .components.chattermost,.components["chattermost-postgres"],.components.emberfold)
 ' "$temporary/bridge.json" > "$temporary/ops.json"
 jq '
   .kind="agents" | .installation="fixture-agents" | .origin="https://agents.example.com" | .tenant="fixture" |
@@ -37,7 +42,7 @@ make_release() {
     $c[0] as $c | ($c.components|keys) as $names |
     {schema:1,version:$c.release,controllerSHA256:(if $c.kind then $controller else "b"*64 end),profiles:{core:$names,full:$names},
      components:($names|map({key:.,value:{
-       kind:(if .=="hivexui" then "static-ui" elif .=="ingress" then "ingress" elif test("-(qdrant|redis)$") then "datastore" else "application" end),
+       kind:(if .=="hivexui" then "static-ui" elif .=="ingress" then "ingress" elif test("-(qdrant|redis|postgres)$") then "datastore" else "application" end),
        version:"1.9.0",image:("registry.example.com/"+.+"@sha256:"+("a"*64)),service:{user:"1000:1000",healthcheck:{test:["CMD","true"]}}
      }})|from_entries)} +
     (if $c.kind then {kind:$c.kind,link:{protocol:1,accepts:[1],toolImage:("registry.example.com/hive-registry@sha256:"+("a"*64))},
@@ -118,6 +123,10 @@ printf 'fixture memory\n' > "$restored/data/hivemem/record"
 printf 'fixture identity\n' > "$restored/data/oathweave/record"
 printf '# fixture setting\nFIXTURE_VALUE=archive\n' > "$restored/config/hivemem.env"
 printf 'HIVE_ROUTER_AUTH_MODE=iam-oidc\nHIVE_ROUTER_IAM_CLIENT_SECRET=synthetic-bridge-secret\n' >> "$restored/config/emberpath.env"
+printf 'CHATTERMOST_ENV_FILE=/config/runtime.env\nCOOKIE_SECRET=synthetic-chat-cookie\n' >> "$restored/config/chattermost.env"
+printf 'COOKIE_SECRET=synthetic-runtime-cookie\n' > "$restored/config/chattermost/runtime.env"
+printf 'EMBERFOLD_API_TOKEN=synthetic-context-token\n' >> "$restored/config/emberfold.env"
+jq -n '{providers:[{name:"fixture"}],oathweave:{issuer:"https://old.example.com",timeout_ms:2000}}' > "$restored/config/emberfold/service.json"
 jq -n '{schema:1,products:{oathweave:"/api/oathweave"},identity:{issuer:"https://ops.example.com",
   apiPrefix:"/api/oathweave",clients:{oathweave:"hivexui-oathweave"}}}' > "$restored/config/runtime.json"
 printf 'fixture profile\n' > "$restored/native-profiles/profile"
@@ -190,7 +199,8 @@ openssl req -x509 -newkey ed25519 -nodes -days 1 -subj '/CN=ops.example.com' \
 jq -n --rawfile ca "$temporary/ops-fixture.pem" '{
   agentOrigin:"https://agents.example.com",opsOrigin:"https://ops.example.com",opsCa:$ca,
   link:{serverId:"fixture-agents",linkProtocol:1,issuer:"https://ops.example.com/api/oathweave",
-    audiences:{emberpath:"emberpath@fixture-agents",hivemem:"hivemem@fixture-agents",hiveskills:"hiveskills@fixture-agents"},
+    audiences:{emberpath:"emberpath@fixture-agents",hivemem:"hivemem@fixture-agents",hiveskills:"hiveskills@fixture-agents",
+      chattermost:"chattermost@fixture-agents",emberfold:"emberfold@fixture-agents"},
     endpoints:{jwks:"https://ops.example.com/api/oathweave/jwks",userinfo:"https://ops.example.com/api/oathweave/userinfo"},
     clientIds:{browser:"fixture-browser"}}
 }' > "$temporary/approved.json"
@@ -204,8 +214,9 @@ if configure_agents "$temporary/rejected-link.json" > "$temporary/rejected" 2>&1
 grep -Fq 'approved link does not match' "$temporary/rejected" ||
   { cat "$temporary/rejected" >&2; fail 'The foreign link was refused for another reason'; }
 cmp "$linked_workspace/agents/config/emberpath.env" "$restored/config/emberpath.env"
+cmp "$linked_workspace/agents/config/emberfold/service.json" "$restored/config/emberfold/service.json"
 configure_agents "$temporary/approved.json" | jq -e '.stage=="agent-products-configured" and
-  .products==["emberpath","hivemem","hiveskills"]' >/dev/null
+  .products==["emberpath","hivemem","hiveskills","chattermost","emberfold"]' >/dev/null
 source "$ROOT/scripts/suite/env-file-host.sh"
 [[ $(hive_env_get "$linked_workspace/agents/config/emberpath.env" HIVE_ROUTER_AUTH_MODE) == os &&
    $(hive_env_get "$linked_workspace/agents/config/emberpath.env" EMBERPATH_IAM_BRIDGE) == off &&
@@ -214,8 +225,22 @@ source "$ROOT/scripts/suite/env-file-host.sh"
    $(hive_env_get "$linked_workspace/agents/config/hivemem.env" FIXTURE_VALUE) == archive ]]
 ! hive_env_has "$linked_workspace/agents/config/emberpath.env" HIVE_ROUTER_IAM_CLIENT_SECRET
 cmp "$linked_workspace/agents/config/hivemem/authority.pem" "$temporary/ops-fixture.pem"
+linked_config="$linked_workspace/agents/config"
+for chat_env in "$linked_config/chattermost.env" "$linked_config/chattermost/runtime.env"; do
+  [[ $(hive_env_get "$chat_env" SERVER_URL) == https://agents.example.com &&
+     $(hive_env_get "$chat_env" OATHWEAVE_BROWSER_ORIGINS_JSON) == '["https://agents.example.com"]' &&
+     $(hive_env_get "$chat_env" OATHWEAVE_AUDIENCE) == chattermost@fixture-agents ]]
+done
+[[ $(hive_env_get "$linked_config/chattermost.env" COOKIE_SECRET) == synthetic-chat-cookie &&
+   $(hive_env_get "$linked_config/chattermost/runtime.env" COOKIE_SECRET) == synthetic-runtime-cookie &&
+   $(hive_env_get "$linked_config/emberfold.env" EMBERFOLD_API_TOKEN) == synthetic-context-token &&
+   $(hive_env_get "$linked_config/emberfold.env" NODE_EXTRA_CA_CERTS) == /config/authority.pem ]]
+jq -e '.providers==[{name:"fixture"}] and .oathweave=={issuer:"https://ops.example.com/api/oathweave",
+  audience:"emberfold@fixture-agents",jwks_url:"https://ops.example.com/api/oathweave/jwks",timeout_ms:2000}' \
+  "$linked_config/emberfold/service.json" >/dev/null
 configure_agents "$temporary/approved.json" >/dev/null
 cmp "$linked_workspace/agents/config/hivemem/authority.pem" "$temporary/ops-fixture.pem"
+cmp "$linked_config/emberfold/authority.pem" "$temporary/ops-fixture.pem"
 jq '.services.oathweave.ports=["4200:4200"]' "$runtime/ops/compose.rehearsal.json" > "$runtime/ops/modified.json"
 mv -T "$runtime/ops/modified.json" "$runtime/ops/compose.rehearsal.json"
 if rehearse > "$temporary/drift.log" 2>&1; then fail 'The altered rehearsal Compose file was accepted'; fi
