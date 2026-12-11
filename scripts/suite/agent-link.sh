@@ -1,5 +1,24 @@
 #!/usr/bin/env bash
 
+hive_agent_upgrade_preflight() {
+  local status description
+  status=$(hive_agent_link read) ||
+    hive_die 'Agent upgrade requires a live approved link to Ops'
+  jq -e --slurpfile config "$HIVE_CONFIG" '
+    .status=="active" and .serverId==($config[0].ops.agentServerId // $config[0].installation)
+  ' <<< "$status" >/dev/null || hive_die 'Agent upgrade requires a live approved link to Ops'
+  description=$(hive_agent_link describe) ||
+    hive_die 'Could not verify the approved Agent connection'
+  jq -e --slurpfile config "$HIVE_CONFIG" '
+    $config[0] as $target |
+    .agentOrigin==$target.origin and .opsOrigin==$target.ops.url and
+    .link.serverId==($target.ops.agentServerId // $target.installation) and
+    .link.linkProtocol==$target.ops.linkProtocol and
+    ((.link.audiences|keys)==
+      ($target.components|keys|map(select(IN("emberpath","hivemem","hiveskills","chattermost","emberfold")))))
+  ' <<< "$description" >/dev/null || hive_die 'Agent upgrade configuration differs from the approved link'
+}
+
 hive_agent_link() (
   local operation=$1 host token='' temporary
   jq -e '.kind=="agents" and (.hosts|length==1)' "$HIVE_CONFIG" >/dev/null ||

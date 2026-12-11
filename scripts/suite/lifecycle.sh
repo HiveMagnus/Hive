@@ -177,6 +177,9 @@ hive_restore_native_recovery() {
 
 hive_lifecycle() {
   local operation=$1
+  if [[ "$operation" == upgrade ]] && jq -e '.kind=="agents"' "$HIVE_CONFIG" >/dev/null; then
+    hive_agent_upgrade_preflight
+  fi
   case "$operation" in
     backup|upgrade|rollback|restore|rehearse)
       HIVE_NATIVE_BACKUP_TOOL=$(base64 -w0 "$HIVE_ROOT/scripts/suite/native-backup-coordinator.mjs") || hive_die 'Native backup coordinator is unavailable'

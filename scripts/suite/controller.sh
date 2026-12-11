@@ -1533,7 +1533,7 @@ hive_main() {
         (($#>=2)) && [[ -n $2 && $2 != --* ]] || hive_die "Missing value: $1"
         HIVE_OPS_OPERATOR_TOKEN_FILE=$2; shift 2;;
       --ops-config|--agents-config|--backup-directory|--workspace)
-        if [[ "$1" == --ops-config && "$command" =~ ^(backup|restore|rehearse)$ ]]; then
+        if [[ "$1" == --ops-config && "$command" =~ ^(backup|restore|rehearse|upgrade)$ ]]; then
           (($#>=2)) && [[ -n $2 && $2 != --* ]] || hive_die "Missing value: $1"
           HIVE_LINKED_NATIVE_OPS_CONFIG=$2; shift 2; continue
         fi
