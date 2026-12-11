@@ -1293,6 +1293,7 @@ hive_render() {
       def cidrs($class): $c.firewall[$class]|map(@json)|join(",");
       .services.ingress.environment = ((.services.ingress.environment // {}) + {
         HIVE_OPS_SOURCE_POLICY:"true",
+        HIVE_OPS_REGISTRY_LINK:"true",
         HIVE_OPS_OPERATORS:cidrs("operators"),
         HIVE_OPS_SIGN_IN_ENABLED:((($c.firewall.signIn // [])|length>0)|tostring),
         HIVE_OPS_SIGN_IN:(if ($c.firewall.signIn // [])|length>0 then cidrs("signIn") else "\"192.0.2.255/32\"" end),
@@ -1572,11 +1573,13 @@ hive_main() {
   case "$command" in
     join|link)
       if [[ "$command" == link ]]; then
-        [[ "${#registry_arguments[@]}" == 1 && "${registry_arguments[0]:-}" == status ]] || hive_die 'Usage: hive.sh link status'
+        [[ "${#registry_arguments[@]}" == 1 && "${registry_arguments[0]:-}" =~ ^(status|sync)$ ]] || hive_die 'Usage: hive.sh link status|sync'
       fi
       hive_need openssl; hive_need sha256sum; hive_manifest
       if [[ "$command" == join ]]; then
         HIVE_AGENT_LINK_INTERACTIVE=$interactive hive_agent_link join
+      elif [[ "${registry_arguments[0]}" == sync ]]; then
+        hive_agent_link sync
       else hive_agent_link read; fi
       return;;
     plan)

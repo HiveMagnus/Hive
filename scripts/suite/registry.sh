@@ -151,7 +151,8 @@ hive_registry_body() {
     def capabilities($meta): (if ($meta.capabilities // {})|length>0 then {capabilities:$meta.capabilities} else {} end) +
       (if $services and (($meta.serviceCapabilities // [])|length>0) then {serviceCapabilities:$meta.serviceCapabilities} else {} end);
     {schema:1,phase:$phase,operation:$operation,actor:"hive.sh",
-     installation:{id:$c.installation,origin:$c.origin,profile:$c.profile},
+     installation:({id:($c.ops.agentServerId // $c.installation),origin:$c.origin,profile:$c.profile} +
+       (if $c.kind=="agents" then {kind:"agents"} elif $c.kind=="ops" then {kind:"ops"} + (if $c.tenant then {tenant:$c.tenant} else {} end) else {} end)),
      release:{version:$version,manifestDigest:$digest,planDigest:$plan},
      catalog:($r.components|to_entries|map(.key as $name|.value as $component|$component.catalog as $meta|{
        id:$name,kind:($component.kind // "application"),displayName:$meta.displayName,description:$meta.description,
@@ -201,12 +202,16 @@ hive_registry_begin() {
 hive_registry_record_observations() {
   local observed=$1 supported=$2 body
   [[ "$supported" == true ]] || return 0
-  body=$(jq -c '{schema:1,hosts:map({host,active:(.active // false),unreachable:(.unreachable // false),
+  body=$(hive_registry_observations_body <<< "$observed") || return 0
+  hive_registry_write PUT /v1/observations "$body" >/dev/null 2>&1 || printf 'NOTICE: the Hive Registry did not record what the hosts run; the inventory view keeps its previous observation.\n' >&2
+}
+
+hive_registry_observations_body() {
+  jq -c '{schema:1,hosts:map({host,active:(.active // false),unreachable:(.unreachable // false),
     receipt:(if .receipt then {version:.receipt.version,digest:.receipt.digest} else null end),
     transactionPhase:(.transactionPhase // null),
     catalog:(if .catalog then .catalog|map(select(.image!=null)|{id,version,image}) else null end),
-    services:((.services // [])|map({service,image:(.image // null),runningImage:(.runningImage // null),imageId:(.imageId // null),imageMatches:(.imageMatches // false),state,health:(.health // "")}))})}' <<< "$observed") || return 0
-  hive_registry_write PUT /v1/observations "$body" >/dev/null 2>&1 || printf 'NOTICE: the Hive Registry did not record what the hosts run; the inventory view keeps its previous observation.\n' >&2
+    services:((.services // [])|map({service,image:(.image // null),runningImage:(.runningImage // null),imageId:(.imageId // null),imageMatches:(.imageMatches // false),state,health:(.health // "")}))})}'
 }
 
 hive_registry_observed() {

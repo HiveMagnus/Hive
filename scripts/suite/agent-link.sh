@@ -27,6 +27,21 @@ hive_agent_link() (
     unset token
     HIVE_HOST_SECRET_FILE=$temporary HIVE_HOST_ACTION=agent-link-join \
       hive_host "$host" "$(cat "$HIVE_ROOT/scripts/suite/agent-link-host.sh")"
+  elif [[ "$operation" == sync ]]; then
+    temporary=$(mktemp)
+    trap 'unlink "$temporary"' EXIT
+    local observed
+    observed=$(hive_registry_observed)
+    jq -e --arg digest "$HIVE_MANIFEST_DIGEST" --arg plan "$HIVE_PLAN_DIGEST" '
+      length==1 and (.[0] | .active==true and .receipt.digest==$digest and .receipt.plan==$plan)
+    ' <<< "$observed" >/dev/null || hive_die 'Registry sync needs the active signed Agent installation recorded by this configuration'
+    jq -nc --slurpfile inventory <(HIVE_OPERATION=adopt hive_registry_body complete installed) \
+      --slurpfile observations <(hive_registry_observations_body <<< "$observed") '
+      if ($inventory|length)==1 and ($observations|length)==1 then {inventory:$inventory[0],observations:$observations[0]}
+      else error("Cannot build the Agent Registry snapshot") end
+    ' > "$temporary"
+    HIVE_HOST_SECRET_FILE=$temporary HIVE_HOST_ACTION=agent-link-sync \
+      hive_host "$host" "$(cat "$HIVE_ROOT/scripts/suite/agent-link-host.sh")"
   else
     HIVE_HOST_ACTION=agent-link-read hive_host "$host" "$(cat "$HIVE_ROOT/scripts/suite/agent-link-host.sh")"
   fi

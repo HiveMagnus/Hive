@@ -680,34 +680,53 @@
 		}
 	}
 	handle_path /api/registry/* {
-		import body_limit 16KiB
-		# Patterns match decoded paths, so refuse any request whose raw path could
-		# read differently here and upstream.
-		@registry_unsafe_path expression <<CEL
-			!{http.request.orig_uri}.matches(r"^/api/registry/")
-			|| {http.request.orig_uri}.matches(r"(?i)^[^?]*(//|/\.\.?(/|\?|$)|\\|%(2f|5c|2e|25|[01][0-9a-f]|7f))")
-			CEL
-		handle @registry_unsafe_path {
-			respond "API unavailable" 404
-		}
-		@registry_not_get not method GET
-		handle @registry_not_get {
-			header Allow GET
-			respond "Method not allowed" 405
-		}
-		@registry_read path_regexp ^/v1/(installation|inventory|products(/[a-z][a-z0-9-]{0,47}(/connection)?)?)$
-		handle @registry_read {
-			@registry_not_bearer {
-				header Authorization *
-				not header_regexp Authorization "^Bearer [^ ,]+$"
+		route {
+			@registry_agent_write expression <<CEL
+				"{$HIVE_OPS_REGISTRY_LINK:false}" == "true" && (
+				(method("GET") && {http.request.orig_uri}.matches(r"^/api/registry/v1/agent-servers(/[a-z][a-z0-9-]{0,47}/(installation|inventory))?$")) ||
+				(method("POST") && {http.request.orig_uri}.matches(r"^/api/registry/v1/agent-servers/[a-z][a-z0-9-]{0,47}/sync$")) ||
+				(method("PUT") && {http.request.orig_uri}.matches(r"^/api/registry/v1/agent-servers/[a-z][a-z0-9-]{0,47}/(observations|setup/items/[a-z][a-z0-9-]{0,63})$"))
+				)
+				CEL
+			handle @registry_agent_write {
+				import body_limit 1MiB
+				@registry_agent_bad_bearer not header_regexp Authorization "^Bearer [^ ,]+$"
+				respond @registry_agent_bad_bearer "Bearer token required" 401
+				reverse_proxy http://hive-registry:8095 {
+					import hive_registry_backend
+				}
 			}
-			respond @registry_not_bearer "Bearer token required" 401
-			reverse_proxy http://hive-registry:8095 {
-				import hive_registry_backend
+			handle {
+				import body_limit 16KiB
+				# Patterns match decoded paths, so refuse any request whose raw path could
+				# read differently here and upstream.
+				@registry_unsafe_path expression <<CEL
+					!{http.request.orig_uri}.matches(r"^/api/registry/")
+					|| {http.request.orig_uri}.matches(r"(?i)^[^?]*(//|/\.\.?(/|\?|$)|\\|%(2f|5c|2e|25|[01][0-9a-f]|7f))")
+					CEL
+				handle @registry_unsafe_path {
+					respond "API unavailable" 404
+				}
+				@registry_not_get not method GET
+				handle @registry_not_get {
+					header Allow GET
+					respond "Method not allowed" 405
+				}
+				@registry_read path_regexp ^/v1/(installation|inventory|products(/[a-z][a-z0-9-]{0,47}(/connection)?)?)$
+				handle @registry_read {
+					@registry_not_bearer {
+						header Authorization *
+						not header_regexp Authorization "^Bearer [^ ,]+$"
+					}
+					respond @registry_not_bearer "Bearer token required" 401
+					reverse_proxy http://hive-registry:8095 {
+						import hive_registry_backend
+					}
+				}
+				handle {
+					respond "API unavailable" 404
+				}
 			}
-		}
-		handle {
-			respond "API unavailable" 404
 		}
 	}
 	# Ardent Project Studio serves its own /api/ardentstudio prefix over plain HTTP on this

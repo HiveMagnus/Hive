@@ -62,6 +62,10 @@ approving the server, then run `hive.sh link status --config PATH` to confirm th
 Ops sees its link as active. The installation keeps its link key and product credentials
 in a private state file on the Agent host.
 
+Use `hive.sh link sync --config PATH` to send the active Agent installation's signed catalog
+and current container observations to the Ops Registry. Unavailable Ops services leave the
+snapshot queued on the Agent host. Repeat the command to reconcile and send it.
+
 ## Hive 4 Registry groundwork
 
 The Registry migration `0002_installations` keeps the existing installation and its
