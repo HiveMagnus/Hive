@@ -6,6 +6,8 @@ All notable changes to this project are documented in this file. The format is b
 
 ## [Unreleased]
 
+- A qualified split can activate the restored Ops and Agent installations and keep native
+  compatibility routes on the original origin until the operator finishes the migration.
 - Restored Agent workspaces can prepare the signed ingress using the approved Agent certificate
   and the archived backend authority.
 - Restored Ops workspaces prepare the signed Ops ingress alongside the original console certificate

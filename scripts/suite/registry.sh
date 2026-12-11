@@ -337,6 +337,7 @@ hive_registry_compare() {
        [$active[]|select(.catalog!=null)|.catalog[]|. as $signed|($catalog|map(select(.id==$signed.id))|first) as $entry|
           select(($entry|not) or ($entry.offered!=true) or (($entry.versions|any(catalog_pin($signed)))|not))|drift("catalog-mismatch";$signed.id+" differs from the signed release catalog")]) as $drift |
       {state:(if ($drift|length)==0 then "in-sync" else "drift" end),release:$summary.release.version,products:($recorded|length),externallyManaged:($recorded|map(select(.source=="external" or .installation.status=="external")|.id)),drift:($drift|unique)} +
+      (if any($active[];.splitPhase!=null) then {splitPhase:($active|map(.splitPhase // empty)|first)} else {} end) +
       (if $summary.setup then {setup:{items:$summary.setup.items,pending:($summary.setup.items|map(select(.status=="pending")|.id))}} else {} end)
     end'
 }
@@ -362,7 +363,11 @@ hive_registry_doctor() {
   # Later doctor checks that need a running installation read it.
   HIVE_REGISTRY_STATE=$state
   case "$state" in
-    in-sync) printf 'Hive Registry: in sync with this installation (%s products)\n' "$(jq -r .products <<< "$report")";;
+    in-sync)
+      printf 'Hive Registry: in sync with this installation (%s products)\n' "$(jq -r .products <<< "$report")"
+      if jq -e '.splitPhase!=null' <<< "$report" >/dev/null; then
+        printf 'Hive split: migration is in phase %s\n' "$(jq -r .splitPhase <<< "$report")"
+      fi;;
     not-active)
       [[ -z "${HIVE_REGISTRY_ORIGINAL_CONFIG:-}" ]] || hive_die "$hive_registry_missing_message"
       printf 'Hive Registry: not active yet; nothing is installed on these hosts\n';;

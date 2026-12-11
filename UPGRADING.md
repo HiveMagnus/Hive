@@ -46,7 +46,9 @@ For a co-located split, run `migrate-split preflight` from the candidate control
 target configurations. After preflight passes, take a stopped backup of the bridge for the split
 rehearsal. Once the rehearsal has passed, `prepare-cutover` captures a fresh archive and holds
 the bridge stopped. Rehearse that archive and repeat `prepare-cutover` with its workspace to
-record qualification. Follow [the split migration procedure](deployment/SPLIT_MIGRATION.md).
+record qualification. Use `apply` to activate Ops, then approve the Agent link and repeat
+`apply` to activate the Agent server. Retarget and verify native agents before using `finish`.
+Follow [the split migration procedure](deployment/SPLIT_MIGRATION.md).
 
 The Agent ingress reads its identity upstream from the installation's `ops.url` link. With a
 private Ops certificate authority, set `ops.caFile` to the verified CA bundle on the Agent host.

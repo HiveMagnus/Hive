@@ -33,6 +33,8 @@ hive_split_configure_ops() (
   console_cert=$(jq -er '.services.ingress.volumes[] | select(.target=="/config") | .source' "$spec")/console.crt
   hive_split_ops_file "$site" "$console_cert" || hive_die 'The archived Ops console certificate is unsafe or missing'
   ingress_caddy="$(dirname -- "$console_cert")/Caddyfile"
+  [[ ! -e "$(dirname -- "$ingress_caddy")/split-compat" && ! -L "$(dirname -- "$ingress_caddy")/split-compat" ]] ||
+    hive_die 'The restored Ops ingress already contains a split compatibility directory'
   if [[ -e "$ingress_caddy" || -L "$ingress_caddy" ]]; then
     hive_split_ops_file "$site" "$ingress_caddy" || hive_die 'The restored Ops ingress template is unsafe'
   fi

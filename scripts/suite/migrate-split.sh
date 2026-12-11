@@ -73,18 +73,23 @@ hive_split_map() { # bridge JSON, Ops JSON, Agents JSON as files
     }'
 }
 
-hive_split_render_candidate() ( # VERIFIED_TARGET WORKSPACE
-  local verified=$1 workspace=$2 kind host name base
-  kind=$(jq -er '.config.kind' "$verified")
+hive_split_render_live() ( # VERIFIED_TARGET
+  local verified=$1 host
   host=$(jq -er '.config.hosts|keys[0]' "$verified")
-  base=$(jq -er --arg host "$host" '.config.hosts[$host].directory|rtrimstr("/")' "$verified")
-  name="split-$(printf '%s' "$workspace" | sha256sum | cut -c1-12)-$kind"
   local HIVE_CONFIG HIVE_MANIFEST
   HIVE_CONFIG=$(mktemp); HIVE_MANIFEST=$(mktemp)
   trap 'unlink "$HIVE_CONFIG"; unlink "$HIVE_MANIFEST"' EXIT
   jq '.config' "$verified" > "$HIVE_CONFIG"
   jq '.manifest' "$verified" > "$HIVE_MANIFEST"
-  hive_render "$host" | jq --arg kind "$kind" --arg name "$name" --arg base "$base/" --arg copy "$workspace/$kind/" '
+  hive_render "$host"
+)
+
+hive_split_render_candidate() ( # VERIFIED_TARGET WORKSPACE
+  local verified=$1 workspace=$2 kind name base
+  kind=$(jq -er '.config.kind' "$verified")
+  base=$(jq -er '.config.hosts[].directory|rtrimstr("/")' "$verified")
+  name="split-$(printf '%s' "$workspace" | sha256sum | cut -c1-12)-$kind"
+  hive_split_render_live "$verified" | jq --arg kind "$kind" --arg name "$name" --arg base "$base/" --arg copy "$workspace/$kind/" '
     def restoredPath:
       if startswith($base) and (split("/")|index("..")==null) then $copy+ltrimstr($base)
       else error("A candidate references an input outside its installation") end;
@@ -151,8 +156,8 @@ hive_split_preflight() (
 )
 
 hive_migrate_split() (
-  [[ $# == 1 && "$1" =~ ^(plan|preflight|prepare-rehearsal|configure-ops|configure-agents|rehearse|verify-identity|prepare-cutover|rollback)$ ]] ||
-    hive_die 'Use hive.sh migrate-split plan, preflight, prepare-rehearsal, configure-ops, configure-agents, rehearse, verify-identity, prepare-cutover or rollback with both target configurations'
+  [[ $# == 1 && "$1" =~ ^(plan|preflight|prepare-rehearsal|configure-ops|configure-agents|rehearse|verify-identity|prepare-cutover|apply|rollback|finish)$ ]] ||
+    hive_die 'Supply a split operation and both target configurations. Split operations include plan, preflight, prepare-rehearsal, configure-ops, configure-agents, rehearse, verify-identity, prepare-cutover, apply, rollback and finish.'
   [[ -n "${HIVE_SPLIT_OPS_CONFIG:-}" && -n "${HIVE_SPLIT_AGENTS_CONFIG:-}" ]] || hive_die 'Supply both proposed installation configuration files'
   for config in "$HIVE_SPLIT_OPS_CONFIG" "$HIVE_SPLIT_AGENTS_CONFIG"; do
     [[ -f "$config" && ! -L "$config" ]] || hive_die 'Split target configurations must be regular files'
@@ -169,7 +174,7 @@ hive_migrate_split() (
     [[ -z "${HIVE_SPLIT_BACKUP_DIRECTORY:-}${HIVE_SPLIT_WORKSPACE:-}" ]] || hive_die 'Backup and workspace arguments apply to prepare-rehearsal'
     hive_split_map "$temporary/bridge.json" "$temporary/ops.json" "$temporary/agents.json" > "$temporary/plan.json"
     if [[ "$1" == plan ]]; then cat "$temporary/plan.json"; else hive_split_preflight "$temporary"; fi
-  elif [[ "$1" == prepare-cutover || "$1" == rollback ]]; then
+  elif [[ "$1" == prepare-cutover || "$1" == apply || "$1" == rollback || "$1" == finish ]]; then
     [[ "${HIVE_SPLIT_CONFIRMED:-false}" == true ]] || hive_die 'Changing bridge service state requires --yes'
     [[ -z "${HIVE_SPLIT_BACKUP_DIRECTORY:-}${HIVE_ARCHIVE:-}" ]] || hive_die 'The split transaction owns its stopped archive on the bridge host'
     hive_split_map "$temporary/bridge.json" "$temporary/ops.json" "$temporary/agents.json" > "$temporary/plan.json"
