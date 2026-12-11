@@ -88,6 +88,9 @@ else {} end)
 + (if $diagnostics!=null then {diagnostics:$diagnostics} else {} end)
 + (if $backupTransfer!=null then {backupTransfer:$backupTransfer} else {} end)
 + (if $splitPreflight!=null then {splitPreflight:$splitPreflight} else {} end)
++ (if $linkedNative!=null then {linkedNative:$linkedNative} else {} end)
++ (if $nativeFence!=null then {nativeFence:$nativeFence} else {} end)
++ (if $nativeFenceImage!="" then {nativeFenceImage:$nativeFenceImage} else {} end)
 + (if $uninstall!=null then {uninstall:$uninstall} else {} end)
 + (if $embermendJobsRecover==true then {embermendJobsRecover:true} else {} end)
 + (if $magnusNodeKeysOnly==true then {magnusNodeKeysOnly:true} else {} end)
@@ -114,3 +117,7 @@ else {} end)
     .components.hiveskills!=null and .components.oathweave!=null and
     .components.hiveskills.host==.components.oathweave.host
    then {skillsExecutorOathweave:true} else {} end)
+| if $action=="linked-native-fence" then
+    {directory,host,installation,version,digest,kind,hasMagnus:(.placements.magnus!=null),hasConsole:(.console!=null),
+     nativeBackupTool,nativeFence,nativeFenceImage}
+  else . end

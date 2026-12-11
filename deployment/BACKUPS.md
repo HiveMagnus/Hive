@@ -69,13 +69,18 @@ verified; a stopped archive's receipt has no `mode`.
 
 Backups also discover the local, installer-owned Magnus agent's Ardent profiles. These include
 profiles created through **New Agent** even when the installation file has `"agents": []`.
-Discovery is limited to installation hosts and the canonical native account attached to this
-installation's Magnus. It does not traverse unrelated fleet machines or adopt other accounts.
+Discovery is limited to installation hosts and the canonical installer-owned native account.
+For an Agent server, supply the owning Ops installation file as `--ops-config FILE` on
+`backup`, `rehearse` and `restore`. Hive checks both signed plans, asks Ops to fence the
+bound Magnus node, and captures or restores the profile on its Agent host. The operator
+needs the existing privileged transport to the Agent host and access to the installed
+Ops receipts and Magnus container over the Ops configuration's transport.
 
 **Agents installed outside the Hive installer are not part of Hive backups.** Hive includes only
 the agent its installer created and recorded in `ROOT.native-owner.json` (normally
-`/opt/magnus-agent.native-owner.json`), and only on a host where the installation places Magnus.
-On a host without the Magnus component, discovery does not run. A Magnus agent installed by
+`/opt/magnus-agent.native-owner.json`). Suite backups discover the host that places Magnus.
+An Agent backup without its Ops configuration records suite store coverage. Supply the same
+Ops configuration when resuming a held linked backup or restore. A Magnus agent installed by
 other tooling, such as a fleet agent owned by an ordinary account, is neither stopped nor
 archived. The backup, upgrade or restore check continues and prints `native profiles not
 included` with the reason. The receipt records it as `"nativeProfiles": {"included": false,

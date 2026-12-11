@@ -6,6 +6,8 @@ All notable changes to this project are documented in this file. The format is b
 
 ## [Unreleased]
 
+- Agent server backup, rehearsal and restore can use the owning Ops installation to fence native
+  profile commands. The Agent server keeps custody of its native snapshot and restore files.
 - `hive.sh migrate-split preflight` checks the live bridge and the proposed Agent directory,
   listeners and TLS material before a co-located cutover.
 - `hive.sh migrate-split configure-agents` applies an approved Ops link to restored Agent product

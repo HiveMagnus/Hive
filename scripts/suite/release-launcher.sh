@@ -261,7 +261,7 @@ hive_release_launch() {
     option=${arguments[index]}
     case "$option" in
       --help|-h) return 0;;
-      --release|--kind|--config|--manifest|--signature|--trust-key|--archive|--reconciliation|--sources|--file|--host|--ssh-config|--sudo-password-file|--node-id|--port|--fingerprint|--previous|--approved-by|--approval-ref|--join-token-file|--agent-ca-file)
+      --release|--kind|--config|--manifest|--signature|--trust-key|--archive|--reconciliation|--ops-config|--native-recovery|--sources|--file|--host|--ssh-config|--sudo-password-file|--node-id|--port|--fingerprint|--previous|--approved-by|--approval-ref|--join-token-file|--agent-ca-file)
         ((index+1 < ${#arguments[@]})) && [[ -n ${arguments[index+1]} && ${arguments[index+1]} != --* ]] || return 0
         if [[ $option == --release ]]; then
           [[ $release_index == -1 ]] || hive_die 'Pass --release only once'
@@ -271,7 +271,7 @@ hive_release_launch() {
         [[ "$option" != --config ]] || installation_config=${arguments[index+1]}
         index=$((index+2));;
       --non-interactive) interactive=false; index=$((index+1));;
-      --yes|--hold-on-failure|--stopped|--allow-migrations|--relax-auth-limits|--install-node|--trust) index=$((index+1));;
+      --yes|--hold-on-failure|--stopped|--allow-migrations|--relax-auth-limits|--install-node|--trust|--prepare-reconciliation) index=$((index+1));;
       --) [[ "$command" == admin-access ]] && break; return 0;;
       *)
         if [[ "$command" == admin-access && "$option" != --* ]] ||
