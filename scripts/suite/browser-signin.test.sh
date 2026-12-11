@@ -99,7 +99,7 @@ pin() {
 pin_file() { printf '%s/deployment-inputs.%s.json\n' "$directory" "$(printf 'a%.0s' {1..64})"; }
 reviewed() { HIVE_CONFIG="$temporary/config.json" bash -c 'source "$0/scripts/suite/console-clients.sh"; hive_console_clients_reviewed' "$ROOT" | jq -c 'map({key:.id,value:{audience,permissions}})|from_entries'; }
 value() { sed -n "s/^$2='\(.*\)'$/\1/p;s/^$2=\([^']*\)$/\1/p" "$1" | tail -1; }
-hive() { "$ROOT/hive.sh" console-clients "$1" --config "$temporary/config.json" --non-interactive "${@:2}"; }
+hive() { "$ROOT/hive.sh" console-clients "$1" --release 0.1.0 --config "$temporary/config.json" --non-interactive "${@:2}"; }
 snapshot() { (cd "$directory" && find . -type f ! -name controller.lock -print0 | sort -z | xargs -0 sha256sum) > "$1"; }
 
 # ---- 1. Migrated without the browser issuer, Oathweave reading another file than oathweave.env ----

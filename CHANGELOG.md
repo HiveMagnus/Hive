@@ -6,6 +6,9 @@ All notable changes to this project are documented in this file. The format is b
 
 ## [Unreleased]
 
+- Split rehearsal applies every signed storage transition for the restored products, including
+  Studio's migration, before the split can activate the migrated stores. Restored Studio projects
+  are assigned to the planned HiveMem Agent server, and Studio uses the Ops directory.
 - A qualified split can activate the restored Ops and Agent installations and keep native
   compatibility routes on the original origin until the operator finishes the migration.
 - Restored Agent workspaces can prepare the signed ingress using the approved Agent certificate

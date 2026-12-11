@@ -57,7 +57,8 @@ make_release() {
   ' > "$output"
   hive_test_catalog "$output"
   if jq -e '.kind=="ops"' "$output" >/dev/null; then
-    jq '.components.oathweave += {storageFormat:"fixture-2",migration:{from:"fixture-1",command:["migrate","--fixture"]}}' \
+    jq '.components.oathweave += {storageFormat:"fixture-2",migration:{from:"fixture-1",command:["migrate","--fixture"]}} |
+      .components.ardentstudio += {storageFormat:"ardentstudio-schema-18",migration:{from:"studio-17",command:["migrate","--fixture-studio"]}}' \
       "$output" > "$output.tmp"; mv "$output.tmp" "$output"
   fi
   if jq -e '.kind=="agents"' "$output" >/dev/null; then
@@ -212,7 +213,7 @@ while IFS= read -r component; do
     printf 'FIXTURE_VALUE=archive\n' > "$restored/config/$component.env"
   fi
 done < <(jq -r '.components|keys[]' "$temporary/bridge.json")
-printf '{"oathweave":"fixture-1","hive-registry":"hive-registry-v1"}\n' > "$restored/data-formats.json"
+printf '{"oathweave":"fixture-1","hive-registry":"hive-registry-v1","ardentstudio":"studio-17"}\n' > "$restored/data-formats.json"
 python3 - "$restored/data/oathweave/iam/iam.db" <<'PY'
 import sqlite3
 import sys
@@ -244,7 +245,8 @@ printf '%s\n' 'IAM_MACHINE_CLIENT_SECRETS={"magnus-hivemem":"fixture-memory-secr
   'COOKIE_SECRET=fixture-identity-cookie' 'SEED_ADMIN_PASSWORD=fixture-administrator-password' >> "$restored/config/oathweave.env"
 printf '%s\n' 'MAGNUS_ARDENT_HIVEMEM_CLIENT_ID=magnus-hivemem' 'MAGNUS_ARDENT_HIVEMEM_CLIENT_SECRET=fixture-memory-secret' \
   'MAGNUS_ARDENT_HIVEMEM_WORKSPACE_ID=fixture-workspace' 'JWT_SECRET=fixture-fleet-jwt' >> "$restored/config/magnus.env"
-printf '%s\n' 'ARDENT_STUDIO_HIVEMEM_CLIENT_ID=ardentstudio-hivemem' 'ARDENT_STUDIO_HIVEMEM_CLIENT_SECRET=fixture-studio-memory-secret' >> "$restored/config/ardentstudio.env"
+printf '%s\n' 'ARDENT_STUDIO_HIVEMEM_CLIENT_ID=ardentstudio-hivemem' 'ARDENT_STUDIO_HIVEMEM_CLIENT_SECRET=fixture-studio-memory-secret' \
+  'ARDENT_STUDIO_HIVEMEM_URL=https://hivemem:18790' 'ARDENT_STUDIO_OATHWEAVE_TOKEN_URL=https://old-oathweave.example.com/api/v1/oauth/token' >> "$restored/config/ardentstudio.env"
 jq -n '{schema:1,enrollmentInstallationId:"fixture-ops",products:{oathweave:"/api/oathweave",hivemem:"/api/hivemem",magnus:"/api/magnus"},
   identity:{issuer:"https://ops.example.com/api/oathweave",apiPrefix:"/api/oathweave",
     clients:{oathweave:"hivexui-oathweave",hivemem:"hivexui-hivemem",magnus:"hivexui-magnus"}}}' > "$restored/config/runtime.json"
@@ -326,11 +328,26 @@ rehearse() {
   PATH="$temporary/bin:$PATH" FIXTURE_DOCKER_LOG="$temporary/docker.log" FIXTURE_SERVICE_OWNER="$fixture_service_owner" \
     "$controller/hive.sh" migrate-split rehearse \
     --config "$temporary/bridge.json" --ops-config "$temporary/ops.json" --agents-config "$temporary/agents.json" \
-    --workspace "$runtime" --non-interactive --allow-migrations
+    --workspace "$runtime" --non-interactive "$@"
 }
-rehearse | jq -e '.stage=="stores-verified" and .ops.migrations==["oathweave"] and
+prepare "$temporary/invalid-formats-runtime" --allow-migrations >/dev/null
+printf '[]\n' > "$temporary/invalid-formats-runtime/bridge-records/data-formats.json"
+if runtime="$temporary/invalid-formats-runtime" rehearse --allow-migrations > "$temporary/invalid-formats.log" 2>&1; then
+  fail 'The rehearsal accepted an invalid archived storage format map'
+fi
+grep -Fq 'archived storage formats cannot be used' "$temporary/invalid-formats.log"
+[[ ! -s "$temporary/docker.log" ]] || fail 'The rehearsal contacted Docker with an invalid storage format map'
+prepare "$temporary/unapproved-runtime" >/dev/null
+if runtime="$temporary/unapproved-runtime" rehearse > "$temporary/unapproved-migrations.log" 2>&1; then
+  fail 'A storage migration ran without approval'
+fi
+grep -Fq 'needs --allow-migrations' "$temporary/unapproved-migrations.log"
+if grep -q '^run ' "$temporary/docker.log"; then fail 'An unapproved storage migration ran'; fi
+rehearse --allow-migrations | jq -e '.stage=="stores-verified" and .ops.migrations==["oathweave","ardentstudio"] and
+  (.ops.services|index("ardentstudio")==null) and
   .identity.accounts==1 and .identity.passkeys==1 and (.agents.services|index("hivemem")!=null)' >/dev/null
 grep -Fxq 'run --pull never --no-deps --rm -T oathweave migrate --fixture' "$temporary/docker.log"
+grep -Fxq 'run --pull never --no-deps --rm -T ardentstudio migrate --fixture-studio --hivemem-agent-server fixture-agents' "$temporary/docker.log"
 linked_root="$temporary/joined-agents"
 linked_workspace="$temporary/linked-rehearsal"
 mkdir -p "$linked_root/config/agent-link"
@@ -431,7 +448,11 @@ expected_ca=$(openssl x509 -in "$ops_certificate" -outform DER | sha256sum | cut
    $(hive_env_get "$ops_config/magnus.env" JWT_SECRET) == fixture-fleet-jwt &&
    $(hive_env_get "$ops_config/magnus.env" MAGNUS_ARDENT_HIVEMEM_WORKSPACE_ID) == fixture-workspace &&
    $(hive_env_get "$ops_config/magnus.env" MAGNUS_INSTALLATION_KIND) == ops &&
-   $(hive_env_get "$ops_config/ardentstudio.env" ARDENT_STUDIO_AGENT_DIRECTORY_URL) == https://oathweave:4200/api/v1 ]]
+   $(hive_env_get "$ops_config/ardentstudio.env" ARDENT_STUDIO_AGENT_DIRECTORY_URL) == https://oathweave:4200/api/v1 &&
+   $(hive_env_get "$ops_config/ardentstudio.env" ARDENT_STUDIO_OATHWEAVE_TOKEN_URL) == https://oathweave:4200/api/v1/oauth/token ]]
+if grep -q '^ARDENT_STUDIO_HIVEMEM_URL=' "$ops_config/ardentstudio.env"; then
+  fail 'Linked Studio retained its standalone HiveMem endpoint'
+fi
 hive_env_get "$ops_config/oathweave.env" IAM_MACHINE_CLIENT_POLICIES | jq -e '
   .["magnus-agent-directory"].audience=="oathweave" and .["magnus-hivemem"].issuer=="browser" and
   .["magnus-hivemem"].lifetimeSeconds==120 and
@@ -517,7 +538,7 @@ grep -Fq 'Agent ingress shares its protected files with another service' "$tempo
 [[ ! -e "$shared_console/agents/config/emberpath/console.key" ]]
 jq '.services.oathweave.ports=["4200:4200"]' "$runtime/ops/compose.rehearsal.json" > "$runtime/ops/modified.json"
 mv -T "$runtime/ops/modified.json" "$runtime/ops/compose.rehearsal.json"
-if rehearse > "$temporary/drift.log" 2>&1; then fail 'The altered rehearsal Compose file was accepted'; fi
+if rehearse --allow-migrations > "$temporary/drift.log" 2>&1; then fail 'The altered rehearsal Compose file was accepted'; fi
 grep -Fq 'Compose file differs' "$temporary/drift.log"
 sqlite="$work/ops/data/oathweave/iam/iam.db"
 python3 - "$sqlite" <<'PYTHON'

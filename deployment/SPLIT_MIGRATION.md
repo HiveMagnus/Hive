@@ -54,8 +54,9 @@ and browser edition in the private workspace.
 
 Use the prepared workspace to rehearse the signed storage migrations and verify startup on a
 disposable Docker host. Load the images pinned in both manifests before disconnecting the host.
-This stage exercises Oathweave, Registry, Emberpath, HiveMem and HiveSkills when the bridge
-archive includes them. The launcher uses private Compose networks and stops the stores when
+This stage applies signed storage migrations for all restored products in the split plan, including
+Studio when it is installed. It checks Oathweave, Registry, Emberpath, HiveMem and HiveSkills when the
+bridge archive includes them. The launcher uses private Compose networks and stops the stores when
 the checks finish.
 
 ```sh

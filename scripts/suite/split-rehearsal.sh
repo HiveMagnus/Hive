@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 
-# A stopped copy can exercise the release's core product migrations before linking the clones.
+# Run signed storage migrations for the restored products before linking the clones.
 # The archived bridge Compose file supplies evidence only. Use the freshly rendered candidates.
 hive_split_rehearse_stores() (
   set -Eeuo pipefail
@@ -33,7 +33,7 @@ hive_split_rehearse_stores() (
 hive_split_rehearse_kind() (
   set -Eeuo pipefail
   umask 077
-  local kind=$1 workspace=$2 verified=$3 site spec manifest formats candidates service owner path
+  local kind=$1 workspace=$2 verified=$3 site spec manifest formats candidates migration_names service owner path
   site="$workspace/$kind"
   spec="$site/compose.rehearsal.json"
   manifest="$verified/$kind.manifest"
@@ -43,32 +43,51 @@ hive_split_rehearse_kind() (
     ops) candidates='["hive-registry","oathweave-redis","oathweave"]';;
     agents) candidates='["emberpath","hivemem-qdrant","hivemem","hiveskills"]';;
   esac
-  local -a names=() arguments=() stores=()
+  local -a names=() migrations=() checked=() arguments=() stores=()
   local -a compose=(docker --host unix:///var/run/docker.sock compose -f "$spec")
   mapfile -t names < <(jq -r --argjson selected "$candidates" --slurpfile p "$verified/prepared.json" '
     .services as $services | $selected[] | . as $name |
     select($services[$name]!=null and $p[0].placements[$name]!=null)
   ' "$spec")
+  # Optional services may depend on the linked installation. Migrate their stores
+  # without adding those services to the isolated health checks.
+  migration_names=$(jq -ce --argjson core "$candidates" --slurpfile p "$verified/prepared.json" --slurpfile f "$formats" --slurpfile m "$manifest" '
+    select(($f|length)==1 and ($f[0]|type)=="object") |
+    .services as $services | [
+      ($core + (($services|keys) - $core))[] as $name |
+      select($services[$name]!=null and $p[0].placements[$name]!=null and
+        ($f[0][$name] // "unversioned") != ($m[0].components[$name].storageFormat // "unversioned")) | $name
+    ]
+  ' "$spec") || hive_die 'The archived storage formats cannot be used to select signed migrations'
+  mapfile -t migrations < <(jq -r '.[]' <<< "$migration_names")
   jq -e --argjson selected "$(printf '%s\n' "${names[@]}" | jq -Rsc 'split("\n")|map(select(length>0))')" '
     all(.services|to_entries[]|select(.key as $name|$selected|index($name)!=null);
       all((.value.depends_on // {} | if type=="array" then . else keys end)[]; . as $name | $selected|index($name)!=null))
   ' "$spec" >/dev/null || hive_die 'A restored service needs a dependency outside the rehearsal selection'
-  if (("${#names[@]}" == 0)); then jq -nc '{services:[],migrations:[]}'; return; fi
+  if (( ${#names[@]} + ${#migrations[@]} == 0 )); then jq -nc '{services:[],migrations:[]}'; return; fi
   local running
   running=$("${compose[@]}" ps -q) || hive_die 'The local rehearsal project could not be inspected'
   [[ -z "$running" ]] || hive_die 'The rehearsal project already has running services'
-  local -a completed=()
-  local storage_from storage_to
-  for service in "${names[@]}"; do
+  local storage_from studio_agent_server=''
+  checked=("${names[@]}" "${migrations[@]}")
+  for service in "${migrations[@]}"; do
     storage_from=$(jq -er --arg service "$service" '.[$service] // "unversioned"' "$formats")
-    storage_to=$(jq -er --arg service "$service" '.components[$service].storageFormat // "unversioned"' "$manifest")
-    [[ "$storage_from" != "$storage_to" ]] || continue
     [[ "${HIVE_ALLOW_MIGRATIONS:-false}" == true ]] || hive_die 'The signed rehearsal needs --allow-migrations for restored stores'
     jq -e --arg service "$service" --arg from "$storage_from" '
       .components[$service].migration | .from==$from and (.command|type=="array" and length>0 and all(.[];type=="string"))
     ' "$manifest" >/dev/null || hive_die "No signed migration from the archived format of $service"
+    if [[ "$service" == ardentstudio ]] && jq -e '.components.ardentstudio.storageFormat=="ardentstudio-schema-18"' "$manifest" >/dev/null; then
+      studio_agent_server=$(jq -er 'select(.config.components.hivemem!=null) |
+        .config.ops.agentServerId // .config.installation' "$verified/agents.json") ||
+        hive_die 'The restored Studio store needs a HiveMem Agent server in the split plan'
+    fi
+    mapfile -t stores < <(jq -r --arg service "$service" '
+      .components as $components | ($components[$service].requiresLocal // [])[] | select($components[.].kind=="datastore")
+    ' "$manifest")
+    checked+=("${stores[@]}")
   done
-  for service in "${names[@]}"; do
+  mapfile -t checked < <(printf '%s\n' "${checked[@]}" | sort -u)
+  for service in "${checked[@]}"; do
     owner=$(jq -er --arg service "$service" '.services[$service].user|select(test("^[1-9][0-9]*:[1-9][0-9]*$"))' "$spec")
     while IFS= read -r path; do
       [[ "$path" == "$site/"* && -f "$path" && ! -L "$path" && "$path" == "$(realpath -e -- "$path")" ]] ||
@@ -89,22 +108,24 @@ hive_split_rehearse_kind() (
   [[ ! -L "$log" ]] || hive_die 'Unsafe split rehearsal log'
   : > "$log"
   trap '"${compose[@]}" down --timeout 25 >> "$log" 2>&1 || true' EXIT
-  for service in "${names[@]}"; do
-    storage_from=$(jq -er --arg service "$service" '.[$service] // "unversioned"' "$formats")
-    storage_to=$(jq -er --arg service "$service" '.components[$service].storageFormat // "unversioned"' "$manifest")
-    [[ "$storage_from" != "$storage_to" ]] || continue
+  for service in "${migrations[@]}"; do
     mapfile -t arguments < <(jq -r --arg service "$service" '.components[$service].migration.command[]' "$manifest")
+    if [[ "$service" == ardentstudio && -n "$studio_agent_server" ]]; then
+      arguments+=(--hivemem-agent-server "$studio_agent_server")
+    fi
     mapfile -t stores < <(jq -r --arg service "$service" '
       .components as $components | ($components[$service].requiresLocal // [])[] | select($components[.].kind=="datastore")
     ' "$manifest")
     if (("${#stores[@]}")); then "${compose[@]}" up -d --pull never --wait --wait-timeout 150 "${stores[@]}" >> "$log" 2>&1; fi
     "${compose[@]}" run --pull never --no-deps --rm -T "$service" "${arguments[@]}" < /dev/null >> "$log" 2>&1 ||
       hive_die "Migration of restored $service failed; the protected workspace holds its log"
-    completed+=("$service")
   done
-  "${compose[@]}" up -d --pull never --wait --wait-timeout 180 "${names[@]}" >> "$log" 2>&1 ||
-    hive_die "Restored $kind services failed their health checks; the protected workspace holds their log"
+  if (("${#names[@]}" > 0)); then
+    "${compose[@]}" up -d --pull never --wait --wait-timeout 180 "${names[@]}" >> "$log" 2>&1 ||
+      hive_die "Restored $kind services failed their health checks; the protected workspace holds their log"
+  fi
   "${compose[@]}" down --timeout 25 >> "$log" 2>&1
   trap - EXIT
-  jq -n --args --argjson migrations "$(printf '%s\n' "${completed[@]}" | jq -Rsc 'split("\n")|map(select(length>0))')"     '{services:$ARGS.positional,$migrations}' "${names[@]}"
+  jq -n --args --argjson migrations "$(printf '%s\n' "${migrations[@]}" | jq -Rsc 'split("\n")|map(select(length>0))')" \
+    '{services:$ARGS.positional,$migrations}' "${names[@]}"
 )
