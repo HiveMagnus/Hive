@@ -1,0 +1,92 @@
+#!/usr/bin/env bash
+
+# Apply an approved link to the private copy of the Agent product configuration. The tool's
+# describe command authenticates to Ops and owns the protected receipt it can reuse offline.
+hive_split_configure_agents() (
+  set -Eeuo pipefail
+  umask 077
+  local verified=$1 workspace=$2 spec approved stage product file config ca origin audience
+  python3 "$HIVE_ROOT/scripts/suite/split-archive.py" verify-preparation "$verified/plan.json" "$workspace" > "$verified/prepared.json"
+  workspace=$(realpath -e -- "$workspace")
+  [[ ! -L "$workspace/.rehearsal.lock" ]] || hive_die 'Unsafe split rehearsal lock'
+  exec 9>"$workspace/.rehearsal.lock"
+  flock -xn 9 || hive_die 'This split workspace is already being rehearsed'
+  spec="$workspace/agents/compose.rehearsal.json"
+  hive_split_render_candidate "$verified/agents.json" "$workspace" > "$verified/agents.compose"
+  cmp -s "$spec" "$verified/agents.compose" || hive_die 'The Agent Compose file differs from the verified rehearsal candidate'
+  local running
+  running=$(docker --host unix:///var/run/docker.sock compose -f "$spec" ps -q) ||
+    hive_die 'The local rehearsal project could not be inspected'
+  [[ -z "$running" ]] || hive_die 'Stop the restored Agent services before applying the approved link'
+  approved="$verified/approved-agent-link.json"
+  HIVE_CONFIG=$HIVE_SPLIT_AGENTS_CONFIG
+  HIVE_VERSION=$(jq -er .config.release "$verified/agents.json")
+  HIVE_MANIFEST="$HIVE_ROOT/releases/agents/$HIVE_VERSION.json"
+  HIVE_PLAN_DIGEST=$(jq -er .planDigest "$verified/agents.json")
+  HIVE_MANIFEST_DIGEST=$(jq -er .manifestDigest "$verified/agents.json")
+  hive_agent_link describe > "$approved"
+  jq -e --slurpfile target "$HIVE_CONFIG" '
+    $target[0] as $target | .agentOrigin==$target.origin and .opsOrigin==$target.ops.url and
+    .link.serverId==($target.ops.agentServerId // $target.installation) and .link.linkProtocol==$target.ops.linkProtocol
+  ' "$approved" >/dev/null || hive_die 'The approved link does not match the signed Agent target'
+  jq -er '.opsCa' "$approved" > "$verified/ops-ca.pem"
+  openssl x509 -in "$verified/ops-ca.pem" -noout || hive_die 'The approved Ops CA is not a certificate'
+
+  source "$HIVE_ROOT/scripts/suite/env-file-host.sh"
+  origin=$(jq -er .agentOrigin "$approved")
+  local -a products=() sources=() targets=()
+  for product in emberpath hivemem hiveskills; do
+    jq -e --arg product "$product" '.placements[$product]!=null' "$verified/prepared.json" >/dev/null || continue
+    file=$(jq -er --arg product "$product" '.services[$product].env_file|select(length==1)|.[0]' "$spec")
+    config=$(jq -er --arg product "$product" '.services[$product].volumes|map(select(.target=="/config")|.source)|select(length==1)|.[0]' "$spec")
+    [[ "$file" == "$workspace/agents/config/"* && -f "$file" && ! -L "$file" && "$file" == "$(realpath -e -- "$file")" ]] ||
+      hive_die "The restored environment file for $product is missing or outside its workspace"
+    [[ "$config" == "$workspace/agents/config/"* && -d "$config" && "$config" == "$(realpath -e -- "$config")" ]] ||
+      hive_die "The restored configuration directory for $product is missing or outside its workspace"
+    (( (8#$(stat -c %a "$file") & 077)==0 )) || hive_die 'Restored environment files must be owner-only'
+    ca="$config/authority.pem"
+    [[ ! -L "$ca" && ( ! -e "$ca" || -f "$ca" ) ]] || hive_die "Unsafe restored CA path for $product"
+    audience=$(jq -er --arg product "$product" '.link.audiences[$product] | select(type=="string" and length>0)' "$approved")
+    stage="$verified/$product.env"
+    cp -- "$file" "$stage"
+    hive_split_agent_setting "$stage" OATHWEAVE_ISSUER "$(jq -er '.link.issuer' "$approved")"
+    hive_split_agent_setting "$stage" OATHWEAVE_JWKS_URL "$(jq -er '.link.endpoints.jwks' "$approved")"
+    hive_split_agent_setting "$stage" OATHWEAVE_USERINFO_URL "$(jq -er '.link.endpoints.userinfo' "$approved")"
+    hive_split_agent_setting "$stage" OATHWEAVE_AUDIENCE "$audience"
+    hive_split_agent_setting "$stage" NODE_EXTRA_CA_CERTS /config/authority.pem
+    if [[ "$product" == emberpath ]]; then
+      hive_split_agent_setting "$stage" EMBERPATH_IAM_BRIDGE off
+      hive_split_agent_setting "$stage" HIVE_ROUTER_AUTH_MODE os
+      hive_env_render_unset "$stage" HIVE_ROUTER_IAM_CLIENT_SECRET > "$stage.next"
+      mv -T -- "$stage.next" "$stage"
+      hive_split_agent_setting "$stage" PUBLIC_API_URL "$origin"
+      hive_split_agent_setting "$stage" PUBLIC_ADMIN_URL "$origin"
+      hive_split_agent_setting "$stage" EMBERPATH_STEP_UP_AUDIENCES "$(jq -er '.link.clientIds.browser' "$approved")"
+    elif [[ "$product" == hiveskills ]]; then
+      hive_split_agent_setting "$stage" HIVE_SKILLS_EXECUTOR_MODE pull
+      hive_split_agent_setting "$stage" HIVE_SKILLS_PUBLIC_URL "$origin/api/hiveskills"
+    fi
+    python3 "$HIVE_ROOT/scripts/suite/split-archive.py" extend-authority "$verified/ops-ca.pem" "$ca" > "$verified/$product.ca"
+    products+=("$product")
+    sources+=("$stage" "$verified/$product.ca")
+    targets+=("$file" "$ca")
+  done
+
+  local index next mode
+  for index in "${!targets[@]}"; do
+    next=$(mktemp "$(dirname -- "${targets[$index]}")/.hive-linked.XXXXXX")
+    mode=600
+    [[ "${targets[$index]}" == */authority.pem ]] && mode=644
+    if ! install -m "$mode" -- "${sources[$index]}" "$next" || ! mv -T -- "$next" "${targets[$index]}"; then
+      [[ ! -f "$next" ]] || unlink "$next"
+      hive_die 'Could not install the approved link settings into the rehearsal copy'
+    fi
+  done
+  jq -n --args '{stage:"agent-products-configured",products:$ARGS.positional}' "${products[@]}"
+)
+
+hive_split_agent_setting() {
+  local file=$1 setting=$2 value=$3
+  hive_env_render_set "$file" "$setting" <(printf '%s' "$value") > "$file.next"
+  mv -T -- "$file.next" "$file"
+}
