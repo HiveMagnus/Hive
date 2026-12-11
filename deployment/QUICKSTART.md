@@ -1,9 +1,17 @@
-# Install Hive on one host
+# Install Hive
 
-This guide takes a freshly installed Ubuntu or Debian server to a running Hive suite with every
-product, signed in through the UI. Each step is safe to repeat. The launcher selects the
-latest published suite release; you can also select an exact version. The examples use the
-console name `hive.example.com` and the installation directory `/opt/hive`; use your own values.
+For Hive 4, start with the [Ops installation](OPS.md), then follow the
+[Agent server installation](AGENT_SERVERS.md) to join it. Give each installation its own
+HTTPS origin. Existing Suite 3 installations start with the [split migration](SPLIT_MIGRATION.md).
+
+```bash
+./hive.sh install --kind ops --release 4.0.0
+./hive.sh install --kind agents --release 4.0.0
+```
+
+The launcher selects the signed release for each kind. The procedures below also cover
+the one-host Suite 3 installation used by the migration bridge. They use the example
+console name `hive.example.com` and directory `/opt/hive`.
 
 ## What you need
 
@@ -38,7 +46,7 @@ cd hive
 ```
 
 Run the preparation commands from this checkout. `--release latest` resolves the published
-release once and runs its matching tagged controller; an exact `--release 3.25.9` selects that
+release once and runs its matching tagged controller; an exact `--release 4.0.0` selects that
 version instead. The launcher prints the version and retained checkout path, under
 `${XDG_DATA_HOME:-$HOME/.local/share}/hive/releases/`. The signed release still pins the exact
 controller source. After setup, switch to the retained release checkout printed by the launcher
@@ -52,7 +60,7 @@ to prepare Docker and the required tools, using sudo after showing its changes a
 consent. A new Docker group membership takes effect in a child shell. Setup then offers to create
 the installation directory.
 
-For the full local stack, choose the `full` profile. Setup offers Ardent Project Studio,
+For the Suite 3 full local stack, choose the `full` profile. Setup offers Ardent Project Studio,
 Embermend and the web terminal separately. Keep the suggested Magnus agent port `4000`
 when you want the local host to run Ardent.
 
@@ -196,10 +204,10 @@ If it stops after writing the configuration file, fix the cause and run `./hive.
 X.Y.Z` again from the retained checkout, replacing `X.Y.Z` with the exact version it reported.
 After the installation name,
 it offers to continue with the saved file instead of asking everything again. Use that exact version for retries and for planning then applying,
-so a new release cannot change the plan between commands. Unattended, for example with 3.25.9:
+so a new release cannot change the plan between commands. Unattended, for example with an existing Hive 4 configuration:
 
 ```bash
-./hive.sh install --config ~/.config/hive/hive/installation.json --release 3.25.9
+./hive.sh install --config ~/.config/hive/hive/installation.json --release 4.0.0
 ```
 
 After setup, change to the retained release checkout path printed by the launcher before
@@ -378,9 +386,11 @@ across several releases needs the flag when any release it crosses does):
 | [3.25.7](../UPGRADING.md#suite-3257-registry-node-security-update) | 3.25.5 or 3.25.6 | No | Registry image 2.0.24 with Node 26.15.0. From 3.25.5, this also applies the 3.25.6 ingress fixes. |
 | [3.25.8](../UPGRADING.md#suite-3258-product-node-security-update) | 3.25.7 | No | 12 product images rebuilt with Node 26.15.0 at their existing application versions. |
 | [3.25.9](../UPGRADING.md#suite-3259-native-node-security-update) | 3.25.8 | No | Patched Node.js minimum for the native Magnus agent and Node 26.15.0 for backup and recovery. |
+| [4.0.0](../UPGRADING.md#suite-400-separate-ops-and-agent-servers) | 3.25.9 | Yes | Use the signed split migration to retain the Ops identity and move the Agent services. Verify the exact stopped archive, then apply the qualified split. |
 <!-- upgrade-matrix:end -->
 
-Use an exact version instead of `latest` to review and apply a specific release. Existing
+Use an exact version instead of `latest` to review and apply upgrades within the installed kind.
+Suite 3 moves to Hive 4 through [the split migration](SPLIT_MIGRATION.md). Existing
 PostgreSQL stores need explicit migration approval when moving from 2.x to 3.6.0, and so do
 existing Emberpath and HiveSkills stores when moving from a release before 3.4.0 (see
 [UPGRADING](../UPGRADING.md#suite-34-emberpath-and-hiveskills-data-formats)) and an existing
@@ -390,11 +400,12 @@ installation that runs Magnus when moving from a release before 3.8.0 (see
 [UPGRADING](../UPGRADING.md#suite-380-magnus-node-credentials-and-product-security-updates)),
 every installation when moving to 3.14.0 or later from an earlier release, and every
 installation when moving from a release before 3.23.0 to 3.23.0 or later (see
-[UPGRADING](../UPGRADING.md#suite-3230-product-security-releases-the-oathweave-key-store-and-signed-backups)):
+[UPGRADING](../UPGRADING.md#suite-3230-product-security-releases-the-oathweave-key-store-and-signed-backups)).
+Use the target version from the table when upgrading within the installed kind.
 
 ```bash
-./hive.sh plan --config ~/.config/hive/hive/installation.json --release 3.25.9 --allow-migrations
-./hive.sh upgrade --config ~/.config/hive/hive/installation.json --release 3.25.9 --allow-migrations
+./hive.sh plan --config ~/.config/hive/ID/installation.json --release VERSION --allow-migrations
+./hive.sh upgrade --config ~/.config/hive/ID/installation.json --release VERSION --allow-migrations
 ```
 
 An installation that runs Magnus moves from 3.8.1 to 3.9.0 or later, which pin Magnus 3 or later
@@ -446,13 +457,13 @@ this case, so its receipt follows that checkout.
 Then finish maintenance from the retained release checkout with the individual commands:
 
 ```bash
-./hive.sh magnus-agent status --config ~/.config/hive/hive/installation.json --release 3.25.9
-./hive.sh magnus-agent install --config ~/.config/hive/hive/installation.json --release 3.25.9
-./hive.sh console-clients add --config ~/.config/hive/hive/installation.json --release 3.25.9
-./hive.sh doctor --config ~/.config/hive/hive/installation.json --release 3.25.9
+./hive.sh magnus-agent status --config ~/.config/hive/hive/installation.json --release 4.0.0
+./hive.sh magnus-agent install --config ~/.config/hive/hive/installation.json --release 4.0.0
+./hive.sh console-clients add --config ~/.config/hive/hive/installation.json --release 4.0.0
+./hive.sh doctor --config ~/.config/hive/hive/installation.json --release 4.0.0
 ```
 
-Run the Magnus commands only when this installation hosts Magnus and has a host agent to update;
+Run the Magnus commands with the Agent server configuration that owns the host agent;
 run `console-clients add` when it hosts Oathweave: it adds missing browser sign-in settings and
 HiveXUI browser clients ([browser sign-in settings](FULL.md#browser-sign-in-settings)).
 `magnus-agent install` updates the package while preserving the node's existing enrollment scope.

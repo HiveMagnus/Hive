@@ -6,6 +6,13 @@ All notable changes to this project are documented in this file. The format is b
 
 ## [Unreleased]
 
+## [4.0.0] - 2026-12-11
+
+- Hive 4 has separate signed Ops and Agent server installations and matching HiveXUI editions.
+  Ops retains sign-in and the installation directory. Each Agent server runs its own product
+  services at a distinct HTTPS origin and reports inventory to Ops.
+- Existing installations split from signed Suite 3.25.9. During the split, Studio 0.14.0
+  upgrades its store to schema 18 when Studio is installed.
 - Split rehearsal applies every signed storage transition for the restored products, including
   Studio's migration, before the split can activate the migrated stores. Restored Studio projects
   are assigned to the planned HiveMem Agent server, and Studio uses the Ops directory.
