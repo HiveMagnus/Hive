@@ -6,10 +6,21 @@ All notable changes to this project are documented in this file. The format is b
 
 ## [Unreleased]
 
-- Run split storage rehearsals with Docker Compose versions that read every environment file
-  when loading the project, while leaving Agent ingress deferred until the link is configured.
+## [4.0.1] - 2026-12-11
+
+- Hive 4.0.1 is the first public Hive 4 release. It has separate signed Ops and Agent server
+  manifests and matching HiveXUI editions. Existing installations split from signed Suite 3.25.9.
+- Split rehearsals work with Docker Compose versions that read environment references before
+  selecting services. Rehearsal runs the selected storage migrations and health checks before
+  the Agent ingress is configured by its approved link.
+- Studio 0.14.0 upgrades restored data to schema 18 and assigns existing HiveMem workspaces
+  to the planned Agent server during the split.
+- Follow the [split migration guide](deployment/SPLIT_MIGRATION.md) to qualify the stopped archive
+  and preserve the Ops identity and existing Agent routes during cutover.
 
 ## [4.0.0] - 2026-12-11
+
+The 4.0.0 tag did not publish a suite release.
 
 - Hive 4 has separate signed Ops and Agent server installations and matching HiveXUI editions.
   Ops retains sign-in and the installation directory. Each Agent server runs its own product

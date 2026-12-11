@@ -439,8 +439,15 @@
       "to": "4.0.0",
       "from": "3.25.9",
       "flag": "always",
-      "note": "Use the signed split migration to retain the Ops identity and move the Agent services. Verify the exact stopped archive, then apply the qualified split.",
+      "note": "The 4.0.0 tag did not publish a suite release. Use Suite 4.0.1.",
       "upgrading": "suite-400-separate-ops-and-agent-servers"
+    },
+    {
+      "to": "4.0.1",
+      "from": "3.25.9",
+      "flag": "always",
+      "note": "Use the signed split migration and qualify the exact stopped archive. The first published Hive 4 release supports both installation kinds.",
+      "upgrading": "suite-401-separate-ops-and-agent-servers"
     }
   ]
 }
