@@ -53,7 +53,9 @@
   inference:[.inference[]|select(.host==$host)]
 }
 + (if .external then {external:.external} else {} end)
-+ (if .kind=="agents" and .ops.caFile and .console.host==$host then {opsCaFile:.ops.caFile} else {} end)
++ (if .kind=="agents" and .ops.caFile and .console.host==$host then
+    {opsCaFile:.ops.caFile,opsOrigin:.ops.url,agentServerId:(.ops.agentServerId // .installation)}
+  else {} end)
 + (if .kind then {kind} else {} end)
 + (if .firewall and .console.host==$host then
   { firewall:{
@@ -66,7 +68,7 @@
     firewallNodePort:(.console.nativeListeners // [] | map(select(.component=="magnus")|.port) | first // null)
   }
 else {} end)
-+ (if $action=="agent-link-join" or $action=="agent-link-read" or $action=="agent-link-sync" then {
++ (if $action=="agent-link-join" or $action=="agent-link-read" or $action=="agent-link-sync" or $action=="agent-link-describe" then {
     agentLink:{
       toolImage:$agentLinkImage,
       serverId:(.ops.agentServerId // .installation),

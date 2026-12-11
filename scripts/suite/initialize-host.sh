@@ -72,6 +72,36 @@ if [[ "$installation_kind" == ops ]]; then
     die 'The Ops console certificate must chain to the first certificate in bootstrap.opsLinkCaFile'
   ops_link_ca_sha256=$(printf '%s\n' "$ops_link_anchor" | openssl x509 -outform DER | sha256sum | cut -d ' ' -f1)
   certificate_references+=("$ops_link_ca")
+elif [[ "$installation_kind" == agents ]]; then
+  ops_ca=$(jq -er '.opsCaFile' <<< "$input")
+  [[ -f "$ops_ca" && ! -L "$ops_ca" && "$ops_ca" == "$(realpath -m -- "$ops_ca")" ]] || die 'The Agent Ops CA must be a regular canonical file'
+  (( $(stat -c %s "$ops_ca") <= 49152 )) || die 'The Agent Ops CA exceeds its size limit'
+  certificate_references+=("$ops_ca")
+  if [[ "$action" != console-certificate ]]; then
+    agent_link=$(jq -ce '.secret | .link as $link | select($link!=null)' <<< "$input") || die 'An approved Agent link is required'
+    jq -e '
+      . as $input | .secret as $approved |
+      $approved.agentOrigin==$input.origin and $approved.opsOrigin==$input.opsOrigin and
+      $approved.link.serverId==$input.agentServerId and
+      ($approved.link.clientIds.browser|type=="string" and test("^[a-zA-Z0-9_-]+$")) and
+      all(.placements|keys[]|select(IN("emberpath","hivemem","hiveskills","chattermost","emberfold"));
+        . as $product | $approved.link.audiences[$product]==($product+"@"+$input.agentServerId))
+    ' <<< "$input" >/dev/null || die 'Approved Agent link does not match the configured site and products'
+    pinned_ops_ca=$(jq -er '.opsCa' <<< "$agent_link")
+    # A bundle would give Caddy additional trust anchors outside the approval.
+    [[ $(grep -c -- '-----BEGIN CERTIFICATE-----' "$ops_ca") == 1 ]] &&
+      [[ $(openssl x509 -in "$ops_ca" -outform PEM) == "$pinned_ops_ca" ]] ||
+      die 'The Agent Ops CA must contain only the certificate pinned by the approved link'
+    approved_agent_ca=$(jq -er '.agentCa' <<< "$agent_link")
+  else
+    approved_agent_ca_file="$directory/config/ingress/link-agent-ca.pem"
+    [[ -f "$approved_agent_ca_file" && ! -L "$approved_agent_ca_file" ]] || die 'No approved Agent certificate authority is recorded'
+    approved_agent_ca=$(cat "$approved_agent_ca_file")
+  fi
+  hostname_option=-verify_hostname
+  [[ ! "$console_hostname" =~ ^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$ ]] || hostname_option=-verify_ip
+  openssl verify -partial_chain -trusted <(printf '%s\n' "$approved_agent_ca") -untrusted "$certificate" \
+    "$hostname_option" "$console_hostname" "$certificate" >/dev/null 2>&1 || die 'The Agent console certificate is not trusted by the approved Agent CA'
 fi
 if [[ "$distributed" == true ]]; then
   trust_bundle=$(jq -er .bootstrap.trustBundleFile <<< "$input")
@@ -177,7 +207,15 @@ if [[ -e "$receipt" || -L "$receipt" ]]; then
 else
   [[ ! -e "$directory/installation.json" && ! -e "$directory/compose.json" && ! -e "$directory/receipt.json" ]] || die 'Existing installations require explicit adoption, never fresh initialization'
   [[ ! -d "$directory/data" || -z $(find "$directory/data" -mindepth 1 -print -quit) ]] || die 'Existing data and model resources are retained; fresh setup requires an empty deployment directory'
-  [[ ! -d "$directory/config" || -z $(find "$directory/config" -mindepth 1 -print -quit) ]] || die 'Configuration already exists; preserve it and use explicit adoption'
+  if [[ -d "$directory/config" ]]; then
+    if [[ "$installation_kind" == agents ]]; then
+      [[ ! -L "$directory/config" && ! -L "$directory/config/agent-link" &&
+         -z $(find "$directory/config" -mindepth 1 -maxdepth 1 ! -name agent-link -print -quit) ]] ||
+        die 'Configuration already exists; preserve it and use explicit adoption'
+    else
+      [[ -z $(find "$directory/config" -mindepth 1 -print -quit) ]] || die 'Configuration already exists; preserve it and use explicit adoption'
+    fi
+  fi
 fi
 [[ -z $(docker ps -aq --filter "label=com.docker.compose.project=$installation-$host") ]] || die 'Compose resources already exist; fresh setup does not adopt them'
 case $(uname -m) in x86_64|aarch64) ;; *) die 'Unsupported service host architecture';; esac
@@ -307,16 +345,28 @@ for component in oathweave emberpath hivemem hiveskills magnus magnus-gateway ci
   else key_reference="$state/keys/$component.pem"; certificate_reference="$state/certificates/$component.pem"; fi
   publish_file "$component" "$directory/config/$component/tls.key" < "$key_reference"
   publish_file "$component" "$directory/config/$component/tls.crt" < "$certificate_reference"
-  publish_file "$component" "$directory/config/$component/authority.pem" < "$ca"
+  if [[ "$installation_kind" == agents ]]; then
+    { cat "$ca"; printf '%s\n' "$pinned_ops_ca"; } | publish_file "$component" "$directory/config/$component/authority.pem"
+  else
+    publish_file "$component" "$directory/config/$component/authority.pem" < "$ca"
+  fi
 done
 # HTTP services still need the authority named by their outbound TLS configuration.
 for component in ardentstudio emberfold embermend embermend-worker; do
-  if has_component "$component"; then publish_file "$component" "$directory/config/$component/authority.pem" < "$ca"; fi
+  has_component "$component" || continue
+  if [[ "$installation_kind" == agents ]]; then
+    { cat "$ca"; printf '%s\n' "$pinned_ops_ca"; } | publish_file "$component" "$directory/config/$component/authority.pem"
+  else
+    publish_file "$component" "$directory/config/$component/authority.pem" < "$ca"
+  fi
 done
 if has_component ingress; then
   publish_file ingress "$directory/config/ingress/console.crt" < "$(jq -er .bootstrap.certificateFile <<< "$input")"
   publish_file ingress "$directory/config/ingress/console.key" < "$(jq -er .bootstrap.privateKeyFile <<< "$input")"
   publish_file ingress "$directory/config/ingress/backend-ca.pem" < "$ca"
+  if [[ "$installation_kind" == agents ]]; then
+    printf '%s\n' "$approved_agent_ca" | publish_file ingress "$directory/config/ingress/link-agent-ca.pem"
+  fi
   jq -r .ingressTemplate <<< "$input" | base64 -d | publish_file ingress "$directory/config/ingress/Caddyfile"
   # The Magnus host agent port, when asked for: the Caddyfile's agent-only route set, served with
   # the console certificate, so tls-refresh renews it too.
@@ -330,6 +380,7 @@ username=$(jq -er .bootstrap.adminUsername <<< "$input")
 email=$(jq -er .bootstrap.adminEmail <<< "$input")
 subject=$(secret identity-id); model_id=$(secret model-id 2>/dev/null || true); memory_id=$(secret memory-id 2>/dev/null || true)
 issuer="$origin/api/oathweave"
+if [[ "$installation_kind" == agents ]]; then issuer=$(jq -er '.link.issuer' <<< "$agent_link"); fi
 # Oathweave signs client_credentials tokens with this one unless a client policy selects the browser issuer.
 native_issuer="oathweave-$installation"
 if has_component oathweave; then
@@ -360,7 +411,14 @@ product_endpoint() {
   jq -r --arg name "$component" --arg field "$field" --arg fallback "$fallback" '.bootstrap.productEndpoints[$name][$field] // $fallback' <<< "$input"
 }
 resource_identity() {
-  local identity_endpoint
+  local product=${1:-} identity_endpoint
+  if [[ "$installation_kind" == agents ]]; then
+    line OATHWEAVE_ISSUER "$issuer"
+    line OATHWEAVE_JWKS_URL "$(jq -er '.link.endpoints.jwks' <<< "$agent_link")"
+    line OATHWEAVE_USERINFO_URL "$(jq -er '.link.endpoints.userinfo' <<< "$agent_link")"
+    line OATHWEAVE_AUDIENCE "$(jq -er --arg product "$product" '.link.audiences[$product]' <<< "$agent_link")"
+    return
+  fi
   identity_endpoint=$(product_endpoint oathweave https://oathweave:4200)
   line OATHWEAVE_ISSUER "$issuer"; line OATHWEAVE_JWKS_URL "$identity_endpoint/api/v1/oauth/jwks"; line OATHWEAVE_USERINFO_URL "$identity_endpoint/api/v1/oauth/userinfo"
 }
@@ -428,10 +486,15 @@ if has_component oathweave; then
 fi
 if has_component emberpath; then
 {
-  common_environment; resource_identity; line HOST 0.0.0.0; line API_PORT 4020; line ADMIN_PORT 9443
+  common_environment; resource_identity emberpath; line HOST 0.0.0.0; line API_PORT 4020; line ADMIN_PORT 9443
   line DATABASE_URL file:/data/router/router.db; line HIVE_ROUTER_SECRET "$(secret router-key)"; line HIVE_ROUTER_ADMIN_USERS "$username"
   line EMBERPATH_INITIAL_ADMIN_IDENTITIES_JSON "$(jq -nc --arg username "$username" --arg id "$model_id" '[{username:$username,localId:$id}]')"
-  line EMBERPATH_OATHWEAVE_IDENTITIES_JSON "$(jq -nc --arg issuer "$issuer" --arg subject "$subject" --arg id "$model_id" '[{issuer:$issuer,subject:$subject,localId:$id}]')"
+  if [[ "$installation_kind" == agents ]]; then
+    line EMBERPATH_IAM_BRIDGE off
+    line EMBERPATH_STEP_UP_AUDIENCES "$(jq -er '.link.clientIds.browser' <<< "$agent_link")"
+  else
+    line EMBERPATH_OATHWEAVE_IDENTITIES_JSON "$(jq -nc --arg issuer "$issuer" --arg subject "$subject" --arg id "$model_id" '[{issuer:$issuer,subject:$subject,localId:$id}]')"
+  fi
   line TLS_CERT_PATH /config/tls.crt; line TLS_KEY_PATH /config/tls.key; line PUBLIC_API_URL "$origin"; line PUBLIC_ADMIN_URL "$origin"
   # People sign in and re-authenticate on Oathweave's own page; Emberpath never relays a password.
   line EMBERPATH_PASSWORD_RELAY false
@@ -439,15 +502,21 @@ if has_component emberpath; then
 fi
 if has_component hivemem; then
 {
-  common_environment; resource_identity; line HIVEMEM_TS_CORE_HOST 0.0.0.0; line HIVEMEM_TS_CORE_PORT 18790
+  common_environment; resource_identity hivemem; line HIVEMEM_TS_CORE_HOST 0.0.0.0; line HIVEMEM_TS_CORE_PORT 18790
   line HIVEMEM_STORAGE_PATH /data/memory; line HIVEMEM_TS_PERSISTENCE qdrant; line HIVEMEM_QDRANT_URL http://hivemem-qdrant:6333
   line QDRANT_API_KEY "$(secret qdrant-key)"; line HIVEMEM_JWT_SECRET "$(secret memory-key)"; line HIVEMEM_RENEWAL_SECRET "$(secret memory-renewal)"
   line HIVEMEM_TS_TLS_CERT_FILE /config/tls.crt; line HIVEMEM_TS_TLS_KEY_FILE /config/tls.key
   line HIVEMEM_INITIAL_ACCOUNT_FILE /config/initial-account.json
-  line HIVEMEM_OATHWEAVE_IDENTITIES_JSON "$(jq -nc --arg issuer "$issuer" --arg subject "$subject" --arg id "$memory_id" '[{issuer:$issuer,subject:$subject,localId:$id,credentialGeneration:0}]')"
+  if [[ "$installation_kind" != agents ]]; then
+    line HIVEMEM_OATHWEAVE_IDENTITIES_JSON "$(jq -nc --arg issuer "$issuer" --arg subject "$subject" --arg id "$memory_id" '[{issuer:$issuer,subject:$subject,localId:$id,credentialGeneration:0}]')"
+  fi
   # Service links on the native issuer, each with the scope ceiling its client's policy grants.
   services='[]'
-  if selected ardentstudio; then
+  if [[ "$installation_kind" == agents ]]; then
+    services=$(jq -nc --argjson studio "$(hive_full_memory_service ardentstudio "$issuer")" \
+      --argjson magnus "$(hive_full_memory_service magnus "$issuer")" --arg issuer "$issuer" \
+      '[$studio,$magnus,{issuer:$issuer,clientId:"cindertrace-audit-linked",localId:"cindertrace-audit",scopes:["audit:read"]}]')
+  elif selected ardentstudio; then
   services=$(jq -c --argjson link "$(hive_full_memory_service ardentstudio "$native_issuer")" '. + [$link]' <<< "$services")
   fi
   if [[ "$magnus_memory" == true ]]; then
@@ -458,10 +527,14 @@ if has_component hivemem; then
 fi
 if has_component hiveskills; then
 {
-  common_environment; resource_identity; line HIVE_SKILLS_HOST 0.0.0.0; line HIVE_SKILLS_PORT 4030; line HIVE_SKILLS_DATA_DIR /data/skills
+  common_environment; resource_identity hiveskills; line HIVE_SKILLS_HOST 0.0.0.0; line HIVE_SKILLS_PORT 4030; line HIVE_SKILLS_DATA_DIR /data/skills
   line HIVE_SKILLS_SESSION_SECRET "$(secret skills-session)"; line HIVE_SKILLS_ADMIN_USERS "$username"; line HIVE_SKILLS_PUBLIC_URL "$origin/api/hiveskills"
   line HIVE_SKILLS_TLS_CERT_FILE /config/tls.crt; line HIVE_SKILLS_TLS_KEY_FILE /config/tls.key
-  line HIVESKILLS_OATHWEAVE_IDENTITIES_JSON "$(jq -nc --arg issuer "$issuer" --arg subject "$subject" --arg id "$username" '[{issuer:$issuer,subject:$subject,localId:$id}]')"
+  if [[ "$installation_kind" == agents ]]; then
+    line HIVE_SKILLS_EXECUTOR_MODE pull
+  else
+    line HIVESKILLS_OATHWEAVE_IDENTITIES_JSON "$(jq -nc --arg issuer "$issuer" --arg subject "$subject" --arg id "$username" '[{issuer:$issuer,subject:$subject,localId:$id}]')"
+  fi
 } | publish_file hiveskills "$directory/config/hiveskills.env"
 # The executor client secret, as the file HiveSkills reads (/config/skills-executor-client-secret);
 # skills-prepare proposes the executor configuration that names it.
@@ -516,14 +589,24 @@ if has_component ingress; then
 fi
 hive_full_configuration
 if has_component hivexui; then
-jq -n --arg issuer "$issuer" --arg installation "$installation" --argjson selection "$console_selection" '{schema:1,mode:"suite",enrollmentInstallationId:$installation,products:{oathweave:"/api/oathweave",emberpath:"/api/emberpath",hivemem:"/api/hivemem",hiveskills:"/api/hiveskills"},identity:{issuer:$issuer,apiPrefix:"/api/oathweave",clients:{oathweave:"hivexui-oathweave",emberpath:"hivexui-emberpath",hivemem:"hivexui-hivemem",hiveskills:"hivexui-hiveskills"}}} |
+if [[ "$installation_kind" == agents ]]; then
+  jq -n --argjson approved "$agent_link" --argjson selection "$console_selection" '
+    $approved.link as $link | ($selection|keys|map(select(IN("emberpath","hivemem","hiveskills","chattermost")))) as $products |
+    {schema:1,mode:"suite",edition:"agents",products:($products|map({key:.,value:("/api/"+.)})|from_entries),
+     identity:{issuer:$link.issuer,apiPrefix:"/api/oathweave",linkedInstallationId:$link.serverId,
+       clients:($products|map({key:.,value:$link.clientIds.browser})|from_entries)}}
+  ' | publish_file hivexui "$directory/config/runtime.json" 644
+else
+jq -n --arg issuer "$issuer" --arg installation "$installation" --arg kind "$installation_kind" --argjson selection "$console_selection" '{schema:1,mode:"suite",enrollmentInstallationId:$installation,products:{oathweave:"/api/oathweave",emberpath:"/api/emberpath",hivemem:"/api/hivemem",hiveskills:"/api/hiveskills"},identity:{issuer:$issuer,apiPrefix:"/api/oathweave",clients:{oathweave:"hivexui-oathweave",emberpath:"hivexui-emberpath",hivemem:"hivexui-hivemem",hiveskills:"hivexui-hiveskills"}}} |
  if $selection.cindertrace then .products.cindertrace="/api/cindertrace" | .identity.clients.cindertrace="hivexui-cindertrace" else . end |
  if $selection.chattermost then .products.chattermost="/api/chattermost" | .identity.clients.chattermost="hivexui-chattermost" else . end |
  if $selection.magnus then .products.magnus="/api/magnus" | .identity.clients.magnus="hivexui-magnus" else . end |
  if $selection.embermend then .products.embermend="/api/embermend" | .identity.clients.embermend="hivexui-embermend" else . end |
  if $selection.ardentstudio then .products.ardentstudio="/api/ardentstudio" | .identity.clients.ardentstudio="hivexui-ardentstudio" else . end |
  .products |= with_entries(select(.key as $name|$selection[$name]!=null)) | .identity.clients |= with_entries(select(.key as $name|$selection[$name]!=null)) |
- if ($selection.emberpath and $selection.hivemem) then . else del(.enrollmentInstallationId) end' | publish_file hivexui "$directory/config/runtime.json" 644
+ if ($selection.emberpath and $selection.hivemem) then . else del(.enrollmentInstallationId) end |
+ if $kind=="ops" then .edition="ops" else . end' | publish_file hivexui "$directory/config/runtime.json" 644
+fi
 fi
 if has_component oathweave; then
 {

@@ -705,6 +705,7 @@ jq --arg directory "$temporary/new-agent" --arg ca "$temporary/ops-ca.pem" '
 cat > "$temporary/join-tools/docker" <<'EOF'
 #!/usr/bin/env bash
 set -euo pipefail
+if [[ "$1" == info || "$1" == ps ]]; then exit 0; fi
 [[ "$*" != *hjt_fixture-token* && "$*" == *"$FIXTURE_LINK_IMAGE"* ]]
 case "$*" in
   *'agent-link join /state')
@@ -712,6 +713,7 @@ case "$*" in
       .opsCa!=.ca and (.products|index("hivemem")!=null)' >/dev/null
     printf '{"serverId":"example","status":"pending"}\n';;
   *'agent-link read /state') printf '{"serverId":"example","status":"active"}\n';;
+  *'agent-link describe /state') cat "$HIVE_TEST_APPROVED_LINK";;
   *'agent-link sync /state')
     jq -e '.inventory.installation.id=="example" and .inventory.installation.kind=="agents" and
       (.inventory.installed|any(.id=="hivemem")) and .observations.hosts[0].active==true' >/dev/null
@@ -736,6 +738,60 @@ if PATH="$temporary/join-tools:$PATH" "$root/hive.sh" link sync --config "$tempo
   echo 'Registry sync accepted a host without its active release receipt' >&2; exit 1
 fi
 grep -q 'needs the active signed Agent installation' "$temporary/kind.log"
+# Pass the public link reply into the real host initializer. The fake tool never supplies
+# a private key, bearer token or product secret to the controller.
+for site in agent ops; do
+  openssl req -x509 -newkey rsa:2048 -nodes -days 2 -subj "/CN=$site.example.com" \
+    -addext "subjectAltName=DNS:$site.example.com" -keyout "$temporary/$site-console.key" \
+    -out "$temporary/$site-console.pem" >/dev/null 2>&1
+done
+export HIVE_TEST_APPROVED_LINK="$temporary/approved-agent.json"
+jq -n --rawfile agentCa "$temporary/agent-console.pem" --rawfile opsCa "$temporary/ops-console.pem" \
+  --slurpfile cfg "$temporary/join-config.json" '
+  "https://ops.example.com/api/oathweave" as $issuer |
+  {agentOrigin:"https://agent.example.com:65446",opsOrigin:"https://ops.example.com",$agentCa,$opsCa,
+   link:{issuer:$issuer,serverId:"example",endpoints:{jwks:($issuer+"/oauth/jwks"),userinfo:($issuer+"/oauth/userinfo")},
+     clientIds:{browser:"hivexui-agents--example"},
+     audiences:($cfg[0].components|keys|map(select(IN("emberpath","hivemem","hiveskills","chattermost","emberfold"))|
+       {key:.,value:(.+"@example")})|from_entries)}}
+' > "$HIVE_TEST_APPROVED_LINK"
+rm "$temporary/new-agent/compose.json"
+jq --arg user "$(id -u):$(id -g)" '.components |= map_values(.service.user=$user)' "$agents" > "$temporary/bootstrap-agents.json"
+sign "$temporary/bootstrap-agents.json"
+bootstrap_agents() {
+  PATH="$temporary/join-tools:$PATH" "$root/hive.sh" init --config "$temporary/init-agent-config.json" \
+    --manifest "$temporary/bootstrap-agents.json" --signature "$temporary/bootstrap-agents.json.sig" \
+    --trust-key "$temporary/publisher.pub" --non-interactive --yes
+}
+jq --arg dir "$temporary" '
+  .origin="https://agent.example.com:65446" | .ops.caFile=($dir+"/ops-console.pem") |
+  .firewall={operators:["192.0.2.10/32"],ops:["192.0.2.11/32"]} |
+  .console.httpsPort=65446 | .bootstrap.certificateFile=($dir+"/agent-console.pem") |
+  .bootstrap.privateKeyFile=($dir+"/agent-console.key") |
+  .hosts.control.directory as $base | .components |= with_entries(.key as $name |
+    if $name=="hivexui" then . else
+      .value.configDirectory=($base+"/config/"+$name) |
+      if .value.envFile then .value.envFile=($base+"/config/"+$name+".env") else . end
+    end)
+' "$temporary/join-config.json" > "$temporary/init-agent-config.json"
+bootstrap_agents > "$temporary/agent-init.log" 2>&1 || { cat "$temporary/agent-init.log" >&2; exit 1; }
+agent_config="$temporary/new-agent/config"
+jq -e '.edition=="agents" and .identity.linkedInstallationId=="example" and
+  .identity.clients.hivemem=="hivexui-agents--example" and (.products|has("oathweave")|not)' "$agent_config/runtime.json" >/dev/null
+grep -Fxq 'OATHWEAVE_AUDIENCE=hivemem@example' "$agent_config/hivemem.env"
+grep -Fxq 'HIVE_SKILLS_EXECUTOR_MODE=pull' "$agent_config/hiveskills.env"
+grep -Fxq 'EMBERPATH_IAM_BRIDGE=off' "$agent_config/emberpath.env"
+test ! -e "$agent_config/oathweave.env" && test ! -e "$agent_config/hive-registry.env"
+test "$(grep -c -- '-----BEGIN CERTIFICATE-----' "$agent_config/hivemem/authority.pem")" == 2
+test "$(grep -c -- '-----BEGIN CERTIFICATE-----' "$agent_config/ingress/backend-ca.pem")" == 1
+bootstrap_agents >/dev/null
+cp "$HIVE_TEST_APPROVED_LINK" "$temporary/valid-agent-link.json"
+jq '.link.serverId="another"' "$temporary/valid-agent-link.json" > "$HIVE_TEST_APPROVED_LINK"
+if bootstrap_agents > "$temporary/agent-init.log" 2>&1; then echo 'Initialization took authority from a different link' >&2; exit 1; fi
+grep -q 'Approved Agent link does not match' "$temporary/agent-init.log"
+jq --rawfile wrong "$temporary/ops-console.pem" '.agentCa=$wrong' "$temporary/valid-agent-link.json" > "$HIVE_TEST_APPROVED_LINK"
+if bootstrap_agents > "$temporary/agent-init.log" 2>&1; then echo 'Initialization accepted a certificate outside the approved Agent CA' >&2; exit 1; fi
+grep -q 'not trusted by the approved Agent CA' "$temporary/agent-init.log"
 jq '.controllerSHA256=("0"*64)' "$agents" > "$temporary/kinds/agents/other.json"; sign "$temporary/kinds/agents/other.json"
 if agents_check "$temporary/kinds/agents/other.json"; then echo 'An Agents manifest of another controller passed' >&2; exit 1; fi
 grep -q 'Signed release requires different controller source' "$temporary/kind.log" || { cat "$temporary/kind.log" >&2; echo 'The Agents manifest did not reach the controller digest check' >&2; exit 1; }

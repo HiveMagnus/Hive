@@ -36,7 +36,44 @@ hive_bootstrap_validate() {
   ' "$HIVE_CONFIG" >/dev/null || hive_die 'bootstrap.magnusGateway belongs with a selected magnus-gateway component and holds sshUsername, sshPrivateKeyFile and the optional boolean grantTerminalToInitialOperator'
 }
 
+hive_initialize_agents() (
+  jq -e --slurpfile release "$HIVE_MANIFEST" '
+    . as $c | (.components | keys) as $names |
+    .kind=="agents" and $release[0].kind=="agents" and .bootstrap!=null and
+    .bootstrap.productEndpoints==null and .external==null and
+    (.hosts|length)==1 and .console!=null and .ops.caFile!=null and
+    (["hivexui","ingress"]-$names|length==0) and
+    ($names-["emberpath","hivemem","hivemem-qdrant","hiveskills","chattermost","chattermost-postgres","emberfold","hivexui","ingress"]|length==0) and
+    ((.components.hivemem!=null)==(.components["hivemem-qdrant"]!=null)) and
+    ((.components.chattermost!=null)==(.components["chattermost-postgres"]!=null)) and
+    (if .components.chattermost then $release[0].components.chattermost.initialization!=null else true end) and
+    all(.components|to_entries[]; .value.host==$c.console.host and
+      (if .key=="hivexui" then true else
+        .value.configDirectory==($c.hosts[.value.host].directory+"/config/"+.key) and
+        (if (.key|test("-(qdrant|postgres)$")) then true else .value.envFile==($c.hosts[.value.host].directory+"/config/"+.key+".env") end)
+      end))
+  ' "$HIVE_CONFIG" >/dev/null || hive_die 'Fresh Agent initialization requires one host, an Ops CA, HiveXUI and ingress, local datastores for selected products, and standard protected configuration paths'
+  HIVE_BOOTSTRAP_USERS=$(hive_release_selected .service.user)
+  HIVE_BOOTSTRAP_IMAGES=$(hive_release_selected .image)
+  HIVE_BOOTSTRAP_INGRESS=$(hive_ingress_template)
+  local host description initializer
+  host=$(jq -er '.console.host' "$HIVE_CONFIG")
+  description=$(mktemp)
+  trap 'unlink "$description"' EXIT
+  hive_agent_link describe > "$description" || hive_die 'Agent initialization needs an approved Ops join'
+  initializer=$(cat "$HIVE_ROOT/scripts/suite/initialize-full-host.sh" "$HIVE_ROOT/scripts/suite/initialize-host.sh")
+  HIVE_HOST_SECRET_FILE=$description HIVE_HOST_ACTION=initialize-check hive_host "$host" "$initializer" ||
+    hive_die 'Fresh Agent initialization preflight failed'
+  HIVE_HOST_SECRET_FILE=$description HIVE_HOST_ACTION=initialize hive_host "$host" "$initializer" ||
+    hive_die 'Fresh Agent configuration initialization held; preserve the receipt and rerun with identical inputs'
+  printf 'Protected Agent configuration prepared. Sign in with your account on the linked Ops server.\n'
+)
+
 hive_initialize() {
+  if jq -e '.kind=="agents"' "$HIVE_CONFIG" >/dev/null; then
+    hive_initialize_agents
+    return
+  fi
   # Fresh independent product state only. Existing installations continue
   # through explicit adoption and reviewed account enrollment.
   jq -e --slurpfile release "$HIVE_MANIFEST" '
@@ -120,6 +157,8 @@ hive_install_summary() {
     directory=$(jq -r --arg host "$identity" '.hosts[$host].directory' "$HIVE_CONFIG")
     target=$(jq -r --arg host "$identity" '.hosts[$host].target' "$HIVE_CONFIG")
     printf '  Sign in:  as SEED_ADMIN_USERNAME with SEED_ADMIN_PASSWORD from %s/config/initial-credentials.env%s\n' "$directory" "$([[ "$target" == local ]] || printf ' on %s' "$target")"
+  elif jq -e '.kind=="agents"' "$HIVE_CONFIG" >/dev/null; then
+    printf '  Sign in:  use your account on %s\n' "$(jq -r '.ops.url' "$HIVE_CONFIG")"
   fi
   printf '  Check:    ./hive.sh status --config %s\n            ./hive.sh doctor --config %s\n' "$config" "$config"
   printf '  Back up:  ./hive.sh backup --config %s --archive NAME --yes\n' "$config"

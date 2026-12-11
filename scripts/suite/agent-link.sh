@@ -42,6 +42,8 @@ hive_agent_link() (
     ' > "$temporary"
     HIVE_HOST_SECRET_FILE=$temporary HIVE_HOST_ACTION=agent-link-sync \
       hive_host "$host" "$(cat "$HIVE_ROOT/scripts/suite/agent-link-host.sh")"
+  elif [[ "$operation" == describe ]]; then
+    HIVE_HOST_ACTION=agent-link-describe hive_host "$host" "$(cat "$HIVE_ROOT/scripts/suite/agent-link-host.sh")"
   else
     HIVE_HOST_ACTION=agent-link-read hive_host "$host" "$(cat "$HIVE_ROOT/scripts/suite/agent-link-host.sh")"
   fi

@@ -241,7 +241,7 @@ hive_full_configuration() {
   if has_component chattermost; then
     endpoint=$(product_endpoint chattermost https://chattermost:8065); hostname=${endpoint#https://}; hostname=${hostname%%:*}
     {
-      common_environment; resource_identity
+      common_environment; resource_identity chattermost
       line DATABASE_URL "postgresql://chattermost_app:$(secret chat-db)@chattermost-postgres:5432/chattermost?schema=public"
       line SERVER_URL "$origin"; line PORT 8065; line BIND_HOST 0.0.0.0; line TLS_CERT_PATH /config/tls.crt; line TLS_KEY_PATH /config/tls.key; line TLS_PROBE_SERVER_NAME "$hostname"; line TLS_PROBE_CA_PATH /config/authority.pem
       line CHATTERMOST_ENV_FILE /config/runtime.env; line POSTGRES_PASSWORD_FILE /config/postgres-password
@@ -250,7 +250,9 @@ hive_full_configuration() {
       line HERMES_BOT_TOKEN "$(secret chat-bot)"; line STORE_BACKEND postgres; line STORE_PATH /data/store.json; line FILE_STORAGE_PATH /data/files; line PROFILE_IMAGE_STORAGE_PATH /data/profile-images
       line ENABLE_TELEMETRY false; line ENABLE_DIAGNOSTICS false; line ENABLE_SECURITY_ALERT_CHECKS false; line ENABLE_PUBLIC_FILE_LINKS false; line ENABLE_REDIS_FANOUT false; line ENABLE_DISTRIBUTED_RATE_LIMIT false
       line OATHWEAVE_BROWSER_ORIGINS_JSON "$(jq -nc --arg origin "$origin" '[$origin]')"
-      line OATHWEAVE_CHAT_IDENTITIES_JSON "$(jq -nc --arg issuer "$issuer" --arg subject "$subject" --arg id "$(secret chat-id)" '[{issuer:$issuer,subject:$subject,localUserId:$id}]')"
+      if [[ "${installation_kind:-suite}" != agents ]]; then
+        line OATHWEAVE_CHAT_IDENTITIES_JSON "$(jq -nc --arg issuer "$issuer" --arg subject "$subject" --arg id "$(secret chat-id)" '[{issuer:$issuer,subject:$subject,localUserId:$id}]')"
+      fi
     } | publish_file chattermost "$directory/config/chattermost.env"
     publish_file chattermost "$directory/config/chattermost/runtime.env" < "$directory/config/chattermost.env"
     printf '%s\n' "$(secret chat-db)" | publish_file chattermost "$directory/config/chattermost/postgres-password"
@@ -259,7 +261,10 @@ hive_full_configuration() {
     {
       common_environment; line EMBERFOLD_API_TOKEN "$(secret context-api)"
     } | publish_file emberfold "$directory/config/emberfold.env"
-    printf '%s\n' '{"host":"0.0.0.0","port":8096,"providers":[],"concurrency":2,"timeout_ms":120000}' | publish_file emberfold "$directory/config/emberfold/service.json"
+    jq -n '{host:"0.0.0.0",port:8096,providers:[],concurrency:2,timeout_ms:120000}' |
+      if [[ "${installation_kind:-suite}" == agents ]]; then
+        jq --argjson approved "$agent_link" '.oathweave=($approved.link|{issuer,audience:.audiences.emberfold,jwks_url:.endpoints.jwks})'
+      else jq -c .; fi | publish_file emberfold "$directory/config/emberfold/service.json"
   fi
   if has_component embermend; then
     printf '%s\n' "$(secret embermend-db)" | publish_file embermend-postgres "$directory/config/embermend-postgres/password"
