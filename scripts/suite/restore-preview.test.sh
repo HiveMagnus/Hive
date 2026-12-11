@@ -59,7 +59,7 @@ run restore-preview-check || fail 'An old rehearsed archive failed preview valid
 run restore-preview || { cat "$temporary/error" >&2; fail 'An old archive could not produce a held-state template'; }
 jq -e --arg data "$before" '.hosts.control | .currentDataSHA256==$data and .subsequentWritesReconciled==false and .installationUUID=="fixture-uuid" and (has("nativeProfiles")|not)' "$temporary/result" >/dev/null || fail 'Preview approved writes or omitted exact current data'
 [[ $(tree_digest "$directory/data") == "$before" ]] || fail 'Preview replaced live data'
-! grep -Eq 'up|start|restart' "$STUB_CALLS" || fail 'Preview activated services'
+! grep -Eq '(^|[[:space:]])(up|start|restart)([[:space:]]|$)' "$STUB_CALLS" || fail 'Preview activated services'
 if STUB_HAS_NATIVE=true run restore-preview-check; then fail 'A suite-only archive could orphan current native profiles'; fi
 grep -q 'predates native profile capture' "$temporary/error" || fail 'Missing historical native coverage was not explained'
 if STUB_DISCOVERY_FAIL=true run restore-preview-check; then fail 'Unknown current native coverage was treated as empty'; fi
