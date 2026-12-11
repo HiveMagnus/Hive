@@ -5,7 +5,7 @@
 hive_split_configure_agents() (
   set -Eeuo pipefail
   umask 077
-  local verified=$1 workspace=$2 spec approved stage product file config ca origin audience
+  local verified=$1 workspace=$2 spec approved stage product file config ca origin audience auxiliary
   python3 "$HIVE_ROOT/scripts/suite/split-archive.py" verify-preparation "$verified/plan.json" "$workspace" > "$verified/prepared.json"
   workspace=$(realpath -e -- "$workspace")
   [[ ! -L "$workspace/.rehearsal.lock" ]] || hive_die 'Unsafe split rehearsal lock'
@@ -35,25 +35,32 @@ hive_split_configure_agents() (
   source "$HIVE_ROOT/scripts/suite/env-file-host.sh"
   origin=$(jq -er .agentOrigin "$approved")
   local -a products=() sources=() targets=()
-  for product in emberpath hivemem hiveskills; do
+  for product in emberpath hivemem hiveskills chattermost emberfold; do
     jq -e --arg product "$product" '.placements[$product]!=null' "$verified/prepared.json" >/dev/null || continue
     file=$(jq -er --arg product "$product" '.services[$product].env_file|select(length==1)|.[0]' "$spec")
     config=$(jq -er --arg product "$product" '.services[$product].volumes|map(select(.target=="/config")|.source)|select(length==1)|.[0]' "$spec")
-    [[ "$file" == "$workspace/agents/config/"* && -f "$file" && ! -L "$file" && "$file" == "$(realpath -e -- "$file")" ]] ||
+    hive_split_agent_config_file "$file" "$workspace" ||
       hive_die "The restored environment file for $product is missing or outside its workspace"
     [[ "$config" == "$workspace/agents/config/"* && -d "$config" && "$config" == "$(realpath -e -- "$config")" ]] ||
       hive_die "The restored configuration directory for $product is missing or outside its workspace"
-    (( (8#$(stat -c %a "$file") & 077)==0 )) || hive_die 'Restored environment files must be owner-only'
     ca="$config/authority.pem"
     [[ ! -L "$ca" && ( ! -e "$ca" || -f "$ca" ) ]] || hive_die "Unsafe restored CA path for $product"
     audience=$(jq -er --arg product "$product" '.link.audiences[$product] | select(type=="string" and length>0)' "$approved")
     stage="$verified/$product.env"
     cp -- "$file" "$stage"
-    hive_split_agent_setting "$stage" OATHWEAVE_ISSUER "$(jq -er '.link.issuer' "$approved")"
-    hive_split_agent_setting "$stage" OATHWEAVE_JWKS_URL "$(jq -er '.link.endpoints.jwks' "$approved")"
-    hive_split_agent_setting "$stage" OATHWEAVE_USERINFO_URL "$(jq -er '.link.endpoints.userinfo' "$approved")"
-    hive_split_agent_setting "$stage" OATHWEAVE_AUDIENCE "$audience"
-    hive_split_agent_setting "$stage" NODE_EXTRA_CA_CERTS /config/authority.pem
+    if [[ "$product" == emberfold ]]; then
+      auxiliary="$config/service.json"
+      hive_split_agent_config_file "$auxiliary" "$workspace" || hive_die 'The restored Emberfold service configuration is missing or unsafe'
+      jq -e --slurpfile approval "$approved" --arg audience "$audience" '
+        select(type=="object") | .oathweave=((.oathweave // {}) + ($approval[0].link |
+          {issuer,audience:$audience,jwks_url:.endpoints.jwks}))
+      ' "$auxiliary" > "$verified/emberfold-service.json"
+      hive_split_agent_setting "$stage" NODE_EXTRA_CA_CERTS /config/authority.pem
+      sources+=("$verified/emberfold-service.json")
+      targets+=("$auxiliary")
+    else
+      hive_split_agent_identity "$stage" "$approved" "$audience"
+    fi
     if [[ "$product" == emberpath ]]; then
       hive_split_agent_setting "$stage" EMBERPATH_IAM_BRIDGE off
       hive_split_agent_setting "$stage" HIVE_ROUTER_AUTH_MODE os
@@ -65,6 +72,17 @@ hive_split_configure_agents() (
     elif [[ "$product" == hiveskills ]]; then
       hive_split_agent_setting "$stage" HIVE_SKILLS_EXECUTOR_MODE pull
       hive_split_agent_setting "$stage" HIVE_SKILLS_PUBLIC_URL "$origin/api/hiveskills"
+    elif [[ "$product" == chattermost ]]; then
+      hive_split_agent_chat_origins "$stage" "$origin"
+      if [[ $(hive_env_get "$stage" CHATTERMOST_ENV_FILE) == /config/runtime.env ]]; then
+        auxiliary="$config/runtime.env"
+        hive_split_agent_config_file "$auxiliary" "$workspace" || hive_die 'The restored ChatterMost runtime environment is missing or unsafe'
+        cp -- "$auxiliary" "$verified/chattermost-runtime.env"
+        hive_split_agent_identity "$verified/chattermost-runtime.env" "$approved" "$audience"
+        hive_split_agent_chat_origins "$verified/chattermost-runtime.env" "$origin"
+        sources+=("$verified/chattermost-runtime.env")
+        targets+=("$auxiliary")
+      fi
     fi
     python3 "$HIVE_ROOT/scripts/suite/split-archive.py" extend-authority "$verified/ops-ca.pem" "$ca" > "$verified/$product.ca"
     products+=("$product")
@@ -72,18 +90,44 @@ hive_split_configure_agents() (
     targets+=("$file" "$ca")
   done
 
-  local index next mode
+  local index next mode target
   for index in "${!targets[@]}"; do
-    next=$(mktemp "$(dirname -- "${targets[$index]}")/.hive-linked.XXXXXX")
+    target=${targets[$index]}
+    next=$(mktemp "$(dirname -- "$target")/.hive-linked.XXXXXX")
     mode=600
-    [[ "${targets[$index]}" == */authority.pem ]] && mode=644
-    if ! install -m "$mode" -- "${sources[$index]}" "$next" || ! mv -T -- "$next" "${targets[$index]}"; then
-      [[ ! -f "$next" ]] || unlink "$next"
-      hive_die 'Could not install the approved link settings into the rehearsal copy'
+    [[ "$target" == */authority.pem ]] && mode=644
+    if install -m "$mode" -- "${sources[$index]}" "$next" &&
+       { [[ ! -e "$target" || "$(stat -c '%u:%g' "$target")" == "$(stat -c '%u:%g' "$next")" ]] ||
+         chown --reference="$target" -- "$next"; } &&
+       mv -T -- "$next" "$target"; then
+      continue
     fi
+    [[ ! -f "$next" ]] || unlink "$next"
+    hive_die 'Could not install the approved link settings into the rehearsal copy'
   done
   jq -n --args '{stage:"agent-products-configured",products:$ARGS.positional}' "${products[@]}"
 )
+
+hive_split_agent_config_file() {
+  local file=$1 workspace=$2
+  [[ "$file" == "$workspace/agents/config/"* && -f "$file" && ! -L "$file" && "$file" == "$(realpath -e -- "$file")" ]] &&
+    (( (8#$(stat -c %a "$file") & 077)==0 ))
+}
+
+hive_split_agent_identity() {
+  local file=$1 approved=$2 audience=$3
+  hive_split_agent_setting "$file" OATHWEAVE_ISSUER "$(jq -er '.link.issuer' "$approved")"
+  hive_split_agent_setting "$file" OATHWEAVE_JWKS_URL "$(jq -er '.link.endpoints.jwks' "$approved")"
+  hive_split_agent_setting "$file" OATHWEAVE_USERINFO_URL "$(jq -er '.link.endpoints.userinfo' "$approved")"
+  hive_split_agent_setting "$file" OATHWEAVE_AUDIENCE "$audience"
+  hive_split_agent_setting "$file" NODE_EXTRA_CA_CERTS /config/authority.pem
+}
+
+hive_split_agent_chat_origins() {
+  local file=$1 origin=$2
+  hive_split_agent_setting "$file" SERVER_URL "$origin"
+  hive_split_agent_setting "$file" OATHWEAVE_BROWSER_ORIGINS_JSON "$(jq -nc --arg origin "$origin" '[$origin]')"
+}
 
 hive_split_agent_setting() {
   local file=$1 setting=$2 value=$3
