@@ -6,19 +6,24 @@ import { pathToFileURL } from 'node:url';
 import { readFileSync } from 'node:fs';
 
 const HELD = ['reserved', 'running', 'unknown'];
-const PARTICIPANTS = ['agent', 'api', 'dashboard', 'scheduler'];
+const ARDENT_PARTICIPANTS = ['agent', 'api', 'dashboard'];
+const PARTICIPANTS = [...ARDENT_PARTICIPANTS, 'scheduler'];
 const UUID = /^[a-f0-9]{8}-[a-f0-9]{4}-[1-8][a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/i;
+const SERVER_ID = /^[a-z][a-z0-9-]{0,47}$/;
 const COVERAGE = 'control-api-node-reservations';
 
 function fail(code) { const error = new Error(code); error.code = code; throw error; }
 export function backupRequest(value) {
   if (!value || typeof value !== 'object' || Array.isArray(value)
-    || Object.keys(value).sort().join(',') !== 'action,nodeFqdn,nodeId,session'
+    || Object.keys(value).some(key => !['action', 'agentServerId', 'nodeFqdn', 'nodeId', 'session'].includes(key))
     || !['reserve', 'verify', 'release'].includes(value.action)
     || typeof value.nodeId !== 'string' || !/^[A-Za-z0-9_-]{1,128}$/.test(value.nodeId)
     || typeof value.nodeFqdn !== 'string' || value.nodeFqdn.length > 253
     || !/^[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?$/.test(value.nodeFqdn)
-    || typeof value.session !== 'string' || !UUID.test(value.session)) fail('NATIVE_BACKUP_REQUEST_INVALID');
+    || typeof value.session !== 'string' || !UUID.test(value.session)
+    || (Object.hasOwn(value, 'agentServerId') && (typeof value.agentServerId !== 'string'
+      || !SERVER_ID.test(value.agentServerId) || value.agentServerId.includes('--') || value.agentServerId.endsWith('-'))))
+    fail('NATIVE_BACKUP_REQUEST_INVALID');
   return value;
 }
 
@@ -84,6 +89,37 @@ export async function readUpgradeRuns(redis) {
   return runs;
 }
 
+async function verifyEnrollment(input, deps, tx, node, row) {
+  let names = PARTICIPANTS;
+  if (input.agentServerId) {
+    if (!deps.opsInstallation || node.agentServerId !== input.agentServerId) fail('NATIVE_BACKUP_AGENT_SERVER_UNVERIFIED');
+    const server = await tx.agentServer.findUnique({ where: { id: input.agentServerId }, select: { id: true, status: true } });
+    if (server?.id !== input.agentServerId || server.status !== 'active') fail('NATIVE_BACKUP_AGENT_SERVER_UNVERIFIED');
+    if (row?.state === 'draining') names = ARDENT_PARTICIPANTS;
+  }
+  if (names === ARDENT_PARTICIPANTS) await deps.assertArdentScope(tx, input.nodeId, input.nodeFqdn);
+  else await deps.assertEnrollmentComplete(tx, input.nodeId, input.nodeFqdn);
+  if (!row || !Number.isSafeInteger(row.epoch) || row.epoch <= 0 || !UUID.test(row.barrierId ?? ''))
+    fail('NATIVE_BACKUP_ENROLLMENT_UNVERIFIED');
+  const participants = await tx.resourceDrainParticipant.findMany({ where: { nodeId: input.nodeId } });
+  const required = names === ARDENT_PARTICIPANTS ? participants.filter(participant => participant.participant !== 'scheduler') : participants;
+  if (required.length !== names.length || !names.every(name => required.some(participant =>
+    participant.participant === name && participant.status === 'verified' && participant.epoch === row.epoch
+    && participant.barrierId === row.barrierId && /^[a-f0-9]{64}$/.test(participant.evidenceSha256 ?? '')
+    && participant.verifiedAt instanceof Date && Number.isFinite(participant.verifiedAt.getTime()))))
+    fail('NATIVE_BACKUP_ENROLLMENT_UNVERIFIED');
+}
+
+async function verifyLinkedTargetBeforeReserve(input, deps) {
+  return deps.db.$transaction(async tx => {
+    await deps.fence.lockSharedAdmission(tx);
+    await deps.lockResourceNode(tx, input.nodeId);
+    const { node, row } = await deps.resourceNodeIdentity(tx, input.nodeId);
+    if (node.id !== input.nodeId || node.hostname !== input.nodeFqdn) fail('NATIVE_BACKUP_TARGET_INVALID');
+    await verifyEnrollment(input, deps, tx, node, row);
+  }, { timeout: 20_000, maxWait: 5000 });
+}
+
 async function verify(input, deps, requireEnrollment, requireFresh) {
   ownFence(await deps.fence.inspectNodeAdmission(input.nodeId), input);
   return deps.db.$transaction(async tx => {
@@ -105,17 +141,7 @@ async function verify(input, deps, requireEnrollment, requireFresh) {
     ]);
     if (counts.some(count => !Number.isSafeInteger(count) || count < 0)) fail('NATIVE_BACKUP_WORK_UNVERIFIED');
     if (counts.some(count => count !== 0)) fail('NATIVE_BACKUP_WORK_UNSETTLED');
-    if (requireEnrollment) {
-      await deps.assertEnrollmentComplete(tx, input.nodeId, input.nodeFqdn);
-      if (!row || !Number.isSafeInteger(row.epoch) || row.epoch <= 0 || !UUID.test(row.barrierId ?? ''))
-        fail('NATIVE_BACKUP_ENROLLMENT_UNVERIFIED');
-      const participants = await tx.resourceDrainParticipant.findMany({ where: { nodeId: input.nodeId } });
-      if (participants.length !== PARTICIPANTS.length || !PARTICIPANTS.every(name => participants.some(participant =>
-        participant.participant === name && participant.status === 'verified' && participant.epoch === row.epoch
-        && participant.barrierId === row.barrierId && /^[a-f0-9]{64}$/.test(participant.evidenceSha256 ?? '')
-        && participant.verifiedAt instanceof Date && Number.isFinite(participant.verifiedAt.getTime()))))
-        fail('NATIVE_BACKUP_ENROLLMENT_UNVERIFIED');
-    }
+    if (requireEnrollment) await verifyEnrollment(input, deps, tx, node, row);
     const agent = await tx.agent.findUnique({ where: { nodeId: input.nodeId }, select: { status: true } });
     assertUpgradeQuiet(node, agent, await deps.readUpgradeRuns());
   }, { timeout: 20_000, maxWait: 5000 });
@@ -128,6 +154,9 @@ export async function coordinateNativeBackup(value, deps) {
     if (input.action === 'reserve') {
       const prior = await deps.fence.inspectNodeAdmission(input.nodeId);
       if (prior.closed) { ownFence(prior, input); requireFresh = false; }
+      // Check linked authority before creating a hold, then check again under
+      // the live fence in verify. Preserve an existing reservation on uncertainty.
+      if (input.agentServerId) await verifyLinkedTargetBeforeReserve(input, deps);
       ownFence(await deps.fence.closeNodeAdmission(input.nodeId, input.nodeFqdn, input.session), input);
     }
     await verify(input, deps, input.action !== 'release', requireFresh);
@@ -169,6 +198,8 @@ export async function installedDependencies() {
   redis.on('error', () => {}); // Errors are returned as bounded coordinator codes, never connection details.
   return { db: database.getDb(), fence, lockResourceNode: locks.lockResourceNode, resourceNodeIdentity: locks.resourceNodeIdentity,
     assertEnrollmentComplete: enrollment.assertEnrollmentComplete, hasFreshOnlineHealth: health.hasFreshOnlineHealth,
+    opsInstallation: process.env.MAGNUS_INSTALLATION_KIND === 'ops',
+    assertArdentScope: async (...args) => (await load('services/ardent-scope-enrollment')).assertArdentScope(...args),
     readUpgradeRuns: async () => {
       let timer;
       try { return await Promise.race([readUpgradeRuns(redis), new Promise((_, reject) => {
