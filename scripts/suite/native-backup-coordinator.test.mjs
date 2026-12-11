@@ -7,6 +7,7 @@ import { assertUpgradeQuiet, backupRequest, coordinateNativeBackup, readUpgradeR
 const session = '11111111-1111-4111-8111-111111111111';
 const barrier = '22222222-2222-4222-8222-222222222222';
 const request = action => ({ action, nodeId: 'node-a', nodeFqdn: 'node.example.com', session });
+const linkedRequest = action => ({ ...request(action), agentServerId: 'fixture-agents' });
 const metadata = () => JSON.stringify({ agentSelfUpgrade: { protocol: 1, enabled: true, layout: 'versioned', upgrade: { state: 'idle' } } });
 
 function fixture() {
@@ -25,6 +26,7 @@ function fixture() {
     commandResourceLease: count('commands'), resourceParticipantWork: count('participants'), managedCronOccurrence: count('cron'),
     sharedResourceLease: count('shared'), ardentAgentOperation: count('operations'),
     resourceDrainParticipant: { findMany: async () => state.participants }, agent: { findUnique: async () => state.agent },
+    agentServer: { findUnique: async ({ where }) => state.agentServer?.id === where.id ? state.agentServer : null },
   };
   const db = { admissionFence: { count: async () => Number(!!state.fence) + state.extraFences },
     $transaction: async callback => {
@@ -60,6 +62,10 @@ function fixture() {
       events.push('enrollment');
       assert.equal(state.enrollment.state, 'enrolled'); assert.equal(state.enrollment.nodeFqdn, state.node.hostname);
     },
+    assertArdentScope: async (_tx, nodeId, nodeFqdn) => {
+      events.push('ardent-scope');
+      assert.deepEqual(state.scope, { nodeId, nodeFqdn, epoch: state.enrollment.epoch, barrierId: state.enrollment.barrierId });
+    },
     readUpgradeRuns: async () => { events.push('upgrade-read'); return state.runs; },
     now: () => new Date('2026-01-01T00:00:00.000Z') };
   return { state, events, calls, deps,
@@ -69,6 +75,71 @@ function fixture() {
       state.counts[kind]++; events.push('admit');
     }) };
 }
+
+function linkedFixture() {
+  const value = fixture();
+  value.deps.opsInstallation = true;
+  value.state.node.agentServerId = 'fixture-agents';
+  value.state.agentServer = { id: 'fixture-agents', status: 'active' };
+  value.state.enrollment.state = 'draining';
+  value.state.participants.pop();
+  value.state.scope = { nodeId: 'node-a', nodeFqdn: 'node.example.com', epoch: 1, barrierId: barrier };
+  return value;
+}
+
+test('reserves and verifies the exact owned Agent node with active Ardent scope and the three verified participants', async () => {
+  const f = linkedFixture();
+  const result = await coordinateNativeBackup(linkedRequest('reserve'), f.deps);
+  assert.equal(result.agentServerId, 'fixture-agents');
+  assert.equal(result.closed, true);
+  assert.equal(f.events.filter(value => value === 'ardent-scope').length, 2);
+  assert.equal(f.events.includes('enrollment'), false);
+  assert.equal((await coordinateNativeBackup(linkedRequest('verify'), f.deps)).verified, true);
+  assert.equal((await coordinateNativeBackup(linkedRequest('release'), f.deps)).closed, false);
+  assert.equal(f.state.fence, null);
+});
+
+test('refuses an inactive or foreign Agent link and unproven Ardent scope before closing admission', async () => {
+  for (const edit of [
+    f => { f.deps.opsInstallation = false; },
+    f => { f.state.node.agentServerId = 'other-agents'; },
+    f => { f.state.agentServer.status = 'left'; },
+    f => { f.state.scope = null; },
+    f => { f.state.scope.epoch++; },
+    f => { f.state.participants[0].epoch++; },
+    f => { f.state.participants.pop(); },
+  ]) {
+    const f = linkedFixture(); edit(f);
+    await assert.rejects(coordinateNativeBackup(linkedRequest('reserve'), f.deps), { held: 'no' });
+    assert.equal(f.state.fence, null);
+    assert.equal(f.events.includes('close'), false);
+  }
+  for (const agentServerId of ['', 'other--agents', 'Other', null]) {
+    assert.throws(() => backupRequest({ ...request('reserve'), agentServerId }), { code: 'NATIVE_BACKUP_REQUEST_INVALID' });
+  }
+});
+
+test('rechecks the linked scope and work under its exact hold while preserving the owning release action', async () => {
+  const f = linkedFixture();
+  await coordinateNativeBackup(linkedRequest('reserve'), f.deps);
+  f.state.counts.cron = 1;
+  await assert.rejects(coordinateNativeBackup(linkedRequest('verify'), f.deps), { code: 'NATIVE_BACKUP_WORK_UNSETTLED', held: 'yes' });
+  f.state.counts.cron = 0;
+  f.state.agentServer.status = 'left';
+  await assert.rejects(coordinateNativeBackup(linkedRequest('verify'), f.deps), { code: 'NATIVE_BACKUP_AGENT_SERVER_UNVERIFIED', held: 'yes' });
+  assert.equal((await coordinateNativeBackup(linkedRequest('release'), f.deps)).closed, false);
+});
+
+test('a fully enrolled linked node still needs the scheduler receipt', async () => {
+  const f = linkedFixture();
+  f.state.enrollment.state = 'enrolled';
+  await assert.rejects(coordinateNativeBackup(linkedRequest('reserve'), f.deps),
+    { code: 'NATIVE_BACKUP_ENROLLMENT_UNVERIFIED', held: 'no' });
+  f.state.participants.push({ ...f.state.participants[0], participant: 'scheduler' });
+  assert.equal((await coordinateNativeBackup(linkedRequest('reserve'), f.deps)).closed, true);
+  assert.equal(f.events.includes('ardent-scope'), false);
+  assert.equal((await coordinateNativeBackup(linkedRequest('release'), f.deps)).closed, false);
+});
 
 test('reserves exact node/session before reading authoritative work, then verifies and releases', async () => {
   const f = fixture();
