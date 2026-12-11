@@ -45,7 +45,7 @@ die() { printf 'release-upgrade-roundtrip: %s\n' "$*" >&2; exit 1; }
 [[ "$profile" == core || "$profile" == full || "$profile" == embermend ]] || die '--profile is core, full or embermend'
 [[ -n "$output" && ! -e "$output" ]] || die 'Choose a new --output directory; existing evidence is never overwritten'
 [[ $(id -u) != 0 ]] || die 'Run as an unprivileged account with Docker access'
-for tool in docker jq openssl git; do command -v "$tool" >/dev/null || die "$tool is required"; done
+for tool in docker jq openssl git curl; do command -v "$tool" >/dev/null || die "$tool is required"; done
 mkdir -p -- "$output"; output=$(realpath -e -- "$output")
 id="rt-$(openssl rand -hex 3)"
 log="$output/steps.log"
@@ -125,6 +125,11 @@ run "$old" status --release "$from" > /dev/null
 if [[ "$split" == true ]]; then
   ops="$output/ops.json" agents="$output/agents.json"
   workspace="$output/split-rehearsal"
+  identity_keys='/api/oathweave/oauth/jwks'
+  origin="https://$name:$port"
+  console_curl=(curl --fail --silent --show-error --max-time 15 --noproxy '*' --cacert "$output/tls/console.crt")
+  "${console_curl[@]}" --resolve "$name:$port:127.0.0.1" "$origin$identity_keys" |
+    jq -ceS '.keys|select(type=="array" and length>0)|sort_by(.kid)' > "$output/bridge-identity-keys.json"
   agent_port=$(python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1",0)); print(s.getsockname()[1])')
   agent_name="$id-agents.localhost"
   agent_certificate="$output/tls/agents.crt" agent_key="$output/tls/agents.key"
@@ -237,17 +242,26 @@ PY
   jq -e --slurpfile hold "$output/bridge-hold.json" '
     .stage=="stores-verified" and .sourceBridge==$hold[0].sourceBridge and .archiveSHA256==$hold[0].archiveSHA256
   ' "$output/bridge-hold-rehearsal.json" >/dev/null || die 'The final rehearsal differs from the held bridge archive'
-  if jq -e '.components.magnus!=null' "$ops" >/dev/null; then
-    step 'Use the restored Ops Oathweave directory with the scoped Magnus client'
-    (
-      link_compose=(docker compose -f "$held_workspace/ops/compose.rehearsal.json")
-      trap '"${link_compose[@]}" down --timeout 25 >> "$output/ops-link-probe.log" 2>&1 || true' EXIT
-      "${link_compose[@]}" up -d --pull never --wait --wait-timeout 150 oathweave > "$output/ops-link-probe.log" 2>&1
+  step 'Verify the signed Ops ingress and restored identity'
+  (
+    ops_spec="$held_workspace/ops/compose.rehearsal.json"
+    link_compose=(docker compose -f "$ops_spec")
+    trap '"${link_compose[@]}" down --timeout 25 >> "$output/ops-link-probe.log" 2>&1 || true' EXIT
+    "${link_compose[@]}" up -d --pull never --wait --wait-timeout 150 oathweave hivexui ingress > "$output/ops-link-probe.log" 2>&1
+    ingress_id=$("${link_compose[@]}" ps -q ingress)
+    ingress_network="$(jq -er .name "$ops_spec")_default"
+    ingress_ip=$(docker inspect "$ingress_id" | jq -er --arg network "$ingress_network" '.[0].NetworkSettings.Networks[$network].IPAddress|select(length>0)')
+    "${console_curl[@]}" --connect-to "$name:$port:$ingress_ip:8443" "$origin/runtime.json" |
+      jq -ce 'select(.edition=="ops" and .products.oathweave!=null) | {edition}' > "$output/ops-runtime-probe.json"
+    "${console_curl[@]}" --connect-to "$name:$port:$ingress_ip:8443" "$origin$identity_keys" |
+      jq -ceS '.keys|select(type=="array" and length>0)|sort_by(.kid)' > "$output/ops-identity-keys.json"
+    cmp -s "$output/bridge-identity-keys.json" "$output/ops-identity-keys.json" || die 'The restored ingress served different identity signing keys'
+    if jq -e '.components.magnus!=null' "$ops" >/dev/null; then
       "${link_compose[@]}" exec -T oathweave node --input-type=module - \
         < "$ROOT/scripts/suite/ops-split-link-proof.mjs" > "$output/ops-link-probe.json"
-    )
-    jq -e '.directoryAccessible and .scopeVerified' "$output/ops-link-probe.json" >/dev/null || die 'The restored Ops directory probe failed'
-  fi
+      jq -e '.directoryAccessible and .scopeVerified' "$output/ops-link-probe.json" >/dev/null || die 'The restored Ops directory probe failed'
+    fi
+  )
   [[ -z $(docker compose -f "$installation/compose.json" ps --status running -q) ]] || die 'Rehearsal reopened bridge writes'
   "$new/hive.sh" migrate-split prepare-cutover "${split_args[@]}" --workspace "$held_workspace" --yes > "$output/bridge-qualified.json"
   jq -e --slurpfile hold "$output/bridge-hold.json" '

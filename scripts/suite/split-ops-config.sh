@@ -4,7 +4,7 @@ hive_split_configure_ops() (
   set -Eeuo pipefail
   set +x +v
   umask 077
-  local verified=$1 workspace=$2 spec site placements pinned_ca origin endpoint anchor agent_anchor console_cert ca_sha
+  local verified=$1 workspace=$2 spec site placements pinned_ca origin endpoint anchor agent_anchor console_cert ca_sha ingress_caddy
   local product file staged runtime identity policies secrets clients bridge id policy old_policy value audit_file='' audit_owner grants old_grants
   local installation_kind=ops ops_directory_client=magnus-agent-directory ops_audit_client=cindertrace-audit-linked input
   local -a products=() env_files=()
@@ -32,6 +32,10 @@ hive_split_configure_ops() (
   [[ "$pinned_ca" == "$(hive_split_ops_ca "$agent_anchor")" ]] || hive_die 'The Agent and Ops trust anchors differ'
   console_cert=$(jq -er '.services.ingress.volumes[] | select(.target=="/config") | .source' "$spec")/console.crt
   hive_split_ops_file "$site" "$console_cert" || hive_die 'The archived Ops console certificate is unsafe or missing'
+  ingress_caddy="$(dirname -- "$console_cert")/Caddyfile"
+  if [[ -e "$ingress_caddy" || -L "$ingress_caddy" ]]; then
+    hive_split_ops_file "$site" "$ingress_caddy" || hive_die 'The restored Ops ingress template is unsafe'
+  fi
   local hostname=${origin#https://} verify_name=-verify_hostname
   hostname=${hostname%%:*}
   if [[ "$hostname" =~ ^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$ ]]; then verify_name=-verify_ip; fi
@@ -44,6 +48,9 @@ hive_split_configure_ops() (
   source "$HIVE_ROOT/scripts/suite/public-runtime.sh"
   input=$(jq -cn --argjson placements "$placements" '{$placements}')
   staged=$(mktemp -d "$verified/ops-config.XXXXXX")
+  jq '.config' "$verified/ops.json" > "$staged/ops.json"
+  HIVE_CONFIG="$staged/ops.json" hive_ingress_template | base64 -d > "$staged/Caddyfile"
+  [[ -s "$staged/Caddyfile" ]] || hive_die 'The signed Ops ingress template is empty'
   for product in oathweave magnus cindertrace ardentstudio; do
     jq -e --arg name "$product" 'has($name)' <<< "$placements" >/dev/null || continue
     file=$(jq -er --arg name "$product" '.services[$name].env_file|select(length==1)|.[0]' "$spec")
@@ -149,6 +156,7 @@ hive_split_configure_ops() (
   if [[ -n "$audit_file" ]]; then
     hive_split_publish_config "$staged/audit-secret" "$audit_file" 600 "$audit_owner" || hive_die 'Could not publish the linked audit credential'
   fi
+  hive_split_publish_config "$staged/Caddyfile" "$ingress_caddy" 600 || hive_die 'Could not publish the signed Ops ingress template'
   hive_split_publish_config "$staged/runtime.json" "$runtime" 644 || hive_die 'Could not publish the Ops runtime configuration'
   jq -n --args '{stage:"ops-products-configured",products:($ARGS.positional+["hivexui"])}' "${products[@]}"
 )

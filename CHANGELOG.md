@@ -6,6 +6,8 @@ All notable changes to this project are documented in this file. The format is b
 
 ## [Unreleased]
 
+- Restored Ops workspaces prepare the signed Ops ingress alongside the original console certificate
+  and the Ops browser runtime.
 - Split preparation records qualification when the completed rehearsal matches the exact held
   bridge archive and the stopped source files still match that archive.
 - Agent server backup, rehearsal and restore can use the owning Ops installation to fence native

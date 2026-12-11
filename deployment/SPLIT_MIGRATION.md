@@ -44,7 +44,8 @@ sort order.
 
 Configure the Ops copy before rehearsing the migrations. The Ops copy retains the archived console
 origin and existing credentials. This command adds the linked service clients, checks the archived
-console certificate against the Agent's pinned Ops authority, and prepares the Ops browser edition.
+console certificate against the Agent's pinned Ops authority, and prepares the signed Ops ingress
+and browser edition in the private workspace.
 
 ```sh
 ./hive.sh migrate-split configure-ops --config bridge.json --ops-config ops.json \
