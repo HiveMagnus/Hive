@@ -27,6 +27,8 @@ All notable changes to this project are documented in this file. The format is b
     the pinned Ops connection.
   - `hive.sh link sync` publishes the active Agent installation's signed release and current
     container observations to the Ops Registry. The Agent host keeps a private outbox for retries.
+  - The Ops `agent-servers` commands list links, mint join tokens, approve verified fingerprints,
+    suspend, resume and revoke links, and reconcile their records in the local Registry.
   - From suite 4.0.0 the manifest builder writes two manifests from one inputs file: the Ops
     manifest `releases/X.Y.Z.json` and the Agents manifest `releases/agents/X.Y.Z.json`, each with
     `kind`, `link` and `upgrade.minSuiteFrom` and the same controller digest. Both are signed, and

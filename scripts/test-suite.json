@@ -54,6 +54,7 @@
     {"run": ["bash", "scripts/suite/initialize-distributed.test.sh"]},
     {"run": ["bash", "scripts/suite/initialize-migrations.test.sh"]},
     {"run": ["bash", "scripts/suite/initialize-full.test.sh"], "seconds": 275},
+    {"run": ["node", "--test", "scripts/suite/ops-agent-servers.test.mjs"]},
     {"run": ["bash", "scripts/suite/initialize-custom.test.sh"], "seconds": 45},
     {"run": ["bash", "scripts/suite/initialize-embermend.test.sh"]},
     {"run": ["bash", "scripts/suite/native-initialization.test.sh"]},
