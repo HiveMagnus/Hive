@@ -35,6 +35,16 @@ the checks finish.
   --workspace /srv/hive-lab/rehearsal --allow-migrations
 ```
 
+After Ops approves the planned Agent link, update the private copy of the restored Emberpath,
+HiveMem and HiveSkills configuration. Keep the rehearsal services stopped. The command reads the
+Agent server's protected link information and applies the issuer, scoped audiences, product
+origins and trusted CA to the restored files it will use.
+
+```sh
+./hive.sh migrate-split configure-agents --config bridge.json --ops-config ops.json --agents-config agents.json \
+  --workspace /srv/hive-lab/rehearsal --allow-migrations
+```
+
 After stopping the isolated Ops services, compare the restored identity database with its archived
 baseline. The comparison checks account and passkey records, including password hashes and
 passkey public keys. Its output contains counts and release evidence only.

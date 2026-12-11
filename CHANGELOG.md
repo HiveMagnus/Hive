@@ -6,6 +6,8 @@ All notable changes to this project are documented in this file. The format is b
 
 ## [Unreleased]
 
+- `hive.sh migrate-split configure-agents` applies an approved Ops link to the restored Emberpath,
+  HiveMem and HiveSkills configuration in the private rehearsal workspace.
 - Updates the ingress Zstandard dependency to `github.com/klauspost/compress` 1.20.2.
 - Split rehearsal preparation verifies a protected Suite 3 backup against the signed bridge and
   creates private Ops and Agent workspaces from the verified archive. The identity check compares

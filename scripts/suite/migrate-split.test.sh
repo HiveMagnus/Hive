@@ -116,7 +116,8 @@ with sqlite3.connect(sys.argv[1]) as database:
 PY
 printf 'fixture memory\n' > "$restored/data/hivemem/record"
 printf 'fixture identity\n' > "$restored/data/oathweave/record"
-printf 'fixture setting\n' > "$restored/config/hivemem.env"
+printf '# fixture setting\nFIXTURE_VALUE=archive\n' > "$restored/config/hivemem.env"
+printf 'HIVE_ROUTER_AUTH_MODE=iam-oidc\nHIVE_ROUTER_IAM_CLIENT_SECRET=synthetic-bridge-secret\n' >> "$restored/config/emberpath.env"
 jq -n '{schema:1,products:{oathweave:"/api/oathweave"},identity:{issuer:"https://ops.example.com",
   apiPrefix:"/api/oathweave",clients:{oathweave:"hivexui-oathweave"}}}' > "$restored/config/runtime.json"
 printf 'fixture profile\n' > "$restored/native-profiles/profile"
@@ -153,6 +154,11 @@ mkdir "$temporary/bin"
 cat > "$temporary/bin/docker" <<'DOCKER'
 #!/usr/bin/env bash
 set -Eeuo pipefail
+if [[ "$1" == run ]]; then
+  [[ "${*: -3:2}" == 'agent-link describe' ]]
+  cat "$FIXTURE_APPROVED_LINK"
+  exit
+fi
 [[ "$1" == --host && "$2" == unix:///var/run/docker.sock && "$3" == compose && "$4" == -f ]]
 printf '%s\n' "${*:6}" >> "$FIXTURE_DOCKER_LOG"
 case "$6" in up|ps|run|down) ;; *) exit 16;; esac
@@ -171,6 +177,45 @@ rehearse() {
 rehearse | jq -e '.stage=="stores-verified" and .ops.migrations==["oathweave"] and
   .identity.accounts==1 and .identity.passkeys==1 and (.agents.services|index("hivemem")!=null)' >/dev/null
 grep -Fxq 'run --pull never --no-deps --rm -T oathweave migrate --fixture' "$temporary/docker.log"
+linked_root="$temporary/joined-agents"
+linked_workspace="$temporary/linked-rehearsal"
+mkdir -p "$linked_root/config/agent-link"
+jq --arg base "$linked_root" '
+  walk(if type=="string" and startswith("/opt/fixture-agents") then $base + ltrimstr("/opt/fixture-agents") else . end)
+' "$temporary/agents.json" > "$temporary/agents-linked.json"
+"$controller/hive.sh" migrate-split prepare-rehearsal --config "$temporary/bridge.json" --ops-config "$temporary/ops.json" \
+  --agents-config "$temporary/agents-linked.json" --backup-directory "$backup" --workspace "$linked_workspace" --non-interactive --allow-migrations >/dev/null
+openssl req -x509 -newkey ed25519 -nodes -days 1 -subj '/CN=ops.example.com' \
+  -keyout "$temporary/ops-fixture.key" -out "$temporary/ops-fixture.pem" >/dev/null 2>&1
+jq -n --rawfile ca "$temporary/ops-fixture.pem" '{
+  agentOrigin:"https://agents.example.com",opsOrigin:"https://ops.example.com",opsCa:$ca,
+  link:{serverId:"fixture-agents",linkProtocol:1,issuer:"https://ops.example.com/api/oathweave",
+    audiences:{emberpath:"emberpath@fixture-agents",hivemem:"hivemem@fixture-agents",hiveskills:"hiveskills@fixture-agents"},
+    endpoints:{jwks:"https://ops.example.com/api/oathweave/jwks",userinfo:"https://ops.example.com/api/oathweave/userinfo"},
+    clientIds:{browser:"fixture-browser"}}
+}' > "$temporary/approved.json"
+configure_agents() {
+  PATH="$temporary/bin:$PATH" FIXTURE_DOCKER_LOG="$temporary/docker.log" FIXTURE_APPROVED_LINK="$1" \
+    "$controller/hive.sh" migrate-split configure-agents --config "$temporary/bridge.json" --ops-config "$temporary/ops.json" \
+      --agents-config "$temporary/agents-linked.json" --workspace "$linked_workspace" --non-interactive --allow-migrations
+}
+jq '.link.serverId="foreign-agents"' "$temporary/approved.json" > "$temporary/rejected-link.json"
+if configure_agents "$temporary/rejected-link.json" > "$temporary/rejected" 2>&1; then fail 'A foreign link configured restored products'; fi
+grep -Fq 'approved link does not match' "$temporary/rejected" ||
+  { cat "$temporary/rejected" >&2; fail 'The foreign link was refused for another reason'; }
+cmp "$linked_workspace/agents/config/emberpath.env" "$restored/config/emberpath.env"
+configure_agents "$temporary/approved.json" | jq -e '.stage=="agent-products-configured" and
+  .products==["emberpath","hivemem","hiveskills"]' >/dev/null
+source "$ROOT/scripts/suite/env-file-host.sh"
+[[ $(hive_env_get "$linked_workspace/agents/config/emberpath.env" HIVE_ROUTER_AUTH_MODE) == os &&
+   $(hive_env_get "$linked_workspace/agents/config/emberpath.env" EMBERPATH_IAM_BRIDGE) == off &&
+   $(hive_env_get "$linked_workspace/agents/config/hivemem.env" OATHWEAVE_AUDIENCE) == hivemem@fixture-agents &&
+   $(hive_env_get "$linked_workspace/agents/config/hiveskills.env" HIVE_SKILLS_EXECUTOR_MODE) == pull &&
+   $(hive_env_get "$linked_workspace/agents/config/hivemem.env" FIXTURE_VALUE) == archive ]]
+! hive_env_has "$linked_workspace/agents/config/emberpath.env" HIVE_ROUTER_IAM_CLIENT_SECRET
+cmp "$linked_workspace/agents/config/hivemem/authority.pem" "$temporary/ops-fixture.pem"
+configure_agents "$temporary/approved.json" >/dev/null
+cmp "$linked_workspace/agents/config/hivemem/authority.pem" "$temporary/ops-fixture.pem"
 jq '.services.oathweave.ports=["4200:4200"]' "$runtime/ops/compose.rehearsal.json" > "$runtime/ops/modified.json"
 mv -T "$runtime/ops/modified.json" "$runtime/ops/compose.rehearsal.json"
 if rehearse > "$temporary/drift.log" 2>&1; then fail 'The altered rehearsal Compose file was accepted'; fi
