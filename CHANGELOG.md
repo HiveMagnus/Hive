@@ -6,6 +6,8 @@ All notable changes to this project are documented in this file. The format is b
 
 ## [Unreleased]
 
+## [4.0.2] - 2026-12-11
+
 - Support first activation of an approved Agent with independently reviewed recovered product
   stores, without running fresh product initialization.
 

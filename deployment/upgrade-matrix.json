@@ -275,7 +275,7 @@
       "from": "3.21.3",
       "flag": "when",
       "when": "Studio is installed and its data is on the earlier format",
-      "note": "Studio applies schema migrations 13–17. Retain the pre-upgrade backup for rollback. The new Magnus host agent stages Ardent 3.9.0.",
+      "note": "Studio applies schema migrations 13\u201317. Retain the pre-upgrade backup for rollback. The new Magnus host agent stages Ardent 3.9.0.",
       "upgrading": "suite-3220-reviewed-agent-workflows-and-studio-schema-17"
     },
     {
@@ -448,6 +448,14 @@
       "flag": "always",
       "note": "Use the signed split migration and qualify the exact stopped archive. The first published Hive 4 release supports both installation kinds.",
       "upgrading": "suite-401-separate-ops-and-agent-servers"
+    },
+    {
+      "to": "4.0.2",
+      "from": "4.0.1 Ops or 3.25.9",
+      "flag": "when",
+      "when": "splitting from Suite 3.25.9.",
+      "note": "The product pins stay unchanged. First activation with recovered Agent stores uses the reviewed adoption procedure.",
+      "upgrading": "suite-402-activate-reviewed-agent-data"
     }
   ]
 }
