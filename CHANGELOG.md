@@ -6,6 +6,8 @@ All notable changes to this project are documented in this file. The format is b
 
 ## [Unreleased]
 
+## [4.0.3] - 2026-12-11
+
 - During a split, apply the signed service owners to restored Ops and Agent data and configuration
   before promotion, including optional products that the storage rehearsal leaves stopped.
 - Verify legacy split backup and promotion digests across bytewise and installed

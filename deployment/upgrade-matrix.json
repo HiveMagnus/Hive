@@ -456,6 +456,14 @@
       "when": "splitting from Suite 3.25.9.",
       "note": "The product pins stay unchanged. First activation with recovered Agent stores uses the reviewed adoption procedure.",
       "upgrading": "suite-402-activate-reviewed-agent-data"
+    },
+    {
+      "to": "4.0.3",
+      "from": "4.0.2 Ops or 3.25.9",
+      "flag": "when",
+      "when": "splitting from Suite 3.25.9.",
+      "note": "The product pins stay unchanged. Split promotion verifies legacy filename ordering and prepares the selected service owners.",
+      "upgrading": "suite-403-reliable-split-promotion"
     }
   ]
 }
