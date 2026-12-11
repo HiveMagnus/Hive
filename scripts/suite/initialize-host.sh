@@ -34,6 +34,8 @@ skills_executor_oathweave=$(jq -r '.skillsExecutorOathweave==true' <<< "$input")
 distributed=$(jq -r '.bootstrap.productEndpoints!=null' <<< "$input")
 installation_kind=$(jq -r '.kind // "suite"' <<< "$input")
 ops_directory_client=magnus-agent-directory
+ops_audit_client=cindertrace-audit-linked
+if [[ "$installation_kind" == ops ]] && has_component magnus; then magnus_memory=true; fi
 # A Magnus outside this installation (deployment/FULL.md#external-magnus): the console and Studio
 # use it as their Magnus, and Hive writes the entries it needs for the operator to add there.
 external_magnus=$(jq -r '.external.magnus.url // empty' <<< "$input")
@@ -250,6 +252,7 @@ for component in magnus magnus-gateway cindertrace chattermost emberfold emberme
 done
 if [[ "$magnus_memory" == true ]] && has_component magnus; then ensure_secret magnus-hivemem-client; fi
 if [[ "$installation_kind" == ops ]] && has_component magnus; then ensure_secret magnus-agent-directory; fi
+if [[ "$installation_kind" == ops ]] && has_component cindertrace; then ensure_secret cindertrace-audit-linked; fi
 if [[ "$skills_executor_oathweave" == true ]] && has_component oathweave; then ensure_secret hiveskills-magnus-client; fi
 secret() { cat "$state/secrets/$1"; }
 ensure_key() {
@@ -395,10 +398,16 @@ if has_component oathweave; then
     # Whom a selected product may act for through Oathweave token exchange (hive_full_exchange_policies).
     exchange_policies=$(jq -c --argjson wanted "$(hive_full_exchange_policies "$component")" '. + $wanted' <<< "$exchange_policies")
   done
-  if [[ "$installation_kind" == ops ]] && has_component magnus; then
-    clients=$(hive_full_machine_clients "$ops_directory_client")
-    machine_policies=$(jq -c --argjson clients "$clients" '. + ($clients|map_values(.policy))' <<< "$machine_policies")
-    machine_secrets=$(hive_full_machine_secrets "$clients" "$machine_secrets")
+  if [[ "$installation_kind" == ops ]]; then
+    for component in magnus cindertrace; do
+      has_component "$component" || continue
+      if [[ "$component" == magnus ]]; then name=$ops_directory_client; else name=$ops_audit_client; fi
+      clients=$(hive_full_machine_clients "$name")
+      machine_policies=$(jq -c --argjson clients "$clients" '. + ($clients|map_values(.policy))' <<< "$machine_policies")
+      machine_secrets=$(hive_full_machine_secrets "$clients" "$machine_secrets")
+    done
+    linked_grants=$(hive_ops_link_grants)
+    line IAM_LINK_OPS_GRANTS_JSON "$linked_grants"
   fi
   if [[ "$skills_executor_oathweave" == true ]]; then
   # The registry's Magnus executor: tokens on the browser issuer, the one Magnus verifies, with only

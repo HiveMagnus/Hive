@@ -71,6 +71,7 @@ jq --arg original "$temporary/install/" --arg target "$temporary/ops/" --arg ca 
   del(.components.emberpath,.components.hivemem,.components["hivemem-qdrant"],.components.hiveskills,.components.chattermost,
       .components["chattermost-postgres"],.components.emberfold) |
   walk(if type=="string" and startswith($original) then $target+ltrimstr($original) else . end) |
+  .components.ardentstudio={host:"control",envFile:($target+"config/ardentstudio.env"),configDirectory:($target+"config/ardentstudio")} |
   .hosts.control.directory=($target|rtrimstr("/")) | .bootstrap.opsLinkCaFile=$ca
 ' "$temporary/config.json" > "$temporary/ops.json"
 controller_digest=$(source "$ROOT/scripts/suite/controller.sh"; HIVE_ROOT=$ROOT hive_controller_digest)
@@ -105,6 +106,25 @@ directory_credential=$(sed -n 's/^IAM_MACHINE_CLIENT_SECRETS=//p' "$issuer" | jq
 grep -qx 'MAGNUS_INSTALLATION_KIND=ops' "$ops_magnus" &&
   grep -qx 'MAGNUS_AGENT_DIRECTORY_URL=https://oathweave:4200/api/v1' "$ops_magnus" ||
   fail 'Magnus is not using the private verified Ops identity endpoint'
+sed -n 's/^IAM_LINK_OPS_GRANTS_JSON=//p' "$issuer" |
+  jq -e '.["magnus-agent-directory"].hiveskills==["hiveskills:deployments:execute"] and
+    (.["magnus-hivemem"].hivemem|index("hivemem:admin:agents")!=null) and
+    .["ardentstudio-hivemem"].hivemem==["hivemem:workspaces:write","hivemem:memories:write"] and
+    .["cindertrace-audit-linked"].chattermost==["chattermost:audit:read"]' >/dev/null ||
+  fail 'Ops does not project the reviewed linked product scopes'
+ops_studio="$temporary/ops/config/ardentstudio.env"
+grep -qx 'ARDENT_STUDIO_AGENT_DIRECTORY_URL=https://oathweave:4200/api/v1' "$ops_studio" ||
+  fail 'Studio still depends on a local HiveMem component'
+if rg -q '^(MAGNUS_ARDENT_HIVEMEM_URL|ARDENT_STUDIO_HIVEMEM_URL)=' "$ops_magnus" "$ops_studio"; then
+  fail 'Ops product configuration retained a local HiveMem endpoint'
+fi
+cindertrace="$temporary/ops/config/cindertrace.env"
+grep -qx 'SECURITY_COLLECTOR_AUDIT_LINKED_PRODUCTS=hivemem,hiveskills,chattermost,emberfold' "$cindertrace" &&
+  grep -qx 'SECURITY_COLLECTOR_AUDIT_CLIENT_SECRET_FILE=/config/linked-audit-client-secret' "$cindertrace" ||
+  fail 'Cindertrace cannot discover its linked audit sources'
+collector_credential=$(sed -n 's/^IAM_MACHINE_CLIENT_SECRETS=//p' "$issuer" | jq -er '.["cindertrace-audit-linked"]')
+[[ "$collector_credential" == "$(cat "$temporary/ops/config/cindertrace/linked-audit-client-secret")" ]] ||
+  fail 'Cindertrace did not receive its own linked audit client credential'
 if rg -q '^(MAGNUS_INSTALLATION_KIND|IAM_LINK_CA_SHA256)=' "$temporary/install/config/"{magnus,oathweave}.env; then
   fail 'Suite 3 fresh configuration gained Ops link settings'
 fi
