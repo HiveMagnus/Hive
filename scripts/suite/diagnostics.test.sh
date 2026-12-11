@@ -78,6 +78,18 @@ jq -e '.schema==1 and .ok==false and .hosts[0].host=="control" and .hosts[0].pre
   hive_host() { printf 'WARNING: %0150000d\n' 0 >&2; }
   hive_doctor_json > "$temporary/doctor-large.json" || exit 11
   jq -e '.ok==true and (.warnings[0].warning|length)>131072' "$temporary/doctor-large.json" >/dev/null || exit 12
+  jq '.kind="agents" | del(.components.magnus,.components["hive-registry"])' "$HIVE_CONFIG" > "$temporary/agents.json"
+  hive_registry_report() { printf '{"state":"remote","drift":[]}\n'; }
+  if hive_doctor_json > "$temporary/doctor-remote-suite.json"; then exit 13; fi
+  HIVE_CONFIG="$temporary/agents.json"
+  hive_registry_configuration logs
+  hive_registry_configuration support-bundle
+  hive_host() { :; }
+  hive_firewall_doctor() { :; }
+  hive_magnus_ardent_dependencies() { fail 'Agent diagnostics tried to contact a locally deployed Magnus'; }
+  hive_doctor_json > "$temporary/doctor-agents.json"
+  jq -e '.ok==true and .firewall.state=="passed" and .registry.state=="remote" and
+    .agentDependencies=={checked:false,reason:"no Magnus"}' "$temporary/doctor-agents.json" >/dev/null || exit 14
   # Every string of a JSON report is redacted for the bundle, and secret-named string fields whole.
   printf '{"hosts":[{"error":"connect postgres://app:synthetic-db-pass@db.example.com/x failed; Authorization: Bearer synthetic-json-bearer"}],"apiToken":"synthetic-field-token","nested":{"detail":"password: synthetic-colon-pass"},"count":3,"tokenCount":4}' | hive_redact_json > "$temporary/redacted.json"
   ! grep -q 'synthetic-db-pass\|synthetic-json-bearer\|synthetic-field-token\|synthetic-colon-pass' "$temporary/redacted.json" || { cat "$temporary/redacted.json" >&2; exit 9; }

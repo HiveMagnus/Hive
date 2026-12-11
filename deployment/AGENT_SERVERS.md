@@ -25,6 +25,9 @@ To install the native Magnus node, use an Ops-issued node enrollment token bound
 server and the Ops Magnus listener port. The signed Agents manifest pins the package and the
 Agent link pins its Ops trust anchor.
 
+The guided Agent installer offers native enrollment after the products start. Have the Ops
+listener port and bound enrollment token ready.
+
 From the Ops controller, use the registered Magnus node ID and the linked Agent server ID to
 issue the token into a new owner-only file. Deliver it securely to the Agent host operator.
 

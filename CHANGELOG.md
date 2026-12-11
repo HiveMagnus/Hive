@@ -14,9 +14,12 @@ All notable changes to this project are documented in this file. The format is b
   retry can confirm a completed leave when the first response was lost.
 - A fresh Agent server initializes from an approved Ops link. Its products use scoped identities
   and the verified Ops CA. The controller queues a Registry update after the services start.
+- Agent installations support local logs and support bundles. JSON doctor reports the Ops Registry
+  as remote.
 - Ops configures scoped service grants for Magnus, Studio and Cindertrace on approved Agent servers.
 - The guided installer configures either Hive 4 installation kind. Agent setup shows the signed
-  join fingerprint and waits for Ops approval before starting products.
+  join fingerprint and waits for Ops approval before starting products. It offers to enroll the
+  local Magnus host agent using the token bound to the Agent server.
 
 - Documents the planned Hive 4 design, an Ops server with joined Agent servers, in
   [docs/HIVE_V4_ARCHITECTURE.md](docs/HIVE_V4_ARCHITECTURE.md). No behaviour change.
