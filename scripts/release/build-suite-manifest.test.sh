@@ -214,6 +214,17 @@ node "$root/scripts/release/build-suite-manifest.mjs" --version 9.9.9 --inputs "
 jq -e '.components.ardentstudio | .storageFormat=="ardentstudio-schema-17" and
   .readableFormats==[.storageFormat] and .migration=={from:"ardentstudio-v1",command:["migrate","--backup-dir","/data/migration-backups"]}' "$temporary/studio-upgrade.json" >/dev/null
 [[ $(bash "$repository/scripts/release/rollback-crossing.sh" "$temporary/studio.json" "$temporary/studio-upgrade.json") == ardentstudio ]] || { echo 'Studio rollback must restore the pre-migration data' >&2; exit 1; }
+for studio_version in 0.13.2 0.14.0; do
+  jq --arg version "$studio_version" '
+    .products.ardentstudio |= (.version=$version | .image=("ghcr.io/example/ardent-studio:"+$version)) |
+    .products.oathweave.version="2.10.0" | .products.magnus.version="4.5.0"
+  ' "$temporary/studio-inputs.json" > "$temporary/studio-split-inputs.json"
+  node "$root/scripts/release/build-suite-manifest.mjs" --version 9.9.9 --inputs "$temporary/studio-split-inputs.json" \
+    --pinned "$temporary/studio-pinned.json" --output "$temporary/studio-$studio_version.json" >/dev/null
+done
+jq -e '.components.ardentstudio | .storageFormat=="ardentstudio-schema-18" and
+  .readableFormats==[.storageFormat] and .migration=={from:"ardentstudio-schema-17",command:["migrate","--backup-dir","/data/migration-backups"]}' "$temporary/studio-0.14.0.json" >/dev/null
+[[ $(bash "$repository/scripts/release/rollback-crossing.sh" "$temporary/studio-0.13.2.json" "$temporary/studio-0.14.0.json") == ardentstudio ]] || { echo 'Studio schema 18 rollback must restore the pre-migration data' >&2; exit 1; }
 # Explicit hardened datastore selection preserves historical defaults and declares each
 # collation transition. Test input failures before any network or host mutation.
 jq '.datastoreProfile="runtime-2026-11" | .version="3.2.1"' "$temporary/inputs.json" > "$temporary/runtime-inputs.json"

@@ -186,7 +186,11 @@ export function applyStorageRecovery(manifest, recovery) {
 // Releases pinning older product versions keep their original formats byte for byte.
 const PRODUCT_FORMATS = Object.freeze({
   // Studio 0.12.0 adds migrations 13–17. The previous image refuses the migrated database.
-  ardentstudio: Object.freeze([{ since: '0.12.0', storageFormat: 'ardentstudio-schema-17', from: 'ardentstudio-v1' }]),
+  ardentstudio: Object.freeze([
+    { since: '0.12.0', storageFormat: 'ardentstudio-schema-17', from: 'ardentstudio-v1' },
+    // Studio 0.14.0 records the linked HiveMem server on projects and retirements.
+    { since: '0.14.0', storageFormat: 'ardentstudio-schema-18', from: 'ardentstudio-schema-17' },
+  ]),
   // Emberpath 2.6.0's managed-format-3 adds the nullable execution columns and indexes of Trace;
   // it migrates from managed-format-2, so an installation still on emberpath-v1 (a release before
   // 3.4.0) upgrades through a release that pins Emberpath 2.2.0 to 2.5.x first.
