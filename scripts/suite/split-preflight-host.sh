@@ -45,11 +45,14 @@ minimum=$(jq -er .splitPreflight.minimumFreeMiB <<< "$input")
 for file in installation.json receipt.json compose.json; do
   canonical_file "$bridge/$file" || refuse 'The bridge ownership, release receipt and active Compose definition must be present'
 done
-jq -e --slurpfile owner "$bridge/installation.json" --slurpfile release "$bridge/receipt.json" --slurpfile compose "$bridge/compose.json" '
-  $owner[0].schema==1 and $owner[0].installation==.installation and $owner[0].host==.host and
-  ($owner[0].uuid|type=="string" and length>0) and $release[0].version==.version and $release[0].digest==.digest and
-  ($compose[0].services|keys)==(.placements|keys)
-' <<< "$input" >/dev/null || refuse 'The active bridge ownership, release or service set differs from the signed plan'
+source_bridge=$(jq -ce --slurpfile owner "$bridge/installation.json" --slurpfile release "$bridge/receipt.json" \
+  --slurpfile compose "$bridge/compose.json" '
+  $owner[0] as $owner | $release[0] as $release |
+  select($owner.schema==1 and $owner.installation==.installation and $owner.host==.host and
+    ($owner.uuid|type=="string" and length>0) and $release.version==.version and $release.digest==.digest and
+    ($release.plan|type=="string" and test("^[a-f0-9]{64}$")) and ($compose[0].services|keys)==(.placements|keys)) |
+  {installationUUID:$owner.uuid,manifestDigest:$release.digest,installedPlanDigest:$release.plan}
+' <<< "$input") || refuse 'The active bridge ownership, release or service set differs from the signed plan'
 if [[ -e "$bridge/transaction.json" || -L "$bridge/transaction.json" ]]; then
   canonical_file "$bridge/transaction.json" && jq -e '.phase|IN("complete","aborted")' "$bridge/transaction.json" >/dev/null ||
     refuse 'The bridge has another transaction requiring completion or recovery'
@@ -118,4 +121,5 @@ while IFS= read -r port; do
   ' <<< "$published" >/dev/null; then refuse "Agent TCP port $port conflicts with a published container port"; fi
 done < <(jq -r '.splitPreflight.console|.httpsPort,.nativeListeners[].port' <<< "$input")
 
-jq -c '{schema:1,stage:"preflight-passed",bridge:{installation,version,digest},agents:{installation:.splitPreflight.installation,origin:.splitPreflight.origin}}' <<< "$input"
+jq -c --argjson source "$source_bridge" '{schema:1,stage:"preflight-passed",bridge:{installation,version,digest},
+  sourceBridge:$source,agents:{installation:.splitPreflight.installation,origin:.splitPreflight.origin}}' <<< "$input"

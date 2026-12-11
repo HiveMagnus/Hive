@@ -23,7 +23,7 @@
 # --to-checkout runs TO from that checkout (a release candidate whose releases/TO.json is signed but
 # not yet tagged) instead of the tag; the release workflow never uses it.
 # A Suite 3 to Ops pair takes a stopped backup of the core or full bridge profile, rehearses
-# the target core stores with both signed manifests, and checks recovery in the original controller.
+# the target core stores with both signed manifests, and restores the bridge with its own controller.
 set -Eeuo pipefail
 umask 077
 ROOT=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd)
@@ -159,15 +159,59 @@ if [[ "$split" == true ]]; then
   "$new/hive.sh" migrate-split prepare-rehearsal "${split_args[@]}" \
     --backup-directory "$installation/backups/before-split" --workspace "$workspace" > "$output/split-prepared.json"
   jq -e --slurpfile preflight "$output/split-preflight.json" \
-    '.planDigests==($preflight[0].planDigests|del(.bridge))' "$output/split-prepared.json" >/dev/null ||
-    die 'The restored copy differs from the preflight target plans'
+    '.sourceBridge==$preflight[0].sourceBridge and .planDigests==($preflight[0].planDigests|del(.bridge))' "$output/split-prepared.json" >/dev/null ||
+    die 'The restored copy differs from the preflight bridge or target plans'
   for site in ops agents; do
     docker compose -f "$workspace/$site/compose.rehearsal.json" pull
   done
   step 'Run signed migrations and verify the restored stores and identity records'
   "$new/hive.sh" migrate-split rehearse "${split_args[@]}" --workspace "$workspace" \
     > "$output/split-storage-rehearsal.json"
+  jq -e --slurpfile prepared "$output/split-prepared.json" '
+    .stage=="stores-verified" and .sourceBridge==$prepared[0].sourceBridge and .archiveSHA256==$prepared[0].archiveSHA256
+  ' "$output/split-storage-rehearsal.json" >/dev/null || die 'The storage rehearsal differs from the prepared bridge archive'
   run "$old" rehearse --release "$from" --archive before-split --yes
+  step 'Restore the stopped archive with the original bridge controller'
+  restore_args=(--archive before-split --release "$from" --config "$config" --non-interactive --yes)
+  HIVE_SETUP_LOCAL=no "$old/hive.sh" restore "${restore_args[@]}" --prepare-reconciliation \
+    > "$output/bridge-restore-preview.out" 2> "$output/bridge-restore-preview.log"
+  archive_sha=$(jq -er .sha256 "$installation/backups/before-split/receipt.json")
+  bridge_uuid=$(jq -er .uuid "$installation/installation.json")
+  # Only this disposable fixture is eligible for automatic reconciliation. No client writes
+  # reach it, and the acknowledgement names its exact stopped data and reviewed archive.
+  python3 - "$output/bridge-restore-preview.out" "$output/bridge-reconciliation.json" "$archive_sha" "$bridge_uuid" <<'PY'
+import json
+from pathlib import Path
+import re
+import sys
+
+preview, reconciliation, archive, uuid = sys.argv[1:]
+text = Path(preview).read_text()
+matched = []
+for line in re.finditer(r"(?m)^\{", text):
+    try:
+        value, _ = json.JSONDecoder().raw_decode(text[line.start():])
+    except ValueError:
+        continue
+    host = value.get("hosts", {}).get("control", {})
+    data_digest = host.get("currentDataSHA256")
+    if (host.get("installationUUID") == uuid and host.get("archiveSHA256") == archive
+            and host.get("subsequentWritesReconciled") is False
+            and isinstance(data_digest, str) and re.fullmatch(r"[a-f0-9]{64}", data_digest)):
+        matched.append(value)
+if len(matched) != 1:
+    sys.exit("Restore preview did not provide one exact bridge reconciliation")
+matched[0]["hosts"]["control"]["subsequentWritesReconciled"] = True
+Path(reconciliation).write_text(json.dumps(matched[0]) + "\n")
+PY
+  run "$old" restore --release "$from" --archive before-split --reconciliation "$output/bridge-reconciliation.json" --yes
+  jq -e '.phase=="complete" and .operation=="restore"' "$installation/transaction.json" >/dev/null ||
+    die 'The original bridge restore did not close its transaction'
+  docker compose -f "$installation/compose.json" ps --format json |
+    jq -es --slurpfile compose "$installation/compose.json" --arg archive "$archive_sha" '
+      flatten | select((map(.Service)|sort)==($compose[0].services|keys) and all(.[];.State=="running" and .Health=="healthy")) |
+      {stage:"bridge-restored",archiveSHA256:$archive,healthyServices:length}
+    ' > "$output/bridge-restore.json" || die 'The original bridge services did not all recover'
   run "$old" doctor --release "$from"
   exit 0
 fi

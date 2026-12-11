@@ -23,7 +23,7 @@ hive_split_rehearse_stores() (
   receipt=$(mktemp "$workspace/.storage-rehearsal.XXXXXX")
   jq -n --slurpfile ops "$verified/ops.result" --slurpfile agents "$verified/agents.result" \
     --slurpfile identity "$verified/identity.json" --slurpfile prepared "$verified/prepared.json" '
-    {schema:1,stage:"stores-verified",isolated:true,archiveSHA256:$prepared[0].archiveSHA256,
+    {schema:1,stage:"stores-verified",isolated:true,archiveSHA256:$prepared[0].archiveSHA256,sourceBridge:$prepared[0].sourceBridge,
       ops:$ops[0],agents:$agents[0],identity:$identity[0]}
   ' > "$receipt"
   mv -T -- "$receipt" "$workspace/storage-rehearsal.json"

@@ -121,7 +121,9 @@ jq --arg cert "$agent_certificate" --arg key "$agent_key" --arg ca "$ops_certifi
   .ops.caFile=$ca
 ' "$temporary/agents-live.json" > "$temporary/agents-cutover.json"
 jq -n '{schema:1,installation:"fixture-ops",host:"control",uuid:"fixture-uuid"}' > "$live/installation.json"
-jq -n --arg digest "$(jq -r '.bridge.manifestDigest' "$temporary/plan.json")" '{version:"3.90.0",$digest}' > "$live/receipt.json"
+installed_bridge_plan=$(printf 'a%.0s' {1..64})
+jq -n --arg digest "$(jq -r '.bridge.manifestDigest' "$temporary/plan.json")" --arg plan "$installed_bridge_plan" \
+  '{version:"3.90.0",$digest,$plan}' > "$live/receipt.json"
 jq '{services:(.components|map_values({}))} |
   .services.ingress.ports=[{target:8443,published:"8443",host_ip:"127.0.0.1",protocol:"tcp"}]' \
   "$temporary/bridge-live.json" > "$live/compose.json"
@@ -161,7 +163,10 @@ refuse_preflight() {
 }
 bridgePublished='{"8443/tcp":[{"HostIp":"127.0.0.1","HostPort":"8443"}]}'
 noPublished='{}'
-preflight "$temporary/agents-cutover.json" | jq -e '.stage=="preflight-passed" and .bridge.version=="3.90.0"' >/dev/null
+preflight "$temporary/agents-cutover.json" > "$temporary/cutover-preflight.json"
+jq -e --arg plan "$installed_bridge_plan" '.stage=="preflight-passed" and .bridge.version=="3.90.0" and
+  .sourceBridge=={installationUUID:"fixture-uuid",manifestDigest:.bridge.digest,installedPlanDigest:$plan}' \
+  "$temporary/cutover-preflight.json" >/dev/null
 [[ ! -e "$destination" && ! -e "$live/controller.lock" ]] || fail 'Preflight mutated the host'
 fixtureListener=192.0.2.8 preflight "$temporary/agents-cutover.json" >/dev/null
 fixtureListener=0.0.0.0 refuse_preflight "$temporary/agents-cutover.json" 'conflicts with a host listener'
@@ -175,6 +180,8 @@ refuse_preflight "$temporary/agents-cutover.json" 'installed bridge Compose list
 cp "$temporary/verified-live-compose.json" "$live/compose.json"
 cp "$live/receipt.json" "$temporary/verified-live-receipt.json"
 jq '.digest="fixture-wrong-release"' "$temporary/verified-live-receipt.json" > "$live/receipt.json"
+refuse_preflight "$temporary/agents-cutover.json" 'active bridge ownership, release or service set differs'
+jq 'del(.plan)' "$temporary/verified-live-receipt.json" > "$live/receipt.json"
 refuse_preflight "$temporary/agents-cutover.json" 'active bridge ownership, release or service set differs'
 cp "$temporary/verified-live-receipt.json" "$live/receipt.json"
 jq --arg ca "$agent_certificate" '.ops.caFile=$ca' "$temporary/agents-cutover.json" > "$temporary/agents-wrong-ca.json"
@@ -222,8 +229,7 @@ jq -n '{schema:1,products:{oathweave:"/api/oathweave"},identity:{issuer:"https:/
   apiPrefix:"/api/oathweave",clients:{oathweave:"hivexui-oathweave"}}}' > "$restored/config/runtime.json"
 printf 'fixture profile\n' > "$restored/native-profiles/profile"
 jq '{services:(.components|map_values({}))}' "$temporary/bridge.json" > "$restored/compose.json"
-jq -n --arg digest "$(jq -r '.bridge.manifestDigest' "$temporary/plan.json")" \
-  '{version:"3.90.0",$digest}' > "$restored/receipt.json"
+cp "$temporary/verified-live-receipt.json" "$restored/receipt.json"
 jq -n '{schema:1,installation:"fixture-ops",host:"control",uuid:"fixture-uuid"}' > "$restored/installation.json"
 test_tree_digest() { (cd "$1" && find . -type f -print0 | sort -z | xargs -0 -r sha256sum --zero) | sha256sum | cut -d ' ' -f1; }
 write_fixture_backup() {
@@ -246,7 +252,9 @@ if prepare "$temporary/online-rehearsal" > "$temporary/online-refusal" 2>&1; the
 grep -Fq 'requires a stopped bridge backup' "$temporary/online-refusal"
 [[ ! -e "$temporary/online-rehearsal" ]] || fail 'Refusing an online backup created a rehearsal workspace'
 mv -T "$backup/stopped.json" "$backup/receipt.json"
-prepare "$work" | jq -e '.stage=="prepared" and .productsStarted==false and .placements.hivemem=="transfer-to-agents" and
+prepare "$work" | jq -e --slurpfile preflight "$temporary/cutover-preflight.json" '
+  .stage=="prepared" and .productsStarted==false and .placements.hivemem=="transfer-to-agents" and
+  .sourceBridge==$preflight[0].sourceBridge and
   .oathweaveBaseline.accounts==1 and .oathweaveBaseline.passkeys==1 and
   (.oathweaveBaseline.identitySHA256|test("^[a-f0-9]{64}$"))' >/dev/null
 ! grep -Eq 'alice@example\.com|synthetic-hash|synthetic-key' "$work/prepared.json"
@@ -255,6 +263,21 @@ verify_identity() {
     --agents-config "$temporary/agents.json" --workspace "$work" --non-interactive
 }
 verify_identity | jq -e '.stage=="identity-verified" and .accounts==1 and .passkeys==1' >/dev/null
+cp "$work/bridge-records/receipt.json" "$temporary/archived-bridge-receipt.json"
+jq '.plan=("b"*64)' "$temporary/archived-bridge-receipt.json" > "$work/bridge-records/receipt.json"
+if verify_identity > "$temporary/bridge-proof-refusal" 2>&1; then fail 'A changed installed bridge plan passed rehearsal verification'; fi
+grep -Fq 'Rehearsal source differs from the prepared bridge receipt' "$temporary/bridge-proof-refusal"
+cp "$temporary/archived-bridge-receipt.json" "$work/bridge-records/receipt.json"
+mv "$work/bridge-records" "$temporary/bridge-records"
+ln -s "$temporary/bridge-records" "$work/bridge-records"
+if verify_identity > "$temporary/bridge-proof-refusal" 2>&1; then fail 'Rehearsal accepted an alias for archived bridge records'; fi
+grep -Fq 'Rehearsal bridge records must be a private workspace directory' "$temporary/bridge-proof-refusal"
+unlink "$work/bridge-records"
+mv "$temporary/bridge-records" "$work/bridge-records"
+cp "$work/prepared.json" "$temporary/bridge-prepared.json"
+jq 'del(.sourceBridge)' "$temporary/bridge-prepared.json" > "$work/prepared.json"
+verify_identity | jq -e '.stage=="identity-verified"' >/dev/null
+cp "$temporary/bridge-prepared.json" "$work/prepared.json"
 runtime="$temporary/isolated-runtime"
 prepare "$runtime" --allow-migrations >/dev/null
 mkdir "$temporary/bin"
