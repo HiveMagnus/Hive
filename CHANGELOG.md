@@ -6,6 +6,8 @@ All notable changes to this project are documented in this file. The format is b
 
 ## [Unreleased]
 
+## [4.0.5] - 2026-12-11
+
 - Update the Registry's recorded storage format when the signed suite changes it for the same
   product image. Record the update in Registry history.
 
