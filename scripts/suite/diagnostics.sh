@@ -45,6 +45,7 @@ hive_doctor_json() {
     registry=$(jq -c '{state,products,drift:(.drift // []),setup:(if .setup then {pending:.setup.pending} else null end)}' <<< "$report")
     case "$state" in
       in-sync) ;;
+      remote) jq -e '.kind=="agents"' "$HIVE_CONFIG" >/dev/null || ok=false;;
       not-active) [[ -z "${HIVE_REGISTRY_ORIGINAL_CONFIG:-}" ]] || ok=false;;
       *) ok=false;;
     esac
@@ -67,7 +68,10 @@ hive_doctor_json() {
 # doctor, a Magnus that does not answer never fails the check.
 hive_agent_dependencies_json() {
   local report error detail
-  if [[ "${HIVE_REGISTRY_STATE:-}" != in-sync ]]; then jq -nc '{checked:false,reason:"the installation is not running in sync with its registry"}'; return; fi
+  if [[ "${HIVE_REGISTRY_STATE:-}" != in-sync && "${HIVE_REGISTRY_STATE:-}" != remote ]]; then
+    jq -nc '{checked:false,reason:"the installation is not running in sync with its registry"}'
+    return
+  fi
   if jq -e '.components.magnus==null and .external.magnus==null' "$HIVE_CONFIG" >/dev/null; then jq -nc '{checked:false,reason:"no Magnus"}'; return; fi
   if jq -e '.components.magnus==null and .components.ardentstudio==null' "$HIVE_CONFIG" >/dev/null; then
     jq -nc '{checked:false,reason:"the external Magnus is read through Ardent Project Studio, which this installation does not run"}'; return

@@ -24,7 +24,7 @@ hive_registry_configuration() {
   if jq -e '.kind=="agents"' "$HIVE_CONFIG" >/dev/null; then
     if hive_registry_placed; then hive_die 'An Agent server uses the Hive Registry on Ops and cannot run a local one'; fi
     case "$command" in
-      plan|join|leave|link|init|status|doctor|tls-refresh|magnus-agent) ;;
+      plan|join|leave|link|init|status|doctor|logs|support-bundle|tls-refresh|magnus-agent) ;;
       install) jq -e '.bootstrap!=null' "$HIVE_CONFIG" >/dev/null || hive_die 'Agent installation needs fresh bootstrap configuration';;
       *) hive_die 'Agent server lifecycle requires the linked controller workflow';;
     esac

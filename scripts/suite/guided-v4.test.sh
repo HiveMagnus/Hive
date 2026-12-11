@@ -76,4 +76,21 @@ hive_agent_link() {
   esac
 }
 hive_guided_agent_join | grep -Fq 'Approve fingerprint sha256:fixture'
-printf 'Passed: separate guided configurations, protected settings, and an approval step before Agent activation.\n'
+source "$HIVE_ROOT/scripts/suite/guided-setup.sh"
+HIVE_GUIDED_SETUP=true HIVE_SETUP_LOCAL=yes
+jq '.agentPackage={name:"@hivemagnus/magnus-agent",version:"4.5.5",integrity:"fixture"}' "$HIVE_MANIFEST" > "$fixture_root/native-agents.json"
+HIVE_MANIFEST="$fixture_root/native-agents.json"
+hive_setup_ask() { [[ "$1" == 'Install the linked Magnus host agent and its Node.js runtime on this Agent server?' ]]; }
+hive_checklist_supported() { return 1; }
+hive_setup_next_steps() { :; }
+bash() {
+  [[ "$1" == "$HIVE_ROOT/hive.sh" && "$2" == magnus-agent && "$3" == install ]]
+  printf '%s\n' "${@:4}" > "$fixture_root/native-invocation"
+}
+hive_setup_finish
+grep -Fxq -- "$HIVE_CONFIG" "$fixture_root/native-invocation"
+grep -Fxq -- "$HIVE_MANIFEST" "$fixture_root/native-invocation"
+grep -A1 -Fx -- --magnus-port "$fixture_root/native-invocation" | grep -Fxq 4000
+grep -Fxq -- --install-node "$fixture_root/native-invocation"
+! grep -Fq -- --enrollment-token-file "$fixture_root/native-invocation"
+printf 'Passed: separate guided configurations, Agent join approval and optional signed native enrollment.\n'
