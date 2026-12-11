@@ -14,6 +14,11 @@ mkdir -p "$controller"/{trust,releases/agents}
 openssl genpkey -algorithm ED25519 -out "$temporary/publisher.key" >/dev/null 2>&1
 openssl pkey -in "$temporary/publisher.key" -pubout -out "$controller/trust/publisher.pub" >/dev/null 2>&1
 digest=$(HIVE_ROOT=$controller hive_controller_digest)
+fixture_uid=$(id -u)
+fixture_gid=$(id -g)
+[[ "$fixture_uid" != 0 ]] || fixture_uid=1000
+[[ "$fixture_gid" != 0 ]] || fixture_gid=1000
+fixture_service_owner="$fixture_uid:$fixture_gid"
 
 jq '
   .installation="fixture-ops" | .origin="https://ops.example.com" | .release="3.90.0" | .profile="custom" |
@@ -40,12 +45,12 @@ jq --arg ca "$temporary/staged-ops-anchor.pem" '
 
 make_release() {
   local config=$1 output=$2
-  jq -nc --slurpfile c "$config" --arg controller "$digest" '
+  jq -nc --slurpfile c "$config" --arg controller "$digest" --arg user "$fixture_service_owner" '
     $c[0] as $c | ($c.components|keys) as $names |
     {schema:1,version:$c.release,controllerSHA256:(if $c.kind then $controller else "b"*64 end),profiles:{core:$names,full:$names},
      components:($names|map({key:.,value:{
        kind:(if .=="hivexui" then "static-ui" elif .=="ingress" then "ingress" elif test("-(qdrant|redis|postgres)$") then "datastore" else "application" end),
-       version:"1.9.0",image:("registry.example.com/"+.+"@sha256:"+("a"*64)),service:{user:"1000:1000",healthcheck:{test:["CMD","true"]}}
+       version:"1.9.0",image:("registry.example.com/"+.+"@sha256:"+("a"*64)),service:{user:$user,healthcheck:{test:["CMD","true"]}}
      }})|from_entries)} +
     (if $c.kind then {kind:$c.kind,link:{protocol:1,accepts:[1],toolImage:("registry.example.com/hive-registry@sha256:"+("a"*64))},
       upgrade:{minSuiteFrom:"3.90.0"}} else {} end)
@@ -311,13 +316,14 @@ DOCKER
 cat > "$temporary/bin/chown" <<'CHOWN'
 #!/usr/bin/env bash
 set -Eeuo pipefail
-[[ "$1" == -hR && "$2" == -- && "$3" == 1000:1000 && -d "$4" ]]
+[[ "$1" == -hR && "$2" == -- && "$3" == "$FIXTURE_SERVICE_OWNER" && -d "$4" ]]
 CHOWN
 chmod 700 "$temporary/bin/docker" "$temporary/bin/chown"
 mkdir "$temporary/linked-bin"
 ln -s "$temporary/bin/docker" "$temporary/linked-bin/docker"
 rehearse() {
-  PATH="$temporary/bin:$PATH" FIXTURE_DOCKER_LOG="$temporary/docker.log" "$controller/hive.sh" migrate-split rehearse \
+  PATH="$temporary/bin:$PATH" FIXTURE_DOCKER_LOG="$temporary/docker.log" FIXTURE_SERVICE_OWNER="$fixture_service_owner" \
+    "$controller/hive.sh" migrate-split rehearse \
     --config "$temporary/bridge.json" --ops-config "$temporary/ops.json" --agents-config "$temporary/agents.json" \
     --workspace "$runtime" --non-interactive --allow-migrations
 }
@@ -437,6 +443,8 @@ jq -e '.["magnus-hivemem"]=="fixture-memory-secret" and .["ardentstudio-hivemem"
 [[ $(hive_env_get "$ops_config/magnus.env" MAGNUS_AGENT_DIRECTORY_CLIENT_SECRET) == "$(jq -er '.["magnus-agent-directory"]' <<< "$ops_secrets")" &&
    $(cat "$ops_config/cindertrace/linked-audit-client-secret") == "$(jq -er '.["cindertrace-audit-linked"]' <<< "$ops_secrets")" &&
    $(stat -c %a "$ops_config/cindertrace/linked-audit-client-secret") == 600 ]]
+audit_owner=$(jq -er '.services.cindertrace.user' "$ops_stage/ops/compose.rehearsal.json")
+[[ $(stat -c '%u:%g' "$ops_config/cindertrace/linked-audit-client-secret") == "$audit_owner" ]]
 jq -e '.edition=="ops" and (has("enrollmentInstallationId")|not) and
   (.products|keys)==["magnus","oathweave"] and .identity.issuer=="https://ops.example.com/api/oathweave"' "$ops_config/runtime.json" >/dev/null
 configured_sum=$(test_tree_digest "$ops_config")
