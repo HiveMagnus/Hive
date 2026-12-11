@@ -77,17 +77,22 @@ original launcher checkout when selecting a new release with `--release latest`.
 installed or upgraded the installation, from any directory (see
 [the hive command](deployment/README.md#the-hive-command)).
 
-For example, release 3.25.9 verifies `releases/3.25.9.json` against `releases/3.25.9.json.sig` with the publisher key
-in `trust/publisher.pub` before installing product resources, and refuses a manifest pinned to a different
-controller. The setup writes a protected installation file that the same commands accept
-unattended. Use the exact version setup reported for repeatable planning and applying
-(the following is an example for 3.25.9):
+Hive 4 has signed manifests for Ops and Agent servers. Choose a kind during fresh installation.
+See [Ops](deployment/OPS.md), [Agent servers](deployment/AGENT_SERVERS.md) and the
+[Suite 3 split migration](deployment/SPLIT_MIGRATION.md).
 
 ```bash
-./hive.sh plan    --config ~/.config/hive/ID/installation.json --release 3.25.9
-./hive.sh install --config ~/.config/hive/ID/installation.json --release 3.25.9 --non-interactive --yes
-./hive.sh status  --config ~/.config/hive/ID/installation.json
-./hive.sh doctor  --config ~/.config/hive/ID/installation.json
+./hive.sh install --kind ops --release 4.0.0
+./hive.sh install --kind agents --release 4.0.0
+```
+
+Each launcher verifies the matching manifest and detached signature with `trust/publisher.pub`.
+The installation saves a protected configuration for later commands. To review a saved Hive 4
+installation, use its configuration and the exact release.
+
+```bash
+./hive.sh plan --config ~/.config/hive/ID/installation.json --release 4.0.0
+./hive.sh doctor --config ~/.config/hive/ID/installation.json --release 4.0.0
 ```
 
 Install and upgrade end with the steps that still need a person, such as the Magnus host agent or

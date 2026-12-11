@@ -434,6 +434,13 @@
       "flag": "no",
       "note": "Patched Node.js minimum for the native Magnus agent and Node 26.15.0 for backup and recovery.",
       "upgrading": "suite-3259-native-node-security-update"
+    },
+    {
+      "to": "4.0.0",
+      "from": "3.25.9",
+      "flag": "always",
+      "note": "Use the signed split migration to retain the Ops identity and move the Agent services. Verify the exact stopped archive, then apply the qualified split.",
+      "upgrading": "suite-400-separate-ops-and-agent-servers"
     }
   ]
 }

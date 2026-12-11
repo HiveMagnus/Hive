@@ -34,13 +34,17 @@ holds its transaction for recovery, as described in
 delete transaction or runtime receipts to force another attempt. See also
 [the upgrade procedure](deployment/QUICKSTART.md#8-upgrade).
 
-## Planning a Hive 4 installation
+## Suite 4.0.0: Separate Ops and Agent servers
 
 With a Hive 4 installation file, run `hive.sh plan --config PATH --non-interactive` from the
 matching verified controller checkout. The plan verifies the signed manifest for that kind.
 Agent server plans use `releases/agents/VERSION.json` and check any configured Ops link protocol
 against the manifest. A suite 3 installation must go through the split migration before it can
 use a Hive 4 manifest.
+
+Start from signed Suite 3.25.9 and allow the storage migrations during the split. With Studio
+installed, the Ops copy upgrades the Studio store from schema 17 to 18. Keep the original
+stopped archive with the signed Suite 3.25.9 controller for rollback.
 
 For a co-located split, run `migrate-split preflight` from the candidate controller with both
 target configurations. After preflight passes, take a stopped backup of the bridge for the split

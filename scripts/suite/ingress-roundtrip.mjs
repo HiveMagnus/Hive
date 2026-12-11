@@ -9,6 +9,7 @@ import { randomBytes } from 'node:crypto';
 import https from 'node:https';
 import { connect } from 'node:http2';
 const caddyImage = process.env.HIVE_INGRESS_TEST_IMAGE || 'hive-ingress:candidate';
+const uiImage = process.env.HIVEXUI_TEST_IMAGE || 'hivexui:candidate';
 const nodeImage =
   'node:24.22.3-slim@sha256:dc26ae92c9fb15cf6b1d63e20f0944b2efe0f115b20e00be48fb23fceb061c54';
 const root = new URL('../..', import.meta.url).pathname;
@@ -141,7 +142,7 @@ gateway.listen(4310,'0.0.0.0');
     '/var/cache/nginx',
     '--tmpfs',
     '/var/run',
-    process.env.HIVEXUI_TEST_IMAGE || 'hivexui:candidate',
+    uiImage,
   );
   const ingress = network + '-edge';
   containers.push(ingress);
@@ -286,7 +287,9 @@ gateway.listen(4310,'0.0.0.0');
   // The ingress answers before its upstream containers do; wait for the console itself.
   let console_ = await request('/');
   for (let attempt = 0; attempt < 100 && console_.status === 503; attempt++) { await delay(100); console_ = await request('/'); }
-  assert.match(console_.body, /HiveXUI/);
+  assert.equal(console_.status, 200);
+  const uiRepository = uiImage.split('/').at(-1).split(/[:@]/, 1)[0];
+  assert.match(console_.body, uiRepository === 'hivexui-ops' ? /<title>Hive:Magnus Ops<\/title>/ : /HiveXUI/);
   // Response security headers on the console origin, for the UI and the product APIs alike,
   // and no request body on routes that never take one.
   for (const path of ['/', '/api/hivemem/v1/health', '/api/unknown']) {
