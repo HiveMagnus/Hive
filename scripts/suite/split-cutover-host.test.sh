@@ -27,6 +27,7 @@ compose() {
 verify_archive() { backup="$directory/backups/$archive"; [[ -f "$backup/receipt.json" ]] || die 'Archive missing'; }
 digest() { sha256sum -- "$1" | cut -d ' ' -f1; }
 tree_digest() { cat "$1/.fixture-digest"; }
+tree_digest_matches() { [[ $(tree_digest "$1") == "$2" ]]; }
 refuse() {
   local expected=$1; shift
   if ("$@") > "$directory/refusal" 2>&1; then die "Expected refusal: $expected"; fi
@@ -168,4 +169,32 @@ jq '.phase="complete"' "$transaction" | atomic_json "$transaction"
   [[ ! -e "$files" ]]
   split_bridge_action split-bridge-finish | jq -e '.stage=="split-complete"' >/dev/null
 )
+if locale -a | grep -iqEx 'en_US\.(utf8|utf-8)'; then
+  (
+    source <(sed -n '/^tree_lines() {/,/^recovery_image=/ { /^recovery_image=/!p; }' "$(dirname -- "${BASH_SOURCE[0]}")/host-runtime.sh")
+    root="$directory/collations"
+    mkdir -p "$root/retained" "$root/active"
+    for path in Z-record a-record a_b a-b 'a  b'; do
+      printf 'bridge %s\n' "$path" > "$root/retained/$path"
+      printf 'promoted %s\n' "$path" > "$root/active/$path"
+    done
+    bridge_sha=$(LC_ALL=en_US.UTF-8 tree_digest "$root/retained")
+    promoted_sha=$(LC_ALL=C.UTF-8 tree_digest "$root/active")
+    [[ "$(LC_ALL=C.UTF-8 tree_digest "$root/retained")" != "$bridge_sha" ]] || die 'The fixture does not distinguish file collation'
+    LC_ALL=en_US.UTF-8 split_bridge_layout_matches "$root/active" "$promoted_sha"
+    printf 'changed\n' > "$root/retained/Z-record"
+    LC_ALL=C.UTF-8 refuse 'The retained bridge files differ' \
+      split_bridge_restore_layout "$root/retained" "$root/active" "$root/staged" "$bridge_sha" "$promoted_sha"
+    [[ -d "$root/retained" && -d "$root/active" && ! -e "$root/staged" ]]
+    printf 'bridge Z-record\n' > "$root/retained/Z-record"
+    mv -T "$root/retained/a-record" "$root/retained/A-record"
+    LC_ALL=C.UTF-8 refuse 'The retained bridge files differ' \
+      split_bridge_restore_layout "$root/retained" "$root/active" "$root/staged" "$bridge_sha" "$promoted_sha"
+    [[ -d "$root/retained" && -d "$root/active" && ! -e "$root/staged" ]]
+    mv -T "$root/retained/A-record" "$root/retained/a-record"
+    LC_ALL=C.UTF-8 split_bridge_restore_layout "$root/retained" "$root/active" "$root/staged" "$bridge_sha" "$promoted_sha"
+    [[ ! -e "$root/retained" && "$(LC_ALL=en_US.UTF-8 tree_digest "$root/active")" == "$bridge_sha" &&
+       "$(LC_ALL=C.UTF-8 tree_digest "$root/staged")" == "$promoted_sha" ]]
+  )
+fi
 printf '%s\n' 'Passed: exact bridge qualification, recoverable Ops switching, and repeatable compatibility retirement.'

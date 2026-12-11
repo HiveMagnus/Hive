@@ -6,6 +6,11 @@ All notable changes to this project are documented in this file. The format is b
 
 ## [Unreleased]
 
+- During a split, apply the signed service owners to restored Ops and Agent data and configuration
+  before promotion, including optional products that the storage rehearsal leaves stopped.
+- Verify legacy split backup and promotion digests across bytewise and installed
+  en_US.UTF-8 filename ordering. The original archive and promotion records keep their hashes.
+
 ## [4.0.2] - 2026-12-11
 
 - Support first activation of an approved Agent with independently reviewed recovered product

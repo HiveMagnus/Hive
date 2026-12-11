@@ -33,6 +33,26 @@ tree_lines() {
   while IFS= read -r -d '' path; do printf '%s  %s\0' "${sums[$path]:?}" "$path"; done < <(cd "$1" && find . -type f -print0 | sort -z)
 }
 tree_digest() { tree_lines "$1" | sha256sum | cut -d ' ' -f1; }
+# Historical receipts used the capture process's collation. Try the current order and the
+# two legacy orders used by split operators, reordering hashes without rereading the files.
+tree_digest_matches() (
+  local root=$1 expected=$2 work actual legacy_locale
+  [[ -d "$root" && ! -L "$root" && "$expected" =~ ^[a-f0-9]{64}$ ]] || return 1
+  work=$(mktemp -d) || return 1
+  trap 'find "$work" -depth -delete' EXIT
+  tree_lines "$root" > "$work/current" || return 1
+  actual=$(sha256sum < "$work/current") || return 1
+  [[ "${actual%% *}" != "$expected" ]] || return 0
+  # Key on ./PATH after the digest. Stable locale sorting of a bytewise path list
+  # preserves the bytewise path tie-break of the original sort command.
+  LC_ALL=C sort -z -k2b "$work/current" > "$work/bytes" || return 1
+  actual=$(sha256sum < "$work/bytes") || return 1
+  [[ "${actual%% *}" != "$expected" ]] || return 0
+  legacy_locale=$(LC_ALL=C locale -a) || return 1
+  legacy_locale=$(LC_ALL=C grep -im1 -xE 'en_US\.(utf8|utf-8)' <<< "$legacy_locale") || return 1
+  actual=$(LC_ALL="$legacy_locale" sort -z -s -k2b "$work/bytes" | sha256sum) || return 1
+  [[ "${actual%% *}" == "$expected" ]]
+)
 recovery_image='ghcr.io/hivemagnus/hive-node-runtime:26.15.0-1@sha256:c552e2e4c18ebaffe176d2baf6e1fc8165b8e327161f5595949b374f764b10c5'
 atomic_json() {
   jq . > "$1.tmp" || return 1

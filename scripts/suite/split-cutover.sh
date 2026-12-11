@@ -43,6 +43,8 @@ hive_split_package_promotion() (
   plan=$(jq -er --arg kind "$kind" 'select(.config.kind==$kind)|.planDigest|select(test("^[a-f0-9]{64}$"))' "$target")
   if [[ "$kind" == agents ]]; then server=$(jq -er '.config.ops.agentServerId // .config.installation' "$target"); fi
   hive_split_render_live "$target" > "$output/compose.json"
+  python3 "$HIVE_ROOT/scripts/suite/split-archive.py" normalize-promotion-ownership \
+    "$verified/plan.json" "$workspace" "$kind" "$output/compose.json"
   jq -ce --arg kind "$kind" --slurpfile target "$target" --slurpfile rehearsal "$rehearsal" '
     $target[0] as $target | $rehearsal[0][$kind] as $stores |
     select(type=="object" and ($stores.migrations|type=="array") and
