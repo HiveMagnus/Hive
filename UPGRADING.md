@@ -44,7 +44,9 @@ use a Hive 4 manifest.
 
 For a co-located split, run `migrate-split preflight` from the candidate controller with both
 target configurations. After preflight passes, take a stopped backup of the bridge for the split
-rehearsal. Follow [the split migration procedure](deployment/SPLIT_MIGRATION.md).
+rehearsal. Once the rehearsal has passed, `prepare-cutover` captures a fresh archive and holds
+the bridge stopped. Rehearse that archive and repeat `prepare-cutover` with its workspace to
+record qualification. Follow [the split migration procedure](deployment/SPLIT_MIGRATION.md).
 
 The Agent ingress reads its identity upstream from the installation's `ops.url` link. With a
 private Ops certificate authority, set `ops.caFile` to the verified CA bundle on the Agent host.

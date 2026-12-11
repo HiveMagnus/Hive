@@ -249,6 +249,10 @@ PY
     jq -e '.directoryAccessible and .scopeVerified' "$output/ops-link-probe.json" >/dev/null || die 'The restored Ops directory probe failed'
   fi
   [[ -z $(docker compose -f "$installation/compose.json" ps --status running -q) ]] || die 'Rehearsal reopened bridge writes'
+  "$new/hive.sh" migrate-split prepare-cutover "${split_args[@]}" --workspace "$held_workspace" --yes > "$output/bridge-qualified.json"
+  jq -e --slurpfile hold "$output/bridge-hold.json" '
+    .qualified==true and del(.qualified)==$hold[0]
+  ' "$output/bridge-qualified.json" >/dev/null || die 'The held bridge did not record the exact archive qualification'
   "$new/hive.sh" migrate-split rollback "${split_args[@]}" --yes > "$output/bridge-resume.out"
   jq -e '.phase=="complete" and .operation=="migrate-split"' "$installation/transaction.json" >/dev/null ||
     die 'The bridge hold did not close after rollback'

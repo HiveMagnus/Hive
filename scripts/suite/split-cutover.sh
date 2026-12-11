@@ -40,6 +40,10 @@ hive_split_cutover() (
   flock -xn 8 || hive_die 'This split workspace is already in use'
   HIVE_SPLIT_CUTOVER_INPUT=$(hive_split_reviewed_archive "$verified" "$workspace")
   state=$(hive_action "$host" split-bridge-status)
+  if [[ $(jq -er .phase <<< "$state") == backed-up ]]; then
+    hive_action "$host" split-bridge-evidence
+    return
+  fi
   if [[ $(jq -er .phase <<< "$state") == idle ]]; then
     hive_split_preflight "$verified" > "$verified/current-preflight.json"
     jq -e --argjson reviewed "$HIVE_SPLIT_CUTOVER_INPUT" '.sourceBridge==$reviewed.sourceBridge' "$verified/current-preflight.json" >/dev/null ||
@@ -54,7 +58,7 @@ hive_split_cutover() (
       hive_action "$host" quiesce
       hive_action "$host" backup;;
     quiesced) hive_action "$host" backup;;
-    backed-up) ;;
+    backed-up) ;; # The capture may have completed between the status and prepare calls.
     *) hive_die 'The held bridge phase requires recovery';;
   esac
   hive_action "$host" split-bridge-evidence
