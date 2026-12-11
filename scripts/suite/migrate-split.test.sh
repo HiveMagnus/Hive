@@ -410,6 +410,10 @@ if configure_ops > "$temporary/rejected" 2>&1; then fail 'A different authority 
 grep -Fq 'archived Ops certificate does not verify' "$temporary/rejected"
 cp "$ops_certificate" "$temporary/staged-ops-anchor.pem"
 cmp "$ops_config/oathweave.env" "$restored/config/oathweave.env"
+ln -s "$temporary/staged-ops-anchor.pem" "$ops_config/ingress/Caddyfile"
+if configure_ops > "$temporary/rejected" 2>&1; then fail 'A symlink redirected the signed Ops ingress template'; fi
+grep -Fq 'restored Ops ingress template is unsafe' "$temporary/rejected"
+unlink "$ops_config/ingress/Caddyfile"
 hive_env_render_set "$ops_config/magnus.env" MAGNUS_ARDENT_HIVEMEM_CLIENT_SECRET <(printf 'fixture-conflicting-secret') > "$temporary/conflict-env"
 cp "$temporary/conflict-env" "$ops_config/magnus.env"
 if configure_ops > "$temporary/rejected" 2>&1; then fail 'A mismatched restored machine credential was replaced'; fi
@@ -447,6 +451,8 @@ audit_owner=$(jq -er '.services.cindertrace.user' "$ops_stage/ops/compose.rehear
 [[ $(stat -c '%u:%g' "$ops_config/cindertrace/linked-audit-client-secret") == "$audit_owner" ]]
 jq -e '.edition=="ops" and (has("enrollmentInstallationId")|not) and
   (.products|keys)==["magnus","oathweave"] and .identity.issuer=="https://ops.example.com/api/oathweave"' "$ops_config/runtime.json" >/dev/null
+HIVE_ROOT="$controller" HIVE_CONFIG="$temporary/ops.json" hive_ingress_template | base64 -d > "$temporary/expected-ops-caddyfile"
+cmp "$temporary/expected-ops-caddyfile" "$ops_config/ingress/Caddyfile"
 configured_sum=$(test_tree_digest "$ops_config")
 configure_ops >/dev/null
 [[ "$(test_tree_digest "$ops_config")" == "$configured_sum" ]] || fail 'A retry changed the Ops credentials or configuration bytes'
