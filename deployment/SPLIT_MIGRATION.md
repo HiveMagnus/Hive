@@ -13,10 +13,12 @@ component before preparing any data.
 Before stopping the existing services for the co-located split, run the host preflight. Use the
 same controller transport in all three configurations. Put the new Agent console certificate
 and key outside the Agent directory and reference them in `bootstrap`. Set `ops.caFile` to the
-public Ops trust anchor and choose an empty installation directory. The preflight checks the
-running bridge's signed release and service set, checks the retained listeners against the active
-Compose definition and running ingress,
-and checks certificates, disk space and Agent listener availability over that transport.
+public Ops trust anchor and choose an empty installation directory. The CA file must be readable
+by the Agent ingress UID and GID recorded in its signed manifest. The ingress sees the file as a
+direct bind mount, so it needs no access to the host parent directories. Keep console private keys
+owner-only. The preflight checks the running bridge's signed release and service set, compares the
+retained listeners with the active Compose definition and running ingress, and checks certificates,
+disk space and Agent listener availability over that transport.
 The host checks are read-only. When the split requires an approved storage transition, use
 `--allow-migrations` during preflight, preparation and rehearsal so their plan digests match.
 The preflight records the active bridge's installation UUID, signed release digest and installed

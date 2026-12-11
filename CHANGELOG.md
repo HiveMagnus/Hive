@@ -9,6 +9,10 @@ All notable changes to this project are documented in this file. The format is b
 - Record the Magnus 4.6.0 Agent server schema as a storage transition. Split rehearsals apply
   and verify the signed Magnus migration before promotion. An upgrade across the transition
   needs migration approval, and rollback across it uses the verified pre-migration archive.
+- Preserve canonical Magnus node HTTPS endpoints after splitting a native-migrated suite.
+  Ops admits the reviewed node networks only to the existing node methods and paths.
+- Before a split takes its bridge hold, check that the Agent ingress user can read its
+  external Ops CA file bind.
 
 ## [4.0.3] - 2026-12-11
 

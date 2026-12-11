@@ -129,6 +129,7 @@ agent_certificate="$temporary/agent.crt"
 agent_key="$temporary/agent.key"
 openssl req -x509 -newkey ed25519 -nodes -subj /CN=ops.example.com -days 3 \
   -keyout "$live/config/ingress/console.key" -out "$ops_certificate" >/dev/null 2>&1
+chmod 644 "$ops_certificate"
 cp "$ops_certificate" "$temporary/staged-ops-anchor.pem"
 openssl req -x509 -newkey ed25519 -nodes -subj /CN=agents.example.com -days 3 \
   -keyout "$agent_key" -out "$agent_certificate" >/dev/null 2>&1
@@ -184,6 +185,39 @@ jq -e --arg plan "$installed_bridge_plan" '.stage=="preflight-passed" and .bridg
   .sourceBridge=={installationUUID:"fixture-uuid",manifestDigest:.bridge.digest,installedPlanDigest:$plan}' \
   "$temporary/cutover-preflight.json" >/dev/null
 [[ ! -e "$destination" && ! -e "$live/controller.lock" ]] || fail 'Preflight mutated the host'
+(
+  mode_ca="$temporary/ops-bind-ca.pem"
+  cp "$ops_certificate" "$mode_ca"
+  if ((EUID == 0)); then chown "$fixture_service_owner" "$mode_ca"; fi
+  jq --arg ca "$mode_ca" '.ops.caFile=$ca' "$temporary/agents-cutover.json" > "$temporary/agents-ca-mode.json"
+  agent_manifest="$controller/releases/agents/4.0.0.json"
+  cp "$agent_manifest" "$temporary/agent-original.json"
+  cp "$agent_manifest.sig" "$temporary/agent-original.sig"
+  sign_ingress_user() {
+    jq --arg user "$1" '.components.ingress.service.user=$user' "$temporary/agent-original.json" > "$agent_manifest"
+    openssl pkeyutl -sign -inkey "$temporary/publisher.key" -rawin -in "$agent_manifest" -out "$agent_manifest.sig"
+  }
+  chmod 600 "$mode_ca"
+  preflight "$temporary/agents-ca-mode.json" >/dev/null
+  sign_ingress_user "$((fixture_uid + 1)):$fixture_gid"
+  chmod 640 "$mode_ca"
+  preflight "$temporary/agents-ca-mode.json" >/dev/null
+  chmod 604 "$mode_ca"
+  refuse_preflight "$temporary/agents-ca-mode.json" 'ops.caFile must be readable by the signed ingress UID:GID'
+  sign_ingress_user "$((fixture_uid + 1)):$((fixture_gid + 1))"
+  chmod 600 "$mode_ca"
+  before=$(stat -c '%a:%u:%g' "$mode_ca")
+  refuse_preflight "$temporary/agents-ca-mode.json" 'ops.caFile must be readable by the signed ingress UID:GID'
+  [[ $(stat -c '%a:%u:%g' "$mode_ca") == "$before" ]] || fail 'Preflight changed the Ops CA permissions'
+  chmod 644 "$mode_ca"
+  [[ $(stat -c %a "$temporary") == 700 ]]
+  preflight "$temporary/agents-ca-mode.json" >/dev/null
+  [[ $(stat -c %a "$mode_ca") == 644 && ! -e "$live/transaction.json" && ! -e "$live/controller.lock" ]] ||
+    fail 'The Ops CA check modified metadata or bridge state'
+  cmp "$ops_certificate" "$mode_ca"
+  cp "$temporary/agent-original.json" "$agent_manifest"
+  cp "$temporary/agent-original.sig" "$agent_manifest.sig"
+)
 fixtureListener=192.0.2.8 preflight "$temporary/agents-cutover.json" >/dev/null
 fixtureListener=0.0.0.0 refuse_preflight "$temporary/agents-cutover.json" 'conflicts with a host listener'
 fixturePublished='{"443/tcp":[{"HostIp":"127.0.0.1","HostPort":"9443"}]}' \

@@ -133,7 +133,8 @@ hive_split_preflight() (
     --slurpfile bridge "$HIVE_CONFIG" --slurpfile ops "$verified/ops.json" --slurpfile agents "$verified/agents.json" '
     def destination: .hosts[] | {target,sshConfig,sudoPasswordFile};
     def listener: .console | {bindAddress,httpsPort,nativeListeners:(.nativeListeners // [])};
-    $bridge[0] as $bridge | $ops[0].config as $ops | $agents[0].config as $agents |
+    $agents[0] as $agentTarget |
+    $bridge[0] as $bridge | $ops[0].config as $ops | $agentTarget.config as $agents |
     if ($bridge|destination)!=($ops|destination) or ($bridge|destination)!=($agents|destination)
     then error("The co-located cutover needs the same host transport on all three configurations")
     elif ($bridge.hosts|keys)!=($ops.hosts|keys)
@@ -153,6 +154,7 @@ hive_split_preflight() (
       certificate:$agents.bootstrap.certificateFile,
       privateKey:$agents.bootstrap.privateKeyFile,
       opsCA:$agents.ops.caFile,
+      ingressUser:$agentTarget.manifest.components.ingress.service.user,
       configuredOpsCA:($ops.bootstrap.opsLinkCaFile // $agents.ops.caFile),
       minimumFreeMiB:($agents.hosts[].minimumFreeMiB // 2048)
     } end

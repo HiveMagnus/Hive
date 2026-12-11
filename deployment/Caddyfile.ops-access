@@ -1,9 +1,54 @@
+	# Canonical transport carried forward from an existing native Magnus deployment.
+	# The dedicated listener also serves GET / for its own readiness, which must
+	# remain the browser UI on this listener. Use one list for admission and routing.
+	map "{method}:{path}" {hive_ops_legacy_magnus_request} {
+		GET:/api/v1/hermes-registry/manifest yes
+		GET:/api/v1/hermes-registry/profiles yes
+		GET:/api/v1/hermes-registry/policy yes
+		~^GET:/api/v1/hermes-registry/artifacts/[^/]+/[^/]+/[^/]+$ yes
+		GET:/api/v1/node-enrollment/server-key yes
+		POST:/api/v1/heartbeat yes
+		POST:/api/v1/logs/ingest yes
+		POST:/api/v1/resource-leases/claim yes
+		POST:/api/v1/resource-leases/recovery-claim yes
+		POST:/api/v1/resource-leases/legacy-admission yes
+		POST:/api/v1/resource-leases/enrollment/node-status yes
+		POST:/api/v1/resource-leases/enrollment/scheduler-status yes
+		POST:/api/v1/resource-leases/enrollment/terminal-claim yes
+		POST:/api/v1/resource-leases/enrollment/terminal-receipt yes
+		~^POST:/api/v1/resource-leases/enrollment/work/[^/]+/node-receipt$ yes
+		POST:/api/v1/cron/managed-occurrences/admit yes
+		POST:/api/v1/cron/managed-occurrences/settle yes
+		POST:/api/v1/hermes-registry/core/slot yes
+		POST:/api/v1/hermes-registry/core/receipts yes
+		POST:/api/v1/hermes-registry/tool-surface yes
+		POST:/api/v1/hermes-registry/policy/receipts yes
+		POST:/api/v1/hermes-registry/capture yes
+		POST:/api/v1/hermes-registry/receipts yes
+		POST:/api/v1/hermes-registry/inventory yes
+		POST:/api/v1/node-enrollment/enroll yes
+		POST:/api/v1/node-enrollment/rotate yes
+		default no
+	}
+	@ops_native_magnus_peer expression <<CEL
+		"{$HIVE_OPS_LEGACY_MAGNUS_ENABLED:false}" == "true" &&
+		client_ip({$HIVE_OPS_LEGACY_MAGNUS_NODES:"192.0.2.255/32"}) &&
+		{hive_ops_legacy_magnus_request} == "yes" &&
+		!{http.request.orig_uri}.matches(r"(?i)^[^?]*(//|/\.\.?(/|\?|$)|\\|%(2f|5c|2e|25|[01][0-9a-f]|7f))")
+		CEL
+	handle @ops_native_magnus_peer {
+		import magnus_agent_backend
+	}
 	# The host firewall admits only the configured networks. This matcher further confines
 	# non-operator networks that share the Ops HTTPS listener.
 	@ops_source_denied expression <<CEL
 		"{$HIVE_OPS_SOURCE_POLICY:false}" == "true" && !(
 			client_ip({$HIVE_OPS_OPERATORS:"192.0.2.255/32"}) ||
 			(method("GET", "HEAD") && path("/_hive/ready")) ||
+			("{$HIVE_OPS_LEGACY_MAGNUS_ENABLED:false}" == "true" &&
+				client_ip({$HIVE_OPS_LEGACY_MAGNUS_NODES:"192.0.2.255/32"}) &&
+				{hive_ops_legacy_magnus_request} == "yes" &&
+				!{http.request.orig_uri}.matches(r"(?i)^[^?]*(//|/\.\.?(/|\?|$)|\\|%(2f|5c|2e|25|[01][0-9a-f]|7f))")) ||
 			("{$HIVE_OPS_SIGN_IN_ENABLED:false}" == "true" &&
 				client_ip({$HIVE_OPS_SIGN_IN:"192.0.2.255/32"}) && (
 					(method("GET", "HEAD") && path("/auth/authorize", "/runtime.json", "/favicon.ico", "/assets/*", "/icons/*", "/brand/*",

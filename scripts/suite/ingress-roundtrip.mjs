@@ -1184,7 +1184,7 @@ gateway.listen(4310,'0.0.0.0');
     return target;
   };
   const opsIngress = await splitIngress('ops', ['-e', 'HIVE_OPS_REGISTRY_LINK=true']);
-  const restrictedOps = await splitIngress('ops', [
+  const opsAccess = [
     '-e', 'HIVE_INGRESS_TRUSTED_PROXIES=private_ranges',
     '-e', 'HIVE_OPS_SOURCE_POLICY=true',
     '-e', 'HIVE_OPS_REGISTRY_LINK=true',
@@ -1193,7 +1193,8 @@ gateway.listen(4310,'0.0.0.0');
     '-e', 'HIVE_OPS_SIGN_IN="192.0.2.11/32"',
     '-e', 'HIVE_OPS_LINKS_ENABLED=true',
     '-e', 'HIVE_OPS_LINKS="192.0.2.12/32"',
-  ], 'ops-restricted', true);
+  ];
+  const restrictedOps = await splitIngress('ops', opsAccess, 'ops-restricted', true);
   const opsAgentPort = { ...options, port: agentPort };
   const readerPath = '/api/v1/embermend-read/findings';
   const routedRead = await request(readerPath, forged, 'GET', undefined, opsAgentPort);
@@ -1225,6 +1226,56 @@ gateway.listen(4310,'0.0.0.0');
       method === 'POST' ? '{}' : undefined, restrictedOps);
     assert.equal(result.status, status, source + ' ' + method + ' ' + path);
   }
+  const legacyOps = await splitIngress('ops', [...opsAccess,
+    '-e', 'HIVE_OPS_LEGACY_MAGNUS_ENABLED=true',
+    '-e', 'HIVE_OPS_LEGACY_MAGNUS_NODES="192.0.2.13/32","198.51.100.0/24"',
+  ], 'ops-legacy-magnus');
+  const nativePeer = { ...forged, 'X-Forwarded-For': '192.0.2.13' };
+  for (const [method, path] of [
+    ['POST', '/api/v1/heartbeat'],
+    ['POST', '/api/v1/node-enrollment/enroll'],
+    ['GET', '/api/v1/node-enrollment/server-key'],
+    ['GET', '/api/v1/hermes-registry/artifacts/example/fixture/v1'],
+    ['POST', '/api/v1/resource-leases/enrollment/work/example/node-receipt'],
+  ]) {
+    const body = method === 'POST' ? '{}' : undefined;
+    const result = await request(path, nativePeer, method, body, legacyOps);
+    assert.equal(result.status, 200, method + ' ' + path + ' did not reach canonical Magnus');
+    const forwarded = JSON.parse(result.body);
+    assert.equal(forwarded.path, path);
+    assert.equal(forwarded.headers['x-magnus-signature'], nativePeer['X-Magnus-Signature']);
+    assert.equal(forwarded.headers['x-forwarded-for'], '192.0.2.13');
+    for (const name of ['authorization', 'cookie', 'x-api-secret', 'x-node-token', 'x-acting-subject']) {
+      assert.equal(forwarded.headers[name], undefined, 'The canonical Magnus transport sent ' + name);
+    }
+    for (const source of ['192.0.2.11', '192.0.2.12', '192.0.2.14']) {
+      assert.equal((await request(path, { ...nativePeer, 'X-Forwarded-For': source }, method, body, legacyOps)).status, 404,
+        source + ' reached the migration-only node route ' + path);
+    }
+    assert.equal((await request(path, nativePeer, method, body, restrictedOps)).status, 404,
+      'Fresh Ops exposed a canonical node route');
+  }
+  for (const [method, path] of [
+    ['GET', '/'],
+    ['GET', '/api/magnus/health/ready'],
+    ['GET', '/api/v1/nodes'],
+    ['GET', '/api/v1/embermend-read/findings'],
+    ['GET', '/api/v1/heartbeat'],
+    ['POST', '/api/v1/node-enrollment/server-key'],
+    ['POST', '/api/v1/node-enrollment/legacy-upgrade'],
+    ['POST', '/api/oathweave/auth/login'],
+    ['POST', '/api/oathweave/installations/join'],
+    ['POST', '/api/v1//heartbeat'],
+    ['GET', '/api/v1/hermes-registry/artifacts/example/fixture%2fv1'],
+    ['GET', '/api/v1/hermes-registry/artifacts/example/%2e%2e/v1'],
+    ['GET', '/api/v1/hermes-registry/artifacts/example/fixture%252ev1/x'],
+  ]) {
+    assert.equal((await request(path, nativePeer, method, method === 'POST' ? '{}' : undefined, legacyOps)).status, 404,
+      method + ' ' + path + ' exceeded the canonical node scope');
+  }
+  assert.equal((await request('/api/magnus/health/ready', { 'X-Forwarded-For': '192.0.2.10' }, 'GET', undefined, legacyOps)).status, 200);
+  assert.equal((await request('/auth/authorize', { 'X-Forwarded-For': '192.0.2.11' }, 'GET', undefined, legacyOps)).status, 200);
+  assert.equal((await request('/api/oathweave/installations/join', { 'X-Forwarded-For': '192.0.2.12' }, 'POST', '{}', legacyOps)).status, 200);
   const registryPath = '/api/registry/v1/agent-servers/fixture-agent';
   const registryLinkHeaders = { ...forged, 'X-Forwarded-For': '192.0.2.12', 'Content-Type': 'application/json' };
   for (const [method, suffix, body] of [
