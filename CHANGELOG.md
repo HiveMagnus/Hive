@@ -23,6 +23,8 @@ All notable changes to this project are documented in this file. The format is b
   - `hive.sh join` prepares an Agent server identity, sends its signed join request to Ops, and
     prints the key fingerprint for approval. `hive.sh link status` reads the server's own link over
     the pinned Ops connection.
+  - `hive.sh link sync` publishes the active Agent installation's signed release and current
+    container observations to the Ops Registry. The Agent host keeps a private outbox for retries.
   - From suite 4.0.0 the manifest builder writes two manifests from one inputs file: the Ops
     manifest `releases/X.Y.Z.json` and the Agents manifest `releases/agents/X.Y.Z.json`, each with
     `kind`, `link` and `upgrade.minSuiteFrom` and the same controller digest. Both are signed, and

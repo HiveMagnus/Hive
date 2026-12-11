@@ -9,6 +9,7 @@ import {
 } from '@hivemagnus/hive-common/link';
 import { createCaFetch } from '@hivemagnus/hive-common/registry';
 import { sha256Hex } from '@hivemagnus/hive-common/secrets';
+import { AgentRegistryOutbox } from './agent-outbox.js';
 
 const linkOrigin = z.string().refine(isLinkOrigin);
 const serverId = z.string().refine(isServerId);
@@ -140,12 +141,14 @@ function requireState(directory: string): LinkState {
 
 function fetchAgentLink(state: LinkState): Promise<Response> {
   const route = '/installations/self';
+  return signedAgentRequest(state, 'GET', route, new URL('/api/oathweave' + route, state.opsOrigin));
+}
+
+function signedAgentRequest(state: LinkState, method: 'GET' | 'POST', pathWithQuery: string, url: URL): Promise<Response> {
   const headers = signLinkRequest(createPrivateKey(state.privateKey), {
-    method: 'GET', pathWithQuery: route, audience: state.opsOrigin, serverId: state.serverId,
+    method, pathWithQuery, audience: state.opsOrigin, serverId: state.serverId,
   });
-  return createCaFetch({ ca: state.opsCa })(new URL('/api/oathweave' + route, state.opsOrigin), {
-    headers, redirect: 'error', signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
-  });
+  return createCaFetch({ ca: state.opsCa })(url, { method, headers, redirect: 'error', signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS) });
 }
 
 async function readLinkDocument(response: Response, state: LinkState) {
@@ -166,4 +169,49 @@ async function fetchAgentLinkStatus(state: LinkState): Promise<LinkStatus> {
 
 export function readAgentLinkStatus(directory: string): Promise<LinkStatus> {
   return fetchAgentLinkStatus(requireState(directory));
+}
+
+const syncInput = z.strictObject({ inventory: z.record(z.string(), z.unknown()), observations: z.record(z.string(), z.unknown()) });
+const linkCounter = z.object({ status: z.string(), epoch: z.int().positive(),
+  applied: z.object({ sync: z.int().positive().nullable(), observations: z.int().positive().nullable(), setup: z.int().positive().nullable() }),
+});
+
+export async function syncAgentRegistry(directory: string, input: unknown) {
+  const state = requireState(directory);
+  const { inventory, observations } = syncInput.parse(input);
+  const installation = z.object({ id: serverId, origin: linkOrigin }).parse(inventory['installation']);
+  if (installation.id !== state.serverId || installation.origin !== state.origin)
+    throw new InstallationLinkError('The Registry snapshot names a different Agent installation');
+  const outbox = new AgentRegistryOutbox(join(directory, 'outbox'));
+  outbox.saveDesired([{ kind: 'sync', body: inventory }, { kind: 'observations', body: observations }]);
+  let link: Awaited<ReturnType<typeof readLinkDocument>>;
+  let record: z.infer<typeof linkCounter>;
+  let request: (method: string, suffix: string, contents?: string) => Promise<Response>;
+  try {
+    link = await readLinkDocument(await fetchAgentLink(state), state);
+    const endpoint = link.endpoints['registry_token'];
+    const registry = link.registry.url;
+    const expectedRegistry = new URL('/api/registry/v1/agent-servers/' + state.serverId, state.opsOrigin).href;
+    const path = '/installations/self/registry-token';
+    if (!endpoint || new URL(endpoint).href !== new URL('/api/oathweave' + path, state.opsOrigin).href || registry !== expectedRegistry)
+      throw new InstallationLinkError('The signed link does not name this Agent installation’s Registry routes');
+    const issued = z.object({ access_token: z.string().min(1).max(16384).regex(/^[A-Za-z0-9_.-]+$/), token_type: z.literal('Bearer') });
+    const { access_token: token } = issued.parse(await body(await signedAgentRequest(state, 'POST', path, new URL(endpoint)), 200));
+    const pinned = createCaFetch({ ca: state.opsCa });
+    request = (method, suffix, contents) => pinned(new URL(registry + '/' + suffix), {
+      method, redirect: 'error', signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+      headers: { authorization: 'Bearer ' + token, ...(contents === undefined ? {} : { 'content-type': 'application/json' }) },
+      ...(contents === undefined ? {} : { body: contents }),
+    });
+    const view = z.object({ id: serverId, origin: linkOrigin, link: linkCounter }).parse(await body(await request('GET', 'installation'), 200));
+    if (view.id !== state.serverId || view.origin !== state.origin || view.link.status !== 'active')
+      throw new InstallationLinkError('The Ops Registry record needs the current active Agent installation');
+    record = view.link;
+  } catch (error) {
+    return { status: 'queued', reason: error instanceof InstallationLinkError ? error.message : 'Cannot reach the linked Registry' };
+  }
+  outbox.reconcile(record.epoch, Math.max(0, ...Object.values(record.applied).map(value => value ?? 0)));
+  outbox.stageDesired();
+  const result = await outbox.flush(request);
+  return { status: result.held ? 'queued' : 'synchronized', ...result };
 }

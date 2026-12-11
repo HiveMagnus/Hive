@@ -29,17 +29,18 @@ const [command, ...args] = process.argv.slice(2);
 switch (command) {
   case 'agent-link': {
     const [action, directory] = args;
-    if (!directory?.startsWith('/') || args.length !== 2 || !['join', 'read'].includes(action ?? '')) {
-      console.error('Usage: agent-link join|read STATE_DIRECTORY');
+    if (!directory?.startsWith('/') || args.length !== 2 || !['join', 'read', 'sync'].includes(action ?? '')) {
+      console.error('Usage: agent-link join|read|sync STATE_DIRECTORY');
       process.exit(2);
     }
-    const { InstallationLinkError, joinAgentServer, readAgentLinkStatus } = await import('./installation-link.js');
+    const { InstallationLinkError, joinAgentServer, readAgentLinkStatus, syncAgentRegistry } = await import('./installation-link.js');
     try {
       if (action === 'join') {
         const input = JSON.parse(await stdin(128 * 1024)) as Parameters<typeof joinAgentServer>[1] & { joinToken: string };
         const { joinToken, ...configuration } = input;
         console.log(JSON.stringify(await joinAgentServer(directory, configuration, joinToken)));
-      } else console.log(JSON.stringify(await readAgentLinkStatus(directory)));
+      } else if (action === 'sync') console.log(JSON.stringify(await syncAgentRegistry(directory, JSON.parse(await stdin(1024 * 1024)) as unknown)));
+      else console.log(JSON.stringify(await readAgentLinkStatus(directory)));
     } catch (error) {
       console.error(error instanceof InstallationLinkError ? error.message : 'Agent server link request could not be completed');
       process.exit(1);

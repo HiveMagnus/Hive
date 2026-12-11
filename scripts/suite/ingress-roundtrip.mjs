@@ -1179,10 +1179,11 @@ gateway.listen(4310,'0.0.0.0');
     await waitReady(target);
     return target;
   };
-  const opsIngress = await splitIngress('ops');
+  const opsIngress = await splitIngress('ops', ['-e', 'HIVE_OPS_REGISTRY_LINK=true']);
   const restrictedOps = await splitIngress('ops', [
     '-e', 'HIVE_INGRESS_TRUSTED_PROXIES=private_ranges',
     '-e', 'HIVE_OPS_SOURCE_POLICY=true',
+    '-e', 'HIVE_OPS_REGISTRY_LINK=true',
     '-e', 'HIVE_OPS_OPERATORS="192.0.2.10/32"',
     '-e', 'HIVE_OPS_SIGN_IN_ENABLED=true',
     '-e', 'HIVE_OPS_SIGN_IN="192.0.2.11/32"',
@@ -1209,6 +1210,23 @@ gateway.listen(4310,'0.0.0.0');
       method === 'POST' ? '{}' : undefined, restrictedOps);
     assert.equal(result.status, status, source + ' ' + method + ' ' + path);
   }
+  const registryPath = '/api/registry/v1/agent-servers/fixture-agent';
+  const registryLinkHeaders = { ...forged, 'X-Forwarded-For': '192.0.2.12', 'Content-Type': 'application/json' };
+  for (const [method, suffix, body] of [
+    ['GET', '/installation', undefined], ['POST', '/sync', '{}'], ['PUT', '/observations', '{}'],
+    ['PUT', '/setup/items/create-agent', '{}'],
+  ]) {
+    const sent = await request(registryPath + suffix, registryLinkHeaders, method, body, restrictedOps);
+    assert.equal(sent.status, 200, method + ' ' + suffix);
+    const forwarded = JSON.parse(sent.body);
+    assert.equal(forwarded.path, '/v1/agent-servers/fixture-agent' + suffix);
+    assert.equal(forwarded.authorization, forged.Authorization);
+    assert.equal(forwarded.cookie, undefined);
+  }
+  assert.equal((await request(registryPath + '/sync', { 'X-Forwarded-For': '192.0.2.12' }, 'POST', '{}', restrictedOps)).status, 401);
+  assert.equal((await request(registryPath, registryLinkHeaders, 'PUT', '{}', restrictedOps)).status, 404);
+  assert.equal((await request('/api/registry/v1/agent-servers', registryLinkHeaders, 'GET', undefined, restrictedOps)).status, 404);
+  assert.equal((await request(registryPath + '/sync', { ...registryLinkHeaders, 'X-Forwarded-For': '192.0.2.11' }, 'POST', '{}', restrictedOps)).status, 404);
   const agentsIngress = await splitIngress('agents', [
     '-e', 'HIVE_OPS_IDENTITY_ORIGIN=https://backend:9443',
     '-e', 'HIVE_OPS_IDENTITY_TLS_NAME=localhost',
