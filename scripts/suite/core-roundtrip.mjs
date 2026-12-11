@@ -420,12 +420,19 @@ try {
     );
     assert.equal(review.disposable, true);
   }
-  for (const [product, path] of Object.entries(routes))
-    assert.equal(
-      (await request(path, null, { Authorization: 'Bearer ' + tokens[product] })).status,
-      401,
-      'Revoked session remained usable: ' + product,
-    );
+  for (const [product, path] of Object.entries(routes)) {
+    const authorization = { Authorization: 'Bearer ' + tokens[product] };
+    let result = await request(path, null, authorization);
+    if (product === 'hivemem') {
+      // HiveMem can reuse the online session check for up to five seconds.
+      const deadline = Date.now() + 5000;
+      while (result.status === 200 && Date.now() < deadline) {
+        await new Promise(done => setTimeout(done, 100));
+        result = await request(path, null, authorization);
+      }
+    }
+    assert.equal(result.status, 401, 'Revoked session remained usable: ' + product);
+  }
   put(join(output, 'backup.log'), await hive('backup', '--archive', 'core-proof'));
   put(join(output, 'rehearse.log'), await hive('rehearse', '--archive', 'core-proof'));
   const rehearsal = JSON.parse(

@@ -41,14 +41,16 @@ if jq -e '.components.magnus.reviewedExtensions!=null' "$release" >/dev/null; th
 image() { printf 'example.com/%s@sha256:%064d' "$1" "$2"; }
 mkdir -p "$work/releases/agents"
 ops=$work/releases/4.0.0.json agents=$work/releases/agents/4.0.0.json
-jq -n --arg ingress "$(image ingress 1)" --arg magnus "$(image magnus 2)" '{version:"4.0.0",kind:"ops",controllerSHA256:("a"*64),
-  components:{ingress:{version:"1.0.0",image:$ingress},magnus:{version:"5.0.0",image:$magnus,reviewedExtensions:{version:7,sha256:("b"*64)}}}}' > "$ops"
-jq -n --arg ingress "$(image ingress 1)" --arg chat "$(image chattermost 3)" --arg migrator "$(image migrator 4)" '{version:"4.0.0",kind:"agents",controllerSHA256:("a"*64),
-  components:{chattermost:{version:"1.2.0",image:$chat,initialization:{image:$migrator}},ingress:{version:"1.0.0",image:$ingress}}}' > "$agents"
+jq -n --arg ingress "$(image ingress 1)" --arg magnus "$(image magnus 2)" --arg console "$(image hivexui-ops 5)" '{version:"4.0.0",kind:"ops",controllerSHA256:("a"*64),
+  components:{hivexui:{version:"1.2.3",image:$console},ingress:{version:"1.0.0",image:$ingress},magnus:{version:"5.0.0",image:$magnus,reviewedExtensions:{version:7,sha256:("b"*64)}}}}' > "$ops"
+jq -n --arg ingress "$(image ingress 1)" --arg chat "$(image chattermost 3)" --arg migrator "$(image migrator 4)" --arg console "$(image hivexui-agents 6)" '{version:"4.0.0",kind:"agents",controllerSHA256:("a"*64),
+  reviewedExtensions:{version:7,sha256:("b"*64)},
+  components:{hivexui:{version:"1.2.3",image:$console},chattermost:{version:"1.2.0",image:$chat,initialization:{image:$migrator}},ingress:{version:"1.0.0",image:$ingress}}}' > "$agents"
 for file in "$ops" "$agents" "$work/releases/4.0.0.reviewed-extensions.json"; do printf 'fixture\n' > "$file.sig"; done
 printf '{"version":7}\n' > "$work/releases/4.0.0.reviewed-extensions.json"
 [[ $(manifests list "$ops") == "$ops"$'\n'"$agents" ]] || fail 'A release of two kinds does not list both manifests, Ops first'
 [[ $(manifests image "$ops" magnus) == "$(image magnus 2)" && $(manifests image "$ops" chattermost) == "$(image chattermost 3)" &&
+   $(manifests image "$ops" hivexui) == "$(image hivexui-ops 5)" && $(manifests image "$ops" hivexui-agents) == "$(image hivexui-agents 6)" &&
    $(manifests image "$ops" chat-migrator) == "$(image migrator 4)" && $(manifests image "$ops" ingress) == "$(image ingress 1)" && $(manifests image "$ops" absent) == null ]] ||
   fail 'A product of either kind is not read from its manifest'
 manifests notes "$ops" > "$work/notes.md"
@@ -57,7 +59,9 @@ grep -qxF -- "- Controller source SHA-256: \`$(printf 'a%.0s' {1..64})\`" "$work
 for row in "| ingress | ops, agents | 1.0.0 | \`$(image ingress 1)\` |" "| magnus | ops | 5.0.0 | \`$(image magnus 2)\` |" "| chattermost | agents | 1.2.0 | \`$(image chattermost 3)\` |" "| chattermost-migrator | agents | | \`$(image migrator 4)\` |"; do
   [[ $(grep -cxF -- "$row" "$work/notes.md") == 1 ]] || { cat "$work/notes.md" >&2; fail "Missing or repeated row: $row"; }
 done
-[[ $(grep -c '^| ' "$work/notes.md") == 5 ]] || fail 'The component table of a release of two kinds has other rows'
+grep -Fxq "| hivexui | ops | 1.2.3 | \`$(image hivexui-ops 5)\` |" "$work/notes.md"
+grep -Fxq "| hivexui | agents | 1.2.3 | \`$(image hivexui-agents 6)\` |" "$work/notes.md"
+[[ $(grep -c '^| ' "$work/notes.md") == 7 ]] || fail 'The component table of a release of two kinds has other rows'
 manifests assets "$ops" "$work/assets" > "$work/assets.txt"
 [[ $(cat "$work/assets.txt") == "$(printf '%s\n' "$ops" "$ops.sig" "$work/assets/agents-4.0.0.json" "$work/assets/agents-4.0.0.json.sig" "$work/releases/4.0.0.reviewed-extensions.json" "$work/releases/4.0.0.reviewed-extensions.json.sig")" ]] || { cat "$work/assets.txt" >&2; fail 'The assets of a release of two kinds are not both manifests, their signatures and the list'; }
 cmp "$agents" "$work/assets/agents-4.0.0.json" && cmp "$agents.sig" "$work/assets/agents-4.0.0.json.sig" || fail 'The attached Agents manifest differs from the signed one'

@@ -42,17 +42,32 @@ hive_full_machine_clients() {
     # Studio's service identities. Its Magnus tokens use the browser issuer, the one Magnus verifies
     # people on, so Magnus can relate the service to the person it acts for. HiveMem links services
     # on the native issuer. Each token carries only the permissions Studio requests as its scope.
-    ardentstudio) jq -nc --arg magnus "$studio_magnus_client" --arg memory "$studio_hivemem_client" '{
+    ardentstudio) jq -nc --arg magnus "$studio_magnus_client" --arg memory "$studio_hivemem_client" --arg kind "${installation_kind:-suite}" '{
       ($magnus):{policy:{audience:"magnus",permissions:["magnus:ardent"],lifetimeSeconds:300,rotationOwner:"hive-suite",issuer:"browser"},secret:"studio-magnus-client"},
-      ($memory):{policy:{audience:"hivemem",permissions:["hivemem:workspaces:write","hivemem:memories:write"],lifetimeSeconds:300,rotationOwner:"hive-suite"},secret:"studio-hivemem-client"}}';;
+      ($memory):{policy:({lifetimeSeconds:300,rotationOwner:"hive-suite"}+
+        (if $kind=="ops" then {audience:"oathweave",permissions:["iam:installations:read"],issuer:"browser"}
+         else {audience:"hivemem",permissions:["hivemem:workspaces:write","hivemem:memories:write"]} end)),secret:"studio-hivemem-client"}}';;
     embermend) jq -nc '{
       "embermend-coordinator":{policy:{audience:"embermend",permissions:["embermend:read","embermend:evidence","embermend:assess","embermend:prepare","embermend:propose","embermend:publish-explanation"],lifetimeSeconds:300,rotationOwner:"hive-suite",issuer:"browser"},secret:"embermend-coordinator"},
       "embermend-verifier":{policy:{audience:"embermend",permissions:["embermend:read","embermend:evidence","embermend:ingest"],lifetimeSeconds:300,rotationOwner:"hive-suite",issuer:"browser"},secret:"embermend-verifier"}}';;
     # Magnus enrolls each Ardent agent in HiveMem: it holds every scope it grants an agent.
-    magnus) jq -nc --arg client "$magnus_hivemem_client" --argjson scopes "$magnus_hivemem_permissions" '{($client):{policy:{audience:"hivemem",permissions:($scopes|map("hivemem:"+.)),lifetimeSeconds:300,rotationOwner:"hive-suite"},secret:"magnus-hivemem-client"}}';;
-    magnus-agent-directory) jq -nc --arg client "$ops_directory_client" '{($client):{policy:{audience:"oathweave",permissions:["iam:installations:read"],lifetimeSeconds:300,rotationOwner:"hive-suite"},secret:"magnus-agent-directory"}}';;
+    magnus) jq -nc --arg client "$magnus_hivemem_client" --argjson scopes "$magnus_hivemem_permissions" --arg kind "${installation_kind:-suite}" '
+      {($client):{policy:({audience:"hivemem",permissions:($scopes|map("hivemem:"+.)),lifetimeSeconds:300,rotationOwner:"hive-suite"}+
+        (if $kind=="ops" then {issuer:"browser"} else {} end)),secret:"magnus-hivemem-client"}}';;
+    magnus-agent-directory|cindertrace-audit-linked) jq -nc --arg client "$1" '
+      {($client):{policy:{audience:"oathweave",permissions:["iam:installations:read"],lifetimeSeconds:300,rotationOwner:"hive-suite",issuer:"browser"},secret:$client}}';;
     *) printf '{}\n';;
   esac
+}
+
+hive_ops_link_grants() {
+  jq -nc --arg magnus "$ops_directory_client" --arg memory "$magnus_hivemem_client" --arg studio "$studio_hivemem_client" \
+    --arg audit "$ops_audit_client" --argjson scopes "$magnus_hivemem_permissions" --slurpfile wanted <(printf '%s\n' "$input") '
+    $wanted[0].placements as $p |
+    (if $p.magnus then {($magnus):{hiveskills:["hiveskills:deployments:execute"]},($memory):{hivemem:($scopes|map("hivemem:"+.))}} else {} end) +
+    (if $p.ardentstudio then {($studio):{hivemem:["hivemem:workspaces:write","hivemem:memories:write"]}} else {} end) +
+    (if $p.cindertrace then {($audit):(["hivemem","hiveskills","chattermost","emberfold"]|map({key:.,value:[(.+":audit:read")]})|from_entries)} else {} end)
+  '
 }
 # The Oathweave token-exchange policies a product's configuration uses, as IAM_TOKEN_EXCHANGE_POLICIES
 # entries by client. Studio acts for a signed-in person in Magnus only with that person's own token:
@@ -169,8 +184,10 @@ hive_full_configuration() {
       # Ardent New Agent enrolls each agent in HiveMem as Magnus's own Oathweave service identity and
       # creates the agents' workspace. Agents on fleet nodes reach HiveMem through the console.
       if [[ "$magnus_memory" == true ]]; then
-        line MAGNUS_ARDENT_HIVEMEM_URL "$(product_endpoint hivemem https://hivemem:18790)"
-        line MAGNUS_ARDENT_HIVEMEM_AGENT_URL "$origin/memory/"
+        if [[ "${installation_kind:-suite}" != ops ]]; then
+          line MAGNUS_ARDENT_HIVEMEM_URL "$(product_endpoint hivemem https://hivemem:18790)"
+          line MAGNUS_ARDENT_HIVEMEM_AGENT_URL "$origin/memory/"
+        fi
         line MAGNUS_ARDENT_HIVEMEM_TOKEN_URL "$(product_endpoint oathweave https://oathweave:4200)/api/v1/oauth/token"
         line MAGNUS_ARDENT_HIVEMEM_CLIENT_ID "$magnus_hivemem_client"; line MAGNUS_ARDENT_HIVEMEM_CLIENT_SECRET "$(secret magnus-hivemem-client)"
         line MAGNUS_ARDENT_HIVEMEM_WORKSPACE_ID ardent-agents
@@ -236,12 +253,21 @@ hive_full_configuration() {
       line SECURITY_FUSION_EVIDENCE_DIR /data/security-fusion/evidence; line SECURITY_FUSION_STATE_DIR /data/collector; line SECURITY_MIGRATION_HISTORY_DIR /data
       line SECURITY_FUSION_RECEIPT_CHAIN_EXPORT /data/receipt-heads.jsonl; line AUDIT_LOG_DIR /data/audit-logs; line UI_SECURITY_LOG_PATH /data/ui-security/events.jsonl; line SECURITY_BACKUP_STATUS_FILE /data/backup-status.json
       line CINDERTRACE_OATHWEAVE_IDENTITIES_JSON "$(jq -nc --arg issuer "$issuer" --arg subject "$subject" --arg id "$(secret security-id)" '[{issuer:$issuer,subject:$subject,localUserId:$id,role:"ADMIN"}]')"
+      if [[ "${installation_kind:-suite}" == ops ]]; then
+        line SECURITY_COLLECTOR_AUDIT_LINKED_PRODUCTS hivemem,hiveskills,chattermost,emberfold
+        line SECURITY_COLLECTOR_AUDIT_OATHWEAVE_URL "$(product_endpoint oathweave https://oathweave:4200)/api/v1"
+        line SECURITY_COLLECTOR_AUDIT_CLIENT_ID "$ops_audit_client"
+        line SECURITY_COLLECTOR_AUDIT_CLIENT_SECRET_FILE /config/linked-audit-client-secret
+      fi
     } | publish_file cindertrace "$directory/config/cindertrace.env"
+    if [[ "${installation_kind:-suite}" == ops ]]; then
+      publish_file cindertrace "$directory/config/cindertrace/linked-audit-client-secret" < "$state/secrets/cindertrace-audit-linked"
+    fi
   fi
   if has_component chattermost; then
     endpoint=$(product_endpoint chattermost https://chattermost:8065); hostname=${endpoint#https://}; hostname=${hostname%%:*}
     {
-      common_environment; resource_identity
+      common_environment; resource_identity chattermost
       line DATABASE_URL "postgresql://chattermost_app:$(secret chat-db)@chattermost-postgres:5432/chattermost?schema=public"
       line SERVER_URL "$origin"; line PORT 8065; line BIND_HOST 0.0.0.0; line TLS_CERT_PATH /config/tls.crt; line TLS_KEY_PATH /config/tls.key; line TLS_PROBE_SERVER_NAME "$hostname"; line TLS_PROBE_CA_PATH /config/authority.pem
       line CHATTERMOST_ENV_FILE /config/runtime.env; line POSTGRES_PASSWORD_FILE /config/postgres-password
@@ -250,7 +276,9 @@ hive_full_configuration() {
       line HERMES_BOT_TOKEN "$(secret chat-bot)"; line STORE_BACKEND postgres; line STORE_PATH /data/store.json; line FILE_STORAGE_PATH /data/files; line PROFILE_IMAGE_STORAGE_PATH /data/profile-images
       line ENABLE_TELEMETRY false; line ENABLE_DIAGNOSTICS false; line ENABLE_SECURITY_ALERT_CHECKS false; line ENABLE_PUBLIC_FILE_LINKS false; line ENABLE_REDIS_FANOUT false; line ENABLE_DISTRIBUTED_RATE_LIMIT false
       line OATHWEAVE_BROWSER_ORIGINS_JSON "$(jq -nc --arg origin "$origin" '[$origin]')"
-      line OATHWEAVE_CHAT_IDENTITIES_JSON "$(jq -nc --arg issuer "$issuer" --arg subject "$subject" --arg id "$(secret chat-id)" '[{issuer:$issuer,subject:$subject,localUserId:$id}]')"
+      if [[ "${installation_kind:-suite}" != agents ]]; then
+        line OATHWEAVE_CHAT_IDENTITIES_JSON "$(jq -nc --arg issuer "$issuer" --arg subject "$subject" --arg id "$(secret chat-id)" '[{issuer:$issuer,subject:$subject,localUserId:$id}]')"
+      fi
     } | publish_file chattermost "$directory/config/chattermost.env"
     publish_file chattermost "$directory/config/chattermost/runtime.env" < "$directory/config/chattermost.env"
     printf '%s\n' "$(secret chat-db)" | publish_file chattermost "$directory/config/chattermost/postgres-password"
@@ -259,7 +287,10 @@ hive_full_configuration() {
     {
       common_environment; line EMBERFOLD_API_TOKEN "$(secret context-api)"
     } | publish_file emberfold "$directory/config/emberfold.env"
-    printf '%s\n' '{"host":"0.0.0.0","port":8096,"providers":[],"concurrency":2,"timeout_ms":120000}' | publish_file emberfold "$directory/config/emberfold/service.json"
+    jq -n '{host:"0.0.0.0",port:8096,providers:[],concurrency:2,timeout_ms:120000}' |
+      if [[ "${installation_kind:-suite}" == agents ]]; then
+        jq --argjson approved "$agent_link" '.oathweave=($approved.link|{issuer,audience:.audiences.emberfold,jwks_url:.endpoints.jwks})'
+      else jq -c .; fi | publish_file emberfold "$directory/config/emberfold/service.json"
   fi
   if has_component embermend; then
     printf '%s\n' "$(secret embermend-db)" | publish_file embermend-postgres "$directory/config/embermend-postgres/password"
@@ -287,7 +318,11 @@ hive_full_configuration() {
       line ARDENT_STUDIO_MAGNUS_URL "${external_magnus:-$(product_endpoint magnus https://magnus:4000)}"
       line ARDENT_STUDIO_MAGNUS_CLIENT_ID "$studio_magnus_client"; line ARDENT_STUDIO_MAGNUS_CLIENT_SECRET "$(secret studio-magnus-client)"
       line ARDENT_STUDIO_MAGNUS_SCOPE magnus:ardent
-      line ARDENT_STUDIO_HIVEMEM_URL "$(product_endpoint hivemem https://hivemem:18790)"
+      if [[ "${installation_kind:-suite}" == ops ]]; then
+        line ARDENT_STUDIO_AGENT_DIRECTORY_URL "$(product_endpoint oathweave https://oathweave:4200)/api/v1"
+      else
+        line ARDENT_STUDIO_HIVEMEM_URL "$(product_endpoint hivemem https://hivemem:18790)"
+      fi
       line ARDENT_STUDIO_HIVEMEM_CLIENT_ID "$studio_hivemem_client"; line ARDENT_STUDIO_HIVEMEM_CLIENT_SECRET "$(secret studio-hivemem-client)"
       line ARDENT_STUDIO_HIVEMEM_SCOPE "'hivemem:workspaces:write hivemem:memories:write'"
     } | publish_file ardentstudio "$directory/config/ardentstudio.env"

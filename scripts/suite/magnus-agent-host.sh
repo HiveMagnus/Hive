@@ -39,6 +39,7 @@ root=$(jq -r '.root // "/opt/magnus-agent"' <<< "$request")
 package=$(jq -r '.package.name // "@hivemagnus/magnus-agent"' <<< "$request")
 port=$(jq -r '.agentPort // 4100' <<< "$request")
 keys_only=$(jq -r '.nodeKeysOnly==true' <<< "$request")
+linked_control_ca=''
 # The installation the controller acts for: the native ownership record names it, so removal
 # can prove what this installation created. Requests from older controllers carry none.
 installation=$(jq -r '.installation // ""' <<< "$input")
@@ -71,9 +72,11 @@ need_root() { [[ $(id -u) == 0 ]] || die 'Installing the agent needs root on thi
 # the agent creates belongs to that account, mode 0600, as when the service creates it.
 as_service() {
   local user=''
+  local -a service_env=(AGENT_INSTALL_DIR="$root")
+  [[ -z "$linked_control_ca" ]] || service_env+=(NODE_EXTRA_CA_CERTS="$linked_control_ca")
   [[ ! -f "$unit" ]] || user=$(sed -n 's/^User=//p' "$unit" | tail -n 1)
-  if [[ -z "$user" || "$user" == root ]]; then (cd "$root" && env AGENT_INSTALL_DIR="$root" "$@")
-  else (cd "$root" && runuser -u "$user" -- env AGENT_INSTALL_DIR="$root" "$@"); fi
+  if [[ -z "$user" || "$user" == root ]]; then (cd "$root" && env "${service_env[@]}" "$@")
+  else (cd "$root" && runuser -u "$user" -- env "${service_env[@]}" "$@"); fi
 }
 # The installed agent's own commands: per-node credentials need enroll and identity show.
 agent_has_node_credentials() {
@@ -231,6 +234,7 @@ write_environment() {
     # has stay exactly as they are (its records MACed with them must stay readable).
     owned='CONTROL_API_URL|HOST_FQDN|NODE_ENV|MAGNUS_AGENT_PRIVILEGED|NODE_MANAGER_PORT|TLS_CERT_PATH|TLS_KEY_PATH|LOG_LEVEL|MAGNUS_AGENT_TLS_RENEWAL|NODE_MANAGER_SECRET|RESULT_SIGNING_SECRET|COMMAND_RECONCILIATION_SECRET|ARDENT_OWNER_USER|ARDENT_STAGED_PACKAGE|MAGNUS_EXECUTION_SUPERVISOR_ENABLED|MAGNUS_AGENT_MANAGED_TERMINAL_USER'
     [[ "$keys_only" != true ]] || owned='CONTROL_API_URL|HOST_FQDN|NODE_ENV|MAGNUS_AGENT_PRIVILEGED|NODE_MANAGER_PORT|TLS_CERT_PATH|TLS_KEY_PATH|LOG_LEVEL|MAGNUS_AGENT_TLS_RENEWAL|ARDENT_OWNER_USER|ARDENT_STAGED_PACKAGE|MAGNUS_EXECUTION_SUPERVISOR_ENABLED|MAGNUS_AGENT_MANAGED_TERMINAL_USER'
+    if [[ -n "$linked_control_ca" ]]; then owned+='|NODE_EXTRA_CA_CERTS'; fi
     if [[ -f "$environment" ]]; then
       awk -v owned="^($owned)=" '$0 !~ owned' "$environment"
     fi
@@ -240,6 +244,7 @@ write_environment() {
     [[ -z "$staged_path" ]] || printf 'ARDENT_STAGED_PACKAGE=%s\n' "$staged_path"
     printf 'CONTROL_API_URL=%s\nHOST_FQDN=%s\nNODE_ENV=production\nMAGNUS_AGENT_PRIVILEGED=true\nNODE_MANAGER_PORT=%s\n' "$control" "$fqdn" "$port"
     printf 'TLS_CERT_PATH=%s\nTLS_KEY_PATH=%s\nLOG_LEVEL=info\n' "$certificate" "$key"
+    [[ -z "$linked_control_ca" ]] || printf 'NODE_EXTRA_CA_CERTS=%s\n' "$linked_control_ca"
     [[ "$renewal" != tailscale ]] || printf 'MAGNUS_AGENT_TLS_RENEWAL=tailscale\n'
     # The credentials: from the Magnus host's configuration on that host, or from the request.
     # Before Magnus 3.0.0 they are written for agents enrolled with a node key too: mixed fleets
@@ -421,7 +426,7 @@ prepare_certificate() {
 install_agent() {
   need_root
   node_ok || die "Node.js $(node --version 2>/dev/null || echo 'is missing and') does not satisfy ^24.24.0 || ^26.15.0"
-  local wanted current work tarball changed=false fresh=false enroll=false
+  local wanted current work tarball changed=false fresh=false enroll=false approved_ca ca_sha control authority control_host existing_control existing_ca
   wanted=$(jq -er .package.version <<< "$request")
   if jq -e '.nodeCredentials=="token"' <<< "$request" >/dev/null; then
     jq -e '.secret.enrollmentToken|type=="string" and test("^mne_[A-Za-z0-9_-]{43}$")' <<< "$input" >/dev/null || die 'The one-time enrollment token is missing or malformed; nothing was changed'
@@ -433,6 +438,26 @@ install_agent() {
   fi
   [[ ! -L "$root" ]] || die 'The agent directory cannot be a symlink'
   [[ ! -L "$creation_note" ]] || die 'The agent creation note cannot be a symlink'
+  approved_ca=$(jq -r '.linkedControlCa // empty' <<< "$request")
+  if [[ -n "$approved_ca" ]]; then
+    [[ "$keys_only" == true && $(grep -c -- '-----BEGIN CERTIFICATE-----' <<< "$approved_ca") == 1 ]] ||
+      die 'Linked node enrollment needs one approved Ops certificate and node-only credentials'
+    control=$(jq -er '.controlApiUrl|select(test("^https://[A-Za-z0-9.-]+:[0-9]+$"))' <<< "$request")
+    authority=${control#https://}; control_host=${authority%:*}
+    ca_sha=$(openssl x509 -in <(printf '%s\n' "$approved_ca") -outform DER | sha256sum | cut -d ' ' -f1) ||
+      die 'Invalid Ops trust anchor'
+    linked_control_ca="$root/ops-ca-$ca_sha.pem"
+    [[ ! -L "$root/.env" && ! -L "$linked_control_ca" ]] || die 'Unsafe native agent configuration path'
+    if [[ -f "$root/.env" ]]; then
+      existing_control=$(get "$root/.env" CONTROL_API_URL)
+      [[ "$existing_control" == "$control" ]] || die 'The existing node belongs to a different control endpoint'
+      existing_ca=$(get "$root/.env" NODE_EXTRA_CA_CERTS)
+      [[ -z "$existing_ca" || "$existing_ca" == "$root"/ops-ca-*.pem ]] || die 'The existing node uses an operator-owned CA bundle'
+    fi
+    timeout 15 openssl s_client -connect "$authority" -servername "$control_host" -verify_hostname "$control_host" \
+      -verify_return_error -partial_chain -CAfile <(printf '%s\n' "$approved_ca") </dev/null >/dev/null 2>&1 ||
+      die 'The Ops Magnus listener did not verify against the approved CA'
+  fi
   local created=false
   if agent_root_is_ours_to_create; then
     created=true
@@ -442,6 +467,11 @@ install_agent() {
     write_creation_note "$(directory_inode "$root")" "$(directory_birth "$root")"
   fi
   install -d -m 0700 "$root"
+  if [[ -n "$linked_control_ca" ]]; then
+    if [[ ! -e "$linked_control_ca" ]]; then
+      (set -o noclobber; printf '%s\n' "$approved_ca" > "$linked_control_ca")
+    else cmp -s "$linked_control_ca" <(printf '%s\n' "$approved_ca") || die 'The enrolled Ops CA changed'; fi
+  fi
   prepare_certificate
   prepare_native_owner
   # Recorded before anything is installed in it, so even an interrupted install can be removed.

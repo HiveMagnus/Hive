@@ -89,6 +89,7 @@ hive_setup_start() {
     case "$option" in
       --config|--non-interactive|--help|-h|--manifest|--signature|--trust-key) return 0;;
       --release) (($#)) || return 0; shift; release=true;;
+      --kind) (($#)) || return 0; shift;;
       --yes|--relax-auth-limits) ;;
       *) return 0;;
     esac
@@ -210,7 +211,7 @@ hive_setup_finish() {
     hive_setup_sudo bash "$HIVE_ROOT/scripts/console-certificate.sh" schedule --config "$HIVE_CONFIG"
     hive_setup_record_done certificate-renewal
   fi
-  if jq -e '.components.magnus!=null and any(.console.nativeListeners[]?; .component=="magnus")' "$HIVE_CONFIG" >/dev/null &&
+  if jq -e '.kind==null and .components.magnus!=null and any(.console.nativeListeners[]?; .component=="magnus")' "$HIVE_CONFIG" >/dev/null &&
       hive_setup_ask 'Install the Magnus host agent here, so this machine can run agents?'; then
     bash "$HIVE_ROOT/hive.sh" magnus-agent install --config "$HIVE_CONFIG" "${release_arguments[@]}" --install-node --trust --yes
     hive_setup_record_done magnus-agent-enrolled

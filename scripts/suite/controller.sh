@@ -151,7 +151,7 @@ hive_cleanup() {
 hive_runtime_files() {
   printf '%s\n' LICENSE hive.sh deployment/Caddyfile deployment/Caddyfile.agents-identity deployment/Caddyfile.ops-access \
     scripts/suite/controller.sh scripts/suite/host-request.jq scripts/suite/entry-point.sh scripts/suite/hive-entry.sh scripts/suite/release-launcher.sh scripts/suite/lifecycle.sh scripts/suite/host-runtime.sh scripts/suite/firewall-host.sh \
-    scripts/suite/guided-setup.sh scripts/suite/console-certificate-service.sh scripts/install-prerequisites.sh scripts/console-certificate.sh scripts/prepare-terminal.sh \
+    scripts/suite/guided-setup.sh scripts/suite/guided-v4.sh scripts/suite/console-certificate-service.sh scripts/install-prerequisites.sh scripts/console-certificate.sh scripts/prepare-terminal.sh \
     scripts/suite/skills-integration.sh scripts/suite/skills-integration-host.sh scripts/suite/skills-preparation-host.sh scripts/suite/skills-executor.sh scripts/suite/skills-executor-host.sh \
     scripts/suite/adapters.sh scripts/suite/native-initialization-host.sh scripts/suite/adapters-host.sh scripts/suite/inference-registration.sh \
     scripts/suite/public-runtime.sh scripts/suite/preflight-host.sh scripts/suite/initialize.sh \
@@ -169,6 +169,7 @@ hive_runtime_files() {
     scripts/suite/console-clients.sh scripts/suite/console-clients-host.sh scripts/suite/browser-signin-host.sh \
     scripts/suite/admin-access.sh scripts/suite/admin-access-host.sh scripts/suite/admin-access-files-host.sh scripts/suite/admin-access-data.mjs scripts/suite/admin-access-identity.mjs scripts/suite/admin-access-native.mjs \
     scripts/suite/ops-agent-servers.sh scripts/suite/ops-agent-servers-host.sh scripts/suite/ops-agent-servers.mjs \
+    scripts/suite/migrate-split.sh scripts/suite/split-archive.py \
     scripts/suite/post-upgrade.sh scripts/suite/setup-checklist.sh \
     scripts/suite/retention.sh scripts/suite/retention-host.sh scripts/suite/retention-schedule.sh scripts/suite/rehearsal-copy-host.sh \
     scripts/suite/add-product.sh scripts/suite/add-product-host.sh scripts/suite/product-files-host.sh scripts/suite/remove-product-host.sh \
@@ -220,6 +221,7 @@ hive_default_release() {
     fi
     printf '%s\n' "$configured"; return
   fi
+  if [[ "${HIVE_OPERATION:-}" == migrate-split ]]; then printf '%s\n' "$configured"; return; fi
   # Outside a complete checkout there is no own release, and the file's release stands.
   own=$( (hive_checkout_release) 2>/dev/null ) || own=''
   if [[ -n "$own" && "$own" != "$configured" ]] && { [[ "${HIVE_OPERATION:-}" != rollback && $(printf '%s\n%s\n' "$configured" "$own" | sort -V | tail -n 1) == "$own" ]] ||
@@ -246,7 +248,7 @@ hive_setup_hosts_ready() {
 
 hive_usage() {
   cat <<'EOF'
-Usage: hive.sh [init|plan|install|join|link|status|doctor|logs|support-bundle|upgrade|post-upgrade|setup|rollback|backup|backups|adopt|restore|rehearse|add|remove|uninstall|agents-accept|skills-prepare|skills-executor|registry|agent-servers|magnus-trust|migrate-native|tls-refresh|cindertrace-collector|magnus-agent|ardent|console-clients|admin-access|entry-point]
+Usage: hive.sh [init|plan|install|join|leave|link|status|doctor|logs|support-bundle|upgrade|post-upgrade|setup|rollback|backup|backups|adopt|restore|rehearse|add|remove|uninstall|agents-accept|skills-prepare|skills-executor|registry|agent-servers|magnus-trust|migrate-native|migrate-split|tls-refresh|cindertrace-collector|magnus-agent|ardent|console-clients|admin-access|entry-point]
   --config FILE          Installation JSON. Commands other than install, init and plan find
                          it themselves when there is exactly one under ~/.config/hive (or
                          $XDG_CONFIG_HOME/hive), or when HIVE_INSTALLATION names it
@@ -258,8 +260,15 @@ Usage: hive.sh [init|plan|install|join|link|status|doctor|logs|support-bundle|up
   --trust-key FILE       Publisher public key (default trust/publisher.pub)
   --non-interactive      Never prompt; fail when required input is missing
   --join-token-file PATH  join only: read the one-time Ops token (use - for stdin)
+  --kind KIND            fresh Hive 4 install: choose ops or agents
   --agent-ca-file PATH    join only: the Agent server's public CA file on its host
   --operator-token-file FILE  agent-servers: recent Ops access token in a private file or - for stdin
+  --ops-config FILE      migrate-split: proposed configuration for the retained Ops server
+  --agents-config FILE   migrate-split: proposed configuration for the Agent server
+  --backup-directory DIR  migrate-split prepare-rehearsal: protected local backup directory
+  --workspace DIR        migrate-split prepare-rehearsal: new local directory for restored copies
+  --enrollment-token-file PATH  magnus-agent install on Agents: protected Ops node token (or -)
+  --magnus-port PORT      magnus-agent install on Agents: Ops Magnus listener port
   --yes                  Apply the displayed plan without an interactive prompt
   --archive ID           Protected installation backup ID
   --stopped              backup only: stop every service while the archive is written, instead
@@ -522,6 +531,10 @@ hive_configure() {
   fi
   [[ -f "$HIVE_MANIFEST" && -f "$HIVE_SIGNATURE" && -f "$HIVE_TRUST_KEY" ]] || hive_die 'A signed release and publisher key are required before setup'
   openssl pkeyutl -verify -pubin -inkey "$HIVE_TRUST_KEY" -rawin -in "$HIVE_MANIFEST" -sigfile "$HIVE_SIGNATURE" >/dev/null 2>&1 || hive_die 'Release signature verification failed'
+  if jq -e 'has("kind")' "$HIVE_MANIFEST" >/dev/null || [[ -n "${HIVE_INSTALL_KIND:-}" ]]; then
+    hive_configure_v4
+    return
+  fi
   jq -e '.components["hive-registry"]!=null' "$HIVE_MANIFEST" >/dev/null || hive_die 'This release has no Hive Registry. The registry is mandatory: use a release whose signed manifest includes hive-registry.'
   jq -e --arg version "$HIVE_VERSION" '.schema==1 and .version==$version and (.components|keys|all(.[];test("^[a-z][a-z0-9-]{0,47}$")))' "$HIVE_MANIFEST" >/dev/null || hive_die 'Release metadata does not match the requested version'
   hive_prompt_valid id 'Installation name' hive 'An installation name starts with a lowercase letter and has only lowercase letters, digits and hyphens (at most 48).' hive_valid_id
@@ -908,6 +921,7 @@ hive_external_validate() {
 }
 
 hive_manifest() {
+  local historical=${1:-}
   [[ "$HIVE_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[A-Za-z0-9.-]+)?$ ]] || hive_die 'An exact release version is required'
   local installation_kind manifest_kind manifest_directory=$HIVE_ROOT/releases
   installation_kind=$(jq -r 'if has("kind") then .kind|tostring else "" end' "$HIVE_CONFIG")
@@ -998,7 +1012,14 @@ hive_manifest() {
   HIVE_CONTROLLER_DIGEST=$(hive_controller_digest)
   HIVE_RELEASE_SUMMARY=$(jq -c --slurpfile config "$HIVE_CONFIG" '.components|with_entries(select(.key as $name|$config[0].components[$name]!=null))|map_values({image,productVersion:.version,storageFormat}|with_entries(select(.value!=null)))' "$HIVE_MANIFEST")
   if jq -e 'has("controllerSHA256")' "$HIVE_MANIFEST" >/dev/null; then
-    [[ $(jq -er .controllerSHA256 "$HIVE_MANIFEST") == "$HIVE_CONTROLLER_DIGEST" ]] || hive_die 'Signed release requires different controller source; use its original verified installer bundle'
+    if [[ "$historical" == split-bridge ]]; then
+      # Reading the source manifest never runs its controller. The independently
+      # verified target pair still pins this controller before any state is staged.
+      [[ -z "$installation_kind" && "$HIVE_OPERATION" == migrate-split ]] || hive_die 'Historical validation is restricted to the suite 3 split source'
+      HIVE_CONTROLLER_DIGEST=$(jq -er '.controllerSHA256|select(test("^[a-f0-9]{64}$"))' "$HIVE_MANIFEST")
+    else
+      [[ $(jq -er .controllerSHA256 "$HIVE_MANIFEST") == "$HIVE_CONTROLLER_DIGEST" ]] || hive_die 'Signed release requires different controller source; use its original verified installer bundle'
+    fi
   fi
   # Rendering depends on the relaxed limits choice, so it must select a distinct plan. Plans without it keep their digest.
   HIVE_PLAN_DIGEST=$( { sha256sum "$HIVE_CONFIG" | cut -d ' ' -f1; printf '%s\n' "$HIVE_MANIFEST_DIGEST" "$HIVE_CONTROLLER_DIGEST"; if [[ "${HIVE_ALLOW_MIGRATIONS:-false}" == true ]]; then printf 'allow-migrations\n'; fi; if [[ "${HIVE_RELAX_AUTH_LIMITS:-false}" == true ]]; then printf 'relax-auth-limits\n'; fi; } | sha256sum | cut -d ' ' -f1)
@@ -1477,6 +1498,16 @@ hive_main() {
         [[ "$command" == agent-servers ]] || hive_die '--operator-token-file applies only to agent-servers'
         (($#>=2)) && [[ -n $2 && $2 != --* ]] || hive_die "Missing value: $1"
         HIVE_OPS_OPERATOR_TOKEN_FILE=$2; shift 2;;
+      --ops-config|--agents-config|--backup-directory|--workspace)
+        [[ "$command" == migrate-split ]] || hive_die "$1 applies only to migrate-split"
+        (($#>=2)) && [[ -n $2 && $2 != --* ]] || hive_die "Missing value: $1"
+        case $1 in
+          --ops-config) HIVE_SPLIT_OPS_CONFIG=$2;;
+          --agents-config) HIVE_SPLIT_AGENTS_CONFIG=$2;;
+          --backup-directory) HIVE_SPLIT_BACKUP_DIRECTORY=$2;;
+          --workspace) HIVE_SPLIT_WORKSPACE=$2;;
+        esac
+        shift 2;;
       --profile|--model-url|--model)
         [[ "$command" == ardent ]] || hive_die "$1 applies only to ardent"
         (($#>=2)) && [[ -n $2 && $2 != --* ]] || hive_die "Missing value: $1"
@@ -1516,6 +1547,15 @@ hive_main() {
         (($#>=2)) && [[ -n "$2" && "$2" != --* ]] || hive_die "Missing value: $1"
         if [[ "$1" == --join-token-file ]]; then HIVE_AGENT_JOIN_TOKEN_FILE=$2; else HIVE_AGENT_JOIN_CA_FILE=$2; fi
         shift 2;;
+      --enrollment-token-file|--magnus-port)
+        [[ "$command" == magnus-agent && $# -ge 2 && -n "$2" && "$2" != --* ]] ||
+          hive_die "$1 needs a value and applies to magnus-agent install on Agent servers"
+        if [[ "$1" == --enrollment-token-file ]]; then HIVE_LINKED_NODE_TOKEN_FILE=$2; else HIVE_LINKED_NODE_PORT=$2; fi
+        shift 2;;
+      --kind)
+        [[ "$command" == install && -z "${HIVE_INSTALL_KIND:-}" && $# -ge 2 && "$2" =~ ^(ops|agents)$ ]] ||
+          hive_die 'Use --kind ops or --kind agents once with install'
+        HIVE_INSTALL_KIND=$2; shift 2;;
       --node-id|--port|--fingerprint|--previous|--approved-by|--approval-ref)
         [[ "$command" == magnus-trust ]] || hive_die 'Unknown option'
         (($#>=2)) && [[ -n $2 && $2 != --* ]] || hive_die "Missing value: $1"
@@ -1529,14 +1569,14 @@ hive_main() {
       *)
         [[ "$1" != --* ]] || hive_die 'Unknown option'
         case "$command" in
-          link|registry|agent-servers|migrate-native|cindertrace-collector|magnus-agent|ardent|console-clients|admin-access|setup|backups|add|logs|remove|skills-executor) registry_arguments+=("$1");;
+          link|registry|agent-servers|migrate-native|migrate-split|cindertrace-collector|magnus-agent|ardent|console-clients|admin-access|setup|backups|add|logs|remove|skills-executor) registry_arguments+=("$1");;
           magnus-trust) trust_arguments=("$1" "${trust_arguments[@]}");;
           *) hive_die 'Unknown option';;
         esac
         shift;;
     esac
   done
-  case "$command" in init|plan|install|join|link|status|doctor|logs|support-bundle|upgrade|post-upgrade|setup|rollback|backup|backups|adopt|restore|rehearse|add|remove|uninstall|agents-accept|skills-prepare|skills-executor|registry|agent-servers|magnus-trust|migrate-native|tls-refresh|cindertrace-collector|magnus-agent|ardent|console-clients|admin-access) ;; *) hive_die 'Unknown command';; esac
+  case "$command" in init|plan|install|join|leave|link|status|doctor|logs|support-bundle|upgrade|post-upgrade|setup|rollback|backup|backups|adopt|restore|rehearse|add|remove|uninstall|agents-accept|skills-prepare|skills-executor|registry|agent-servers|magnus-trust|migrate-native|migrate-split|tls-refresh|cindertrace-collector|magnus-agent|ardent|console-clients|admin-access) ;; *) hive_die 'Unknown command';; esac
   [[ "$HIVE_PREPARE_RECONCILIATION" != true || -z "$HIVE_RECONCILIATION" ]] || hive_die 'Choose --prepare-reconciliation or --reconciliation, not both'
   [[ "$command" != uninstall || "$HIVE_AGENT_DELETE_PROFILES" != true || "$HIVE_UNINSTALL_PURGE" == true ]] || hive_die '--delete-agent-profiles needs --purge: uninstall without it keeps all data'
   if [[ "$HIVE_RELAX_AUTH_LIMITS" == true ]]; then
@@ -1559,6 +1599,10 @@ hive_main() {
   trap hive_cleanup EXIT
   hive_registry_configuration "$command"
   hive_validate
+  if [[ -n "${HIVE_INSTALL_KIND:-}" ]]; then
+    jq -e --arg kind "$HIVE_INSTALL_KIND" '.kind==$kind' "$HIVE_CONFIG" >/dev/null ||
+      hive_die 'The configuration kind differs from --kind'
+  fi
   case "$command" in
     init|install|adopt|upgrade|rollback|restore)
       if jq -e '.kind!=null and .firewall==null' "$HIVE_CONFIG" >/dev/null; then
@@ -1577,13 +1621,19 @@ hive_main() {
     printf 'WARNING: this plan relaxes sign-in and password attempt limits. For testing only.\n' >&2
   fi
   case "$command" in
-    join|link)
+    join|leave|link)
       if [[ "$command" == link ]]; then
         [[ "${#registry_arguments[@]}" == 1 && "${registry_arguments[0]:-}" =~ ^(status|sync)$ ]] || hive_die 'Usage: hive.sh link status|sync'
       fi
       hive_need openssl; hive_need sha256sum; hive_manifest
       if [[ "$command" == join ]]; then
         HIVE_AGENT_LINK_INTERACTIVE=$interactive hive_agent_link join
+      elif [[ "$command" == leave ]]; then
+        if [[ "$confirmed" != true ]]; then
+          [[ "$interactive" == true && -t 0 ]] || hive_die 'Leaving an Agent link requires --yes or interactive confirmation'
+          hive_confirm 'Leave the Ops installation and revoke this Agent link?' || hive_die 'Cancelled'
+        fi
+        hive_agent_link leave
       elif [[ "${registry_arguments[0]}" == sync ]]; then
         hive_agent_link sync
       else hive_agent_link read; fi
@@ -1620,6 +1670,7 @@ hive_main() {
       HIVE_OPS_OPERATOR_INTERACTIVE=$interactive hive_ops_agent_servers "${registry_arguments[@]}"; return;;
     magnus-trust) hive_magnus_trust "${trust_arguments[@]}"; return;;
     migrate-native) hive_native_migrate "${registry_arguments[0]:-}" "$confirmed" "$hold_on_failure"; return;;
+    migrate-split) hive_need openssl; hive_need sha256sum; hive_migrate_split "${registry_arguments[@]}"; return;;
     tls-refresh) hive_need openssl; hive_need sha256sum; hive_manifest; hive_tls_refresh; return;;
     cindertrace-collector) hive_need openssl; hive_need sha256sum; hive_manifest; hive_cindertrace_collector "${registry_arguments[@]}"; return;;
     magnus-agent) hive_need openssl; hive_need sha256sum; hive_manifest; HIVE_CONFIRMED=$confirmed hive_magnus_agent "${registry_arguments[@]}"; return;;
@@ -1667,7 +1718,11 @@ hive_main() {
     skills-prepare) hive_skills_prepare;;
     init) hive_initialize;;
     restore) if [[ -n "$HIVE_NATIVE_RECOVERY_FILE" ]]; then hive_restore_native_recovery; else hive_lifecycle restore; fi;;
-    install|upgrade|rollback|adopt|rehearse|agents-accept) hive_lifecycle "$command";;
+    install|upgrade|rollback|adopt|rehearse|agents-accept)
+      if [[ "$command" == install && ${HIVE_V4_GUIDED:-false} == true && ${HIVE_INSTALL_KIND:-} == agents ]]; then
+        hive_guided_agent_join
+      fi
+      hive_lifecycle "$command";;
   esac
   if [[ "$command" == install ]]; then hive_setup_finish; fi
   if [[ "$command" == upgrade ]]; then hive_setup_refresh_certificate; hive_admin_access_offer "$interactive"; fi

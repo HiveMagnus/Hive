@@ -57,7 +57,8 @@ if (kinds) {
 }
 const agentsManifestFile = join(dirname(manifestFile), 'agents', basename(manifestFile));
 const products = inputs.products;
-assert.deepEqual(Object.keys(products).filter((name) => !OPTIONAL_PRODUCTS.includes(name)).sort(), [...CORE_PRODUCTS, ...FULL_PRODUCTS].sort(), 'Inputs must name exactly the suite product images, and optionally ' + OPTIONAL_PRODUCTS.join(', '));
+const requiredProducts = [...CORE_PRODUCTS, ...FULL_PRODUCTS, ...(kinds ? ['hivexui-agents'] : [])];
+assert.deepEqual(Object.keys(products).filter((name) => !OPTIONAL_PRODUCTS.includes(name)).sort(), requiredProducts.sort(), 'Inputs must name exactly the suite product images, and optionally ' + OPTIONAL_PRODUCTS.join(', '));
 for (const [name, product] of Object.entries(products)) {
   const tag = typeof product.image === 'string'
     && /^ghcr\.io\/[a-z0-9-]+\/[a-z0-9-]+:(\d+\.\d+\.\d+)(-node\d+\.\d+\.\d+)?$/.exec(product.image);
@@ -70,6 +71,18 @@ const datastoreReferences = datastoreProfileReferences(inputs.datastoreProfile);
 assertDatastoreProfileCurrent(version, inputs.datastoreProfile);
 const references = { ...products, ...datastoreReferences };
 const repository = (reference) => reference.replace(/[:@].*$/, '');
+if (kinds) {
+  const ops = products.hivexui;
+  const agents = products['hivexui-agents'];
+  assert.equal(repository(ops.image), 'ghcr.io/hivemagnus/hivexui-ops', 'Hive 4 needs the Ops console image');
+  assert.equal(repository(agents.image), 'ghcr.io/hivemagnus/hivexui-agents', 'Hive 4 needs the Agents console image');
+  assert.match(ops.version, /^\d+\.\d+\.\d+$/, 'Both console images need an exact product version');
+  assert.equal(ops.version, agents.version, 'The Ops and Agents consoles need the same product version');
+  for (const edition of [ops, agents]) {
+    assert.equal(edition.image.split(':')[1], ops.version, 'The console image tag must match its product version');
+    assert(edition.platforms.includes('linux/arm64'), 'Both console editions need linux/arm64');
+  }
+}
 if (products.embermend) {
   const parts = (products.magnus.version ?? '').split('.').map(Number);
   assert(parts.length === 3 && (parts[0] > 2 || parts[0] === 2 && parts[1] >= 5), 'Embermend requires the Magnus 2.5 managed remediation bridge or newer');
@@ -149,14 +162,17 @@ let pinned;
 if (args.check) {
   assert(existsSync(manifestFile), 'Nothing to check: ' + manifestFile);
   const current = JSON.parse(readFileSync(manifestFile, 'utf8'));
+  let agents;
   if (kinds) {
     assert(existsSync(agentsManifestFile), 'Nothing to check: ' + agentsManifestFile);
     // Each pinned digest is read from the kind that has the component; rebuilding both manifests
     // from them refuses a component the two pin differently.
-    current.components = { ...JSON.parse(readFileSync(agentsManifestFile, 'utf8')).components, ...current.components };
+    agents = JSON.parse(readFileSync(agentsManifestFile, 'utf8'));
+    current.components = { ...agents.components, ...current.components };
   }
   pinned = Object.fromEntries(Object.entries(references).map(([name, product]) => {
-    const component = name === 'chat-migrator' ? current.components.chattermost?.initialization : current.components[name.startsWith('datastore:') ? datastoreProfileComponent(name) : name];
+    const component = name === 'hivexui-agents' ? agents?.components.hivexui
+      : name === 'chat-migrator' ? current.components.chattermost?.initialization : current.components[name.startsWith('datastore:') ? datastoreProfileComponent(name) : name];
     assert(component?.image, name + ': missing from the manifest');
     assert.equal(repository(component.image), repository(product.image), name + ': image repository differs from the inputs');
     return [name, component.image];
@@ -168,6 +184,7 @@ if (args.check) {
   pinned = Object.fromEntries(Object.entries(references).map(([name, product]) => [name, resolveTag(name, product)]));
 }
 for (const [name, image] of Object.entries(pinned)) assert.match(image, /^[a-z0-9./-]+@sha256:[a-f0-9]{64}$/, name + ': not pinned by digest');
+if (kinds) assert.notEqual(pinned.hivexui.split('@')[1], pinned['hivexui-agents'].split('@')[1], 'The console editions need distinct digests');
 
 if (args['resolve-tags']) {
   for (const [name, reference] of Object.entries(references)) assert.equal(pinned[name], resolveTag(name, reference), name + ': published tag differs from the signed digest');
@@ -267,7 +284,7 @@ if (inputs.reviewedExtensions !== undefined) {
 applySuiteCatalog(manifest);
 const serialize = (value) => JSON.stringify(value, null, 2) + '\n';
 const document = serialize(kinds ? kindRelease(manifest, 'ops', { link, upgrade }) : manifest);
-const agentsDocument = kinds ? serialize(kindRelease(manifest, 'agents', { link, upgrade })) : undefined;
+const agentsDocument = kinds ? serialize(kindRelease(manifest, 'agents', { link, upgrade, consoleImage: pinned['hivexui-agents'] })) : undefined;
 
 if (args.check) {
   assert.equal(readFileSync(manifestFile, 'utf8'), document, manifestFile + ' differs from the reviewed contracts and its pinned digests');

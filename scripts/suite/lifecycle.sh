@@ -217,6 +217,9 @@ hive_lifecycle() {
       # command failed, so the installation cannot look finished with a wrong catalog.
       hive_registry_complete || hive_registry_failed "$operation"
       hive_all complete || hive_hold
+      if jq -e '.kind=="agents"' "$HIVE_CONFIG" >/dev/null; then
+        hive_agent_link sync || printf 'Hive: Agent services are active. Retry Registry synchronization with hive.sh link sync.\n' >&2
+      fi
       if [[ "$operation" == install ]]; then hive_install_summary; fi
       hive_checklist_report
       # Only once the upgrade completed on every host: its archive is now the installed release's.

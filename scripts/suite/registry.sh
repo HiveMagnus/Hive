@@ -23,7 +23,11 @@ hive_registry_configuration() {
   jq -e . "$HIVE_CONFIG" >/dev/null 2>&1 || hive_die 'Invalid installation configuration'
   if jq -e '.kind=="agents"' "$HIVE_CONFIG" >/dev/null; then
     if hive_registry_placed; then hive_die 'An Agent server uses the Hive Registry on Ops and cannot run a local one'; fi
-    case "$command" in plan|join|link) ;; *) hive_die 'Agent server lifecycle requires the linked controller workflow';; esac
+    case "$command" in
+      plan|join|leave|link|init|status|doctor|tls-refresh|magnus-agent) ;;
+      install) jq -e '.bootstrap!=null' "$HIVE_CONFIG" >/dev/null || hive_die 'Agent installation needs fresh bootstrap configuration';;
+      *) hive_die 'Agent server lifecycle requires the linked controller workflow';;
+    esac
     return 0
   fi
   hive_registry_placed && return 0
@@ -249,6 +253,10 @@ hive_registry_failed() {
 # Compares the registry to what the hosts actually run. Prints one JSON object.
 hive_registry_report() {
   local observed host path='' pins summary='null' list='null' report
+  if jq -e '.kind=="agents"' "$HIVE_CONFIG" >/dev/null; then
+    jq -n '{state:"remote",drift:[]}'
+    return
+  fi
   observed=$(hive_registry_observed)
   host=$(hive_registry_host)
   if jq -e 'any(.[];.active) and (any(.[].services[];.service=="hive-registry")|not)' <<< "$observed" >/dev/null; then
@@ -344,6 +352,11 @@ hive_registry_preflight() {
 
 hive_registry_doctor() {
   local report state
+  if jq -e '.kind=="agents"' "$HIVE_CONFIG" >/dev/null; then
+    HIVE_REGISTRY_STATE=remote
+    printf 'Hive Registry: managed by the linked Ops server\n'
+    return
+  fi
   report=$(hive_registry_report)
   state=$(jq -r .state <<< "$report")
   # Later doctor checks that need a running installation read it.

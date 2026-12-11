@@ -113,6 +113,11 @@ release's bytes only from the controller source of that release's tag.
    `KIND_COMPONENTS` in `scripts/suite/release-contracts.mjs`. Sign both in step 4, each with its own
    `.sig` beside it; `--check` and `check-suite-release.sh` check both. The Agents manifest is in a
    directory of its own because suite 3 launchers take every `releases/X.Y.Z*.json` for a release.
+
+   For Hive 4, `products.hivexui` names the `hivexui-ops` image and `products["hivexui-agents"]`
+   names the `hivexui-agents` image. Pin the same exact HiveXUI version for both, with
+   `linux/amd64` and `linux/arm64`. Each manifest records its own edition under `components.hivexui`.
+   Release image checks and notes include both digests.
 4. **Sign it** offline, on the machine that holds the publisher key. Sign the manifest, and the
    reviewed-extension list when the release has one, each with its own detached signature:
 

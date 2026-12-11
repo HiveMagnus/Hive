@@ -122,6 +122,19 @@
 	handle @magnus_agent_unsafe_path {
 		respond "API unavailable" 404
 	}
+	# Ops accepts the Embermend reader credential only on its separate GET interface.
+	@magnus_embermend_reader expression <<CEL
+		{$HIVE_OPS_SOURCE_POLICY:false} && {method} == "GET" && {path}.startsWith("/api/v1/embermend-read/")
+		CEL
+	handle @magnus_embermend_reader {
+		reverse_proxy {$MAGNUS_ENDPOINT:https://unconfigured.invalid} {
+			import stateless_backend {$MAGNUS_TLS_NAME:unconfigured.invalid}
+			header_up -*
+			header_up Authorization {http.request.header.Authorization}
+			header_up Accept {http.request.header.Accept}
+			header_up X-Forwarded-For {client_ip}
+		}
+	}
 	@magnus_agent expression <<CEL
 		({method} == "GET" && (
 			{path} == "/"

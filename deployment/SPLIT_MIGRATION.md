@@ -1,0 +1,24 @@
+# Preparing a Hive split rehearsal
+
+Read the bridge version from the matching signed Ops and Agents manifests. The Ops
+configuration retains the original installation ID, origin and directory. The proposed Agent
+server has its own ID, origin and non-overlapping directory. Review ownership for every source
+component before preparing any data.
+
+```sh
+./hive.sh migrate-split plan --config bridge.json --ops-config ops.json --agents-config agents.json
+```
+
+Use a protected local copy of the verified backup and a new private workspace outside either
+installation. The backup directory contains the receipt and archive from the same backup. The
+preparation command verifies their identity and checksums, restores the files, divides them by
+ownership and emits internal-network candidate definitions without published ports.
+
+```sh
+./hive.sh migrate-split prepare-rehearsal --config bridge.json --ops-config ops.json \
+  --agents-config agents.json --backup-directory /srv/hive-lab/backup --workspace /srv/hive-lab/rehearsal
+```
+
+Keep the original bridge backup and the matching signed release. Before rollout, the full
+rehearsal must verify existing identity access, product record counts, native profile placement
+and recovery from that backup in the lab.

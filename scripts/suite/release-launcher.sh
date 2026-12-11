@@ -147,9 +147,10 @@ hive_release_checkout() (
 # The newest release manifest in this checkout whose signature verifies with this checkout's
 # publisher key, as a path. Prints nothing when there is none.
 hive_release_newest_signed() {
-  local name
+  local name channel=${1:-}
   [[ -d "$HIVE_ROOT/releases" ]] || return 0
   while IFS= read -r name; do
+    [[ "$channel" != legacy || "$name" == 3.* ]] || continue
     [[ -f "$HIVE_ROOT/releases/$name.json.sig" && ! -L "$HIVE_ROOT/releases/$name.json" ]] || continue
     openssl pkeyutl -verify -pubin -inkey "$HIVE_ROOT/trust/publisher.pub" -rawin -in "$HIVE_ROOT/releases/$name.json" \
       -sigfile "$HIVE_ROOT/releases/$name.json.sig" >/dev/null 2>&1 || continue
@@ -172,14 +173,25 @@ hive_release_withdrawn() {
 # answer from the release index that names an older release (a stale or altered answer, or a
 # release that was unpublished) is refused. An exact --release still selects any signed release.
 hive_release_check_latest() {
-  local version=$1 newest floor
-  newest=$(hive_release_newest_signed)
+  local version=$1 channel=${2:-} newest floor
+  newest=$(hive_release_newest_signed "$channel")
   [[ -n "$newest" ]] || return 0
   floor=$(jq -r '.version // empty' "$newest" 2>/dev/null) || floor=''
   [[ $floor =~ ^[0-9]+\.[0-9]+\.[0-9]+$ && $newest == "$HIVE_ROOT/releases/$floor.json" ]] || return 0
   if hive_release_version_before "$version" "$floor"; then
     hive_die "latest resolved to release $version, which is older than release $floor, the newest signed release in this checkout. The latest channel does not go back to an older release. If $floor is not published yet, or you want $version, pass it as an exact version: --release $version"
   fi
+}
+
+hive_release_latest_legacy() {
+  local versions
+  versions=$(curl --fail --silent --show-error --location --proto '=https' --proto-redir '=https' \
+    --connect-timeout 15 --max-time 60 'https://api.github.com/repos/HiveMagnus/Hive/releases?per_page=100' |
+    jq -r 'if type!="array" then error("Unexpected release index") else .[] end |
+      select(.draft==false and .prerelease==false) | .tag_name | strings | select(test("^v3\\.[0-9]+\\.[0-9]+$")) | ltrimstr("v")') ||
+    hive_die 'Could not resolve the latest published Hive 3 release; retry or specify an exact version'
+  [[ -n "$versions" ]] || hive_die 'No published Hive 3 release in the release index; specify your signed bridge version'
+  sort -rV <<< "$versions" | sed -n '1p'
 }
 
 # A refused release stops before it can plan, install or upgrade; HIVE_ALLOW_WITHDRAWN_RELEASE set
@@ -239,22 +251,27 @@ hive_release_recorded_controller() { # COMMAND ORIGINAL_ARGUMENTS...
 
 hive_release_launch() {
   local command=install requested='' explicit_manifest=false release_index=-1 index=0 option version tag checkout digest
+  local installation_config='' channel='' interactive=true
   local -a arguments=("$@")
   if (($#)) && [[ $1 != --* ]]; then command=$1; index=1; fi
+  # The V4 controller checks both target manifests and reads the V3 bridge as input.
+  [[ "$command" != migrate-split ]] || return 0
   # Parse option values as values: a config filename must never become a launcher option.
   while ((index < ${#arguments[@]})); do
     option=${arguments[index]}
     case "$option" in
       --help|-h) return 0;;
-      --release|--config|--manifest|--signature|--trust-key|--archive|--reconciliation|--sources|--file|--host|--ssh-config|--sudo-password-file|--node-id|--port|--fingerprint|--previous|--approved-by|--approval-ref|--join-token-file|--agent-ca-file)
+      --release|--kind|--config|--manifest|--signature|--trust-key|--archive|--reconciliation|--sources|--file|--host|--ssh-config|--sudo-password-file|--node-id|--port|--fingerprint|--previous|--approved-by|--approval-ref|--join-token-file|--agent-ca-file)
         ((index+1 < ${#arguments[@]})) && [[ -n ${arguments[index+1]} && ${arguments[index+1]} != --* ]] || return 0
         if [[ $option == --release ]]; then
           [[ $release_index == -1 ]] || hive_die 'Pass --release only once'
           release_index=$((index+1)); requested=${arguments[release_index]}
         fi
         case "$option" in --manifest|--signature|--trust-key) explicit_manifest=true;; esac
+        [[ "$option" != --config ]] || installation_config=${arguments[index+1]}
         index=$((index+2));;
-      --yes|--non-interactive|--hold-on-failure|--stopped|--allow-migrations|--relax-auth-limits|--install-node|--trust) index=$((index+1));;
+      --non-interactive) interactive=false; index=$((index+1));;
+      --yes|--hold-on-failure|--stopped|--allow-migrations|--relax-auth-limits|--install-node|--trust) index=$((index+1));;
       --) [[ "$command" == admin-access ]] && break; return 0;;
       *)
         if [[ "$command" == admin-access && "$option" != --* ]] ||
@@ -291,12 +308,25 @@ hive_release_launch() {
       jq -er 'select(.draft==false and .prerelease==false) | .tag_name | select(type=="string" and test("^v[0-9]+\\.[0-9]+\\.[0-9]+$"))') || hive_die 'Could not resolve the latest published Hive suite release; retry or specify an exact version'
     version=${tag#v}
     [[ ${version%%.*} -ge 2 ]] || hive_die 'GitHub latest is a legacy release; specify an exact Hive suite version'
+    if [[ ${version%%.*} -ge 4 ]]; then
+      if [[ -z "$installation_config" && "$command" == upgrade ]]; then
+        local HIVE_CONFIG
+        hive_discover_config "$interactive"
+        installation_config=$HIVE_CONFIG
+        arguments+=(--config "$installation_config")
+      fi
+      if [[ -f "$installation_config" && ! -L "$installation_config" ]] &&
+        jq -e '.schema==1 and (has("kind")|not) and (.release|strings|test("^[23]\\.[0-9]+\\.[0-9]+$"))' "$installation_config" >/dev/null; then
+        channel=legacy
+        version=$(hive_release_latest_legacy) || exit 1
+      fi
+    fi
     printf 'Hive: latest resolved to %s\n' "$version" >&2
   fi
   [[ $version =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[A-Za-z0-9.-]+)?$ ]] || hive_die 'Use --release latest or an exact version such as 2.0.5'
   hive_need jq; hive_need sha256sum
   if [[ "$command" != admin-access ]]; then hive_need openssl; hive_release_check_withdrawn "$version"; fi
-  if [[ $requested == latest ]]; then hive_need openssl; hive_release_check_latest "$version"; fi
+  if [[ $requested == latest ]]; then hive_need openssl; hive_release_check_latest "$version" "$channel"; fi
   arguments[release_index]=$version
   # Exact versions can run from a matching local checkout. Channel launches always
   # retain a verified tag so installed timers can keep using the selected controller.

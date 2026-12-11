@@ -548,7 +548,7 @@ export function checkReleaseUpgrade(upgrade, version) {
 // with their contracts unchanged, the private networks they use, and its profiles. Both kinds
 // carry the same controller digest, link and upgrade floor. Every component of the release
 // belongs to a kind, so a new one cannot be left out of both without a decision here.
-export function kindRelease(manifest, kind, { link, upgrade }) {
+export function kindRelease(manifest, kind, { link, upgrade, consoleImage }) {
   const sets = KIND_COMPONENTS[kind] ?? (() => { throw new Error('Unknown release kind ' + kind); })();
   const assigned = new Set(RELEASE_KINDS.flatMap(kindComponentNames));
   for (const name of Object.keys(manifest.components)) if (!assigned.has(name)) throw new Error(name + ' belongs to no release kind (KIND_COMPONENTS)');
@@ -557,6 +557,7 @@ export function kindRelease(manifest, kind, { link, upgrade }) {
   }
   const names = kindComponentNames(kind).filter((name) => manifest.components[name]).sort();
   const components = Object.fromEntries(names.map((name) => [name, manifest.components[name]]));
+  if (consoleImage !== undefined) components.hivexui = { ...components.hivexui, image: consoleImage };
   for (const [name, component] of Object.entries(components)) {
     for (const dependency of [...(component.requiresLocal ?? []), ...Object.keys(component.service.depends_on ?? {})]) {
       if (!components[dependency]) throw new Error(`${name} needs ${dependency}, which kind ${kind} does not have`);
@@ -577,6 +578,10 @@ export function kindRelease(manifest, kind, { link, upgrade }) {
     // The Registry image also carries the signed join client. The Agent controller runs only
     // that client from this digest, without starting or installing a Registry service.
     link: { protocol: link.protocol, accepts: [...link.accepts], toolImage: manifest.components['hive-registry'].image },
+    ...(kind === 'agents' && manifest.components.magnus?.agentPackage ? {
+      agentPackage: manifest.components.magnus.agentPackage,
+      ...(manifest.components.magnus.reviewedExtensions ? { reviewedExtensions: manifest.components.magnus.reviewedExtensions } : {}),
+    } : {}),
     upgrade: { ...upgrade }, ...(withdrawn ? { withdrawn } : {}),
   };
 }

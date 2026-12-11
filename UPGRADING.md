@@ -76,6 +76,10 @@ Use `hive.sh link sync --config PATH` to send the active Agent installation's si
 and current container observations to the Ops Registry. Unavailable Ops services leave the
 snapshot queued on the Agent host. Repeat the command to reconcile and send it.
 
+An existing Suite 3 configuration resolves `--release latest` within the published Suite 3
+line. Use the signed Hive 4 controller and the proposed configurations for both sites when
+[preparing a split rehearsal](deployment/SPLIT_MIGRATION.md).
+
 ## Hive 4 Registry groundwork
 
 The Registry migration `0002_installations` keeps the existing installation and its
