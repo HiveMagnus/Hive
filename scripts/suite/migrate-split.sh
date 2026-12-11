@@ -68,7 +68,8 @@ hive_split_map() { # bridge JSON, Ops JSON, Agents JSON as files
 }
 
 hive_migrate_split() (
-  [[ ${1:-} == plan && $# == 1 ]] || hive_die 'Use hive.sh migrate-split plan --config PATH --ops-config PATH --agents-config PATH'
+  [[ $# == 1 && ( "$1" == plan || "$1" == prepare-rehearsal ) ]] ||
+    hive_die 'Use hive.sh migrate-split plan or prepare-rehearsal with --config, --ops-config and --agents-config'
   [[ -n "${HIVE_SPLIT_OPS_CONFIG:-}" && -n "${HIVE_SPLIT_AGENTS_CONFIG:-}" ]] || hive_die 'Supply both proposed installation configuration files'
   for config in "$HIVE_SPLIT_OPS_CONFIG" "$HIVE_SPLIT_AGENTS_CONFIG"; do
     [[ -f "$config" && ! -L "$config" ]] || hive_die 'Split target configurations must be regular files'
@@ -76,10 +77,19 @@ hive_migrate_split() (
   local temporary
   temporary=$(mktemp -d)
   trap 'rm -rf -- "$temporary"' EXIT
-  hive_manifest
+  hive_manifest split-bridge
   jq -n --slurpfile config "$HIVE_CONFIG" --slurpfile manifest "$HIVE_MANIFEST" --arg plan "$HIVE_PLAN_DIGEST" \
     --arg digest "$HIVE_MANIFEST_DIGEST" '{config:$config[0],manifest:$manifest[0],planDigest:$plan,manifestDigest:$digest}' > "$temporary/bridge.json"
   hive_split_target "$HIVE_SPLIT_OPS_CONFIG" ops > "$temporary/ops.json"
   hive_split_target "$HIVE_SPLIT_AGENTS_CONFIG" agents > "$temporary/agents.json"
-  hive_split_map "$temporary/bridge.json" "$temporary/ops.json" "$temporary/agents.json"
+  if [[ "$1" == plan ]]; then
+    [[ -z "${HIVE_SPLIT_BACKUP_DIRECTORY:-}${HIVE_SPLIT_WORKSPACE:-}" ]] || hive_die 'Backup and workspace arguments apply to prepare-rehearsal'
+    hive_split_map "$temporary/bridge.json" "$temporary/ops.json" "$temporary/agents.json"
+  else
+    [[ -n "${HIVE_SPLIT_BACKUP_DIRECTORY:-}" && -n "${HIVE_SPLIT_WORKSPACE:-}" ]] ||
+      hive_die 'Preparing a split rehearsal needs --backup-directory and --workspace'
+    hive_need python3
+    hive_split_map "$temporary/bridge.json" "$temporary/ops.json" "$temporary/agents.json" > "$temporary/plan.json"
+    python3 "$HIVE_ROOT/scripts/suite/split-archive.py" "$temporary/plan.json" "$HIVE_SPLIT_BACKUP_DIRECTORY" "$HIVE_SPLIT_WORKSPACE"
+  fi
 )

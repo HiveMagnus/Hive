@@ -168,7 +168,7 @@ hive_runtime_files() {
     scripts/suite/magnus-agent.sh scripts/suite/magnus-agent-host.sh scripts/suite/ardent-setup.sh scripts/suite/ardent-setup.mjs scripts/suite/ardent-enrollment.mjs scripts/suite/node-enrollment.mjs scripts/suite/terminal-authority.mjs \
     scripts/suite/console-clients.sh scripts/suite/console-clients-host.sh scripts/suite/browser-signin-host.sh \
     scripts/suite/admin-access.sh scripts/suite/admin-access-host.sh scripts/suite/admin-access-files-host.sh scripts/suite/admin-access-data.mjs scripts/suite/admin-access-identity.mjs scripts/suite/admin-access-native.mjs \
-    scripts/suite/migrate-split.sh \
+    scripts/suite/migrate-split.sh scripts/suite/split-archive.py \
     scripts/suite/post-upgrade.sh scripts/suite/setup-checklist.sh \
     scripts/suite/retention.sh scripts/suite/retention-host.sh scripts/suite/retention-schedule.sh scripts/suite/rehearsal-copy-host.sh \
     scripts/suite/add-product.sh scripts/suite/add-product-host.sh scripts/suite/product-files-host.sh scripts/suite/remove-product-host.sh \
@@ -220,6 +220,7 @@ hive_default_release() {
     fi
     printf '%s\n' "$configured"; return
   fi
+  if [[ "${HIVE_OPERATION:-}" == migrate-split ]]; then printf '%s\n' "$configured"; return; fi
   # Outside a complete checkout there is no own release, and the file's release stands.
   own=$( (hive_checkout_release) 2>/dev/null ) || own=''
   if [[ -n "$own" && "$own" != "$configured" ]] && { [[ "${HIVE_OPERATION:-}" != rollback && $(printf '%s\n%s\n' "$configured" "$own" | sort -V | tail -n 1) == "$own" ]] ||
@@ -259,8 +260,10 @@ Usage: hive.sh [init|plan|install|join|link|status|doctor|logs|support-bundle|up
   --non-interactive      Never prompt; fail when required input is missing
   --join-token-file PATH  join only: read the one-time Ops token (use - for stdin)
   --agent-ca-file PATH    join only: the Agent server's public CA file on its host
-  --ops-config FILE      migrate-split plan: proposed configuration for the retained Ops server
-  --agents-config FILE   migrate-split plan: proposed configuration for the Agent server
+  --ops-config FILE      migrate-split: proposed configuration for the retained Ops server
+  --agents-config FILE   migrate-split: proposed configuration for the Agent server
+  --backup-directory DIR  migrate-split prepare-rehearsal: protected local backup directory
+  --workspace DIR        migrate-split prepare-rehearsal: new local directory for restored copies
   --yes                  Apply the displayed plan without an interactive prompt
   --archive ID           Protected installation backup ID
   --stopped              backup only: stop every service while the archive is written, instead
@@ -909,6 +912,7 @@ hive_external_validate() {
 }
 
 hive_manifest() {
+  local historical=${1:-}
   [[ "$HIVE_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[A-Za-z0-9.-]+)?$ ]] || hive_die 'An exact release version is required'
   local installation_kind manifest_kind manifest_directory=$HIVE_ROOT/releases
   installation_kind=$(jq -r 'if has("kind") then .kind|tostring else "" end' "$HIVE_CONFIG")
@@ -999,7 +1003,14 @@ hive_manifest() {
   HIVE_CONTROLLER_DIGEST=$(hive_controller_digest)
   HIVE_RELEASE_SUMMARY=$(jq -c --slurpfile config "$HIVE_CONFIG" '.components|with_entries(select(.key as $name|$config[0].components[$name]!=null))|map_values({image,productVersion:.version,storageFormat}|with_entries(select(.value!=null)))' "$HIVE_MANIFEST")
   if jq -e 'has("controllerSHA256")' "$HIVE_MANIFEST" >/dev/null; then
-    [[ $(jq -er .controllerSHA256 "$HIVE_MANIFEST") == "$HIVE_CONTROLLER_DIGEST" ]] || hive_die 'Signed release requires different controller source; use its original verified installer bundle'
+    if [[ "$historical" == split-bridge ]]; then
+      # Reading the source manifest never runs its controller. The independently
+      # verified target pair still pins this controller before any state is staged.
+      [[ -z "$installation_kind" && "$HIVE_OPERATION" == migrate-split ]] || hive_die 'Historical validation is restricted to the suite 3 split source'
+      HIVE_CONTROLLER_DIGEST=$(jq -er '.controllerSHA256|select(test("^[a-f0-9]{64}$"))' "$HIVE_MANIFEST")
+    else
+      [[ $(jq -er .controllerSHA256 "$HIVE_MANIFEST") == "$HIVE_CONTROLLER_DIGEST" ]] || hive_die 'Signed release requires different controller source; use its original verified installer bundle'
+    fi
   fi
   # Rendering depends on the relaxed limits choice, so it must select a distinct plan. Plans without it keep their digest.
   HIVE_PLAN_DIGEST=$( { sha256sum "$HIVE_CONFIG" | cut -d ' ' -f1; printf '%s\n' "$HIVE_MANIFEST_DIGEST" "$HIVE_CONTROLLER_DIGEST"; if [[ "${HIVE_ALLOW_MIGRATIONS:-false}" == true ]]; then printf 'allow-migrations\n'; fi; if [[ "${HIVE_RELAX_AUTH_LIMITS:-false}" == true ]]; then printf 'relax-auth-limits\n'; fi; } | sha256sum | cut -d ' ' -f1)
@@ -1473,10 +1484,15 @@ hive_main() {
         [[ "$command" == registry ]] || hive_die '--file applies only to registry'
         (($#>=2)) && [[ -n $2 && $2 != --* ]] || hive_die "Missing value: $1"
         HIVE_REGISTRY_FILE=$2; shift 2;;
-      --ops-config|--agents-config)
+      --ops-config|--agents-config|--backup-directory|--workspace)
         [[ "$command" == migrate-split ]] || hive_die "$1 applies only to migrate-split"
         (($#>=2)) && [[ -n $2 && $2 != --* ]] || hive_die "Missing value: $1"
-        if [[ "$1" == --ops-config ]]; then HIVE_SPLIT_OPS_CONFIG=$2; else HIVE_SPLIT_AGENTS_CONFIG=$2; fi
+        case $1 in
+          --ops-config) HIVE_SPLIT_OPS_CONFIG=$2;;
+          --agents-config) HIVE_SPLIT_AGENTS_CONFIG=$2;;
+          --backup-directory) HIVE_SPLIT_BACKUP_DIRECTORY=$2;;
+          --workspace) HIVE_SPLIT_WORKSPACE=$2;;
+        esac
         shift 2;;
       --profile|--model-url|--model)
         [[ "$command" == ardent ]] || hive_die "$1 applies only to ardent"

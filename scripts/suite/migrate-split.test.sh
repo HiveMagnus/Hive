@@ -35,7 +35,7 @@ make_release() {
   local config=$1 output=$2
   jq -nc --slurpfile c "$config" --arg controller "$digest" '
     $c[0] as $c | ($c.components|keys) as $names |
-    {schema:1,version:$c.release,controllerSHA256:$controller,profiles:{core:$names,full:$names},
+    {schema:1,version:$c.release,controllerSHA256:(if $c.kind then $controller else "b"*64 end),profiles:{core:$names,full:$names},
      components:($names|map({key:.,value:{
        kind:(if .=="hivexui" then "static-ui" elif .=="ingress" then "ingress" elif test("-(qdrant|redis)$") then "datastore" else "application" end),
        version:"1.9.0",image:("registry.example.com/"+.+"@sha256:"+("a"*64)),service:{user:"1000:1000",healthcheck:{test:["CMD","true"]}}
@@ -54,7 +54,7 @@ make_release "$temporary/ops.json" "$controller/releases/4.0.0.json"
 make_release "$temporary/agents.json" "$controller/releases/agents/4.0.0.json"
 
 plan() {
-  "$controller/hive.sh" migrate-split plan --config "$temporary/bridge.json" --ops-config "$1" --agents-config "$2" --non-interactive
+  "$controller/hive.sh" migrate-split plan --release 3.90.0 --config "$temporary/bridge.json" --ops-config "$1" --agents-config "$2" --non-interactive
 }
 plan "$temporary/ops.json" "$temporary/agents.json" > "$temporary/plan.json"
 jq -e '
@@ -78,6 +78,49 @@ jq '.hosts.control.directory="/opt/fixture-ops/copy" | .console.runtimeFile="/op
 reject_plan "$temporary/ops.json" "$temporary/overlap.json" 'non-overlapping installation directory'
 jq '.ops.installation="wrong-ops"' "$temporary/agents.json" > "$temporary/other-ops.json"
 reject_plan "$temporary/ops.json" "$temporary/other-ops.json" 'an Ops link to the retained installation'
+
+backup="$temporary/backup"; restored="$temporary/fixture"; work="$temporary/rehearsal"
+mkdir -p "$backup" "$restored"/{data/{hivemem,oathweave},config/hivemem,native-profiles,releases}
+printf 'fixture memory\n' > "$restored/data/hivemem/record"
+printf 'fixture identity\n' > "$restored/data/oathweave/record"
+printf 'fixture setting\n' > "$restored/config/hivemem.env"
+printf 'fixture profile\n' > "$restored/native-profiles/profile"
+jq '{services:(.components|map_values({}))}' "$temporary/bridge.json" > "$restored/compose.json"
+jq -n --arg digest "$(jq -r '.bridge.manifestDigest' "$temporary/plan.json")" \
+  '{version:"3.90.0",$digest}' > "$restored/receipt.json"
+jq -n '{schema:1,installation:"fixture-ops",host:"control",uuid:"fixture-uuid"}' > "$restored/installation.json"
+test_tree_digest() { (cd "$1" && find . -type f -print0 | sort -z | xargs -0 -r sha256sum --zero) | sha256sum | cut -d ' ' -f1; }
+write_fixture_backup() {
+  tar -czf "$backup/state.tar.gz" -C "$restored" data config releases native-profiles compose.json receipt.json installation.json
+  jq -n --slurpfile receipt "$restored/receipt.json" --slurpfile owner "$restored/installation.json" \
+    --arg sha256 "$(sha256sum "$backup/state.tar.gz" | cut -d ' ' -f1)" \
+    --arg dataSHA256 "$(test_tree_digest "$restored/data")" --arg configSHA256 "$(test_tree_digest "$restored/config")" \
+    '$owner[0]+{verified:true,release:$receipt[0],$sha256,$dataSHA256,$configSHA256}' > "$backup/receipt.json"
+}
+prepare() {
+  "$controller/hive.sh" migrate-split prepare-rehearsal --config "$temporary/bridge.json" --ops-config "$temporary/ops.json" \
+    --agents-config "$temporary/agents.json" --backup-directory "$backup" --workspace "$1" --non-interactive
+}
+write_fixture_backup
+source_sum=$(sha256sum "$backup/state.tar.gz")
+prepare "$work" | jq -e '.stage=="prepared" and .productsStarted==false and .placements.hivemem=="transfer-to-agents"' >/dev/null
+cmp "$work/ops/data/oathweave/record" "$restored/data/oathweave/record"
+cmp "$work/agents/data/hivemem/record" "$restored/data/hivemem/record"
+cmp "$work/agents/config/hivemem.env" "$restored/config/hivemem.env"
+cmp "$work/agents/native-profiles/profile" "$restored/native-profiles/profile"
+[[ ! -e "$work/ops/data/hivemem" && ! -e "$work/agents/data/oathweave" &&
+   ! -e "$work/ops/compose.json" && -f "$work/bridge-records/compose.json" &&
+   $(stat -c %a "$work") == 700 && $(sha256sum "$backup/state.tar.gz") == "$source_sum" ]] ||
+  fail 'Archive preparation does not preserve isolation and source bytes'
+if prepare "$work" > "$temporary/rejected" 2>&1; then fail 'Existing rehearsal workspace was reused'; fi
+printf x >> "$backup/state.tar.gz"
+if prepare "$temporary/damaged" > "$temporary/rejected" 2>&1; then fail 'Corrupt archive was accepted'; fi
+grep -Fq 'Backup archive checksum differs' "$temporary/rejected"
+ln -s record "$restored/data/hivemem/linked"
+write_fixture_backup
+if prepare "$temporary/unsafe" > "$temporary/rejected" 2>&1; then fail 'Archive with link was accepted'; fi
+grep -Fq 'Archive contains a link' "$temporary/rejected"
+
 printf '\n' >> "$controller/releases/agents/4.0.0.json"
 reject_plan "$temporary/ops.json" "$temporary/agents.json" 'signature'
-printf 'Passed: signed split plans preserve Ops identity, map data ownership and reject incomplete or unverified targets.\n'
+printf 'Passed: signed split plans preserve Ops identity and prepare private restored copies without starting services.\n'

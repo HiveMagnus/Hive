@@ -241,6 +241,8 @@ hive_release_launch() {
   local command=install requested='' explicit_manifest=false release_index=-1 index=0 option version tag checkout digest
   local -a arguments=("$@")
   if (($#)) && [[ $1 != --* ]]; then command=$1; index=1; fi
+  # The V4 controller checks both target manifests and reads the V3 bridge as input.
+  [[ "$command" != migrate-split ]] || return 0
   # Parse option values as values: a config filename must never become a launcher option.
   while ((index < ${#arguments[@]})); do
     option=${arguments[index]}

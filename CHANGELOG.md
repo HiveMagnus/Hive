@@ -6,6 +6,9 @@ All notable changes to this project are documented in this file. The format is b
 
 ## [Unreleased]
 
+- Split rehearsal preparation verifies a protected Suite 3 backup against the signed bridge and
+  creates private Ops and Agent workspaces from the verified archive.
+
 - Documents the planned Hive 4 design, an Ops server with joined Agent servers, in
   [docs/HIVE_V4_ARCHITECTURE.md](docs/HIVE_V4_ARCHITECTURE.md). No behaviour change.
 - Groundwork for Hive 4, which installs an Ops server and Agent servers separately. Nothing changes
