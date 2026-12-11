@@ -5,8 +5,8 @@ For Hive 4, start with the [Ops installation](OPS.md), then follow the
 HTTPS origin. Existing Suite 3 installations start with the [split migration](SPLIT_MIGRATION.md).
 
 ```bash
-./hive.sh install --kind ops --release 4.0.1
-./hive.sh install --kind agents --release 4.0.1
+./hive.sh install --kind ops --release 4.0.2
+./hive.sh install --kind agents --release 4.0.2
 ```
 
 The launcher selects the signed release for each kind. The procedures below also cover
@@ -46,7 +46,7 @@ cd hive
 ```
 
 Run the preparation commands from this checkout. `--release latest` resolves the published
-release once and runs its matching tagged controller; an exact `--release 4.0.1` selects that
+release once and runs its matching tagged controller; an exact `--release 4.0.2` selects that
 version instead. The launcher prints the version and retained checkout path, under
 `${XDG_DATA_HOME:-$HOME/.local/share}/hive/releases/`. The signed release still pins the exact
 controller source. After setup, switch to the retained release checkout printed by the launcher
@@ -207,7 +207,7 @@ it offers to continue with the saved file instead of asking everything again. Us
 so a new release cannot change the plan between commands. Unattended, for example with an existing Hive 4 configuration:
 
 ```bash
-./hive.sh install --config ~/.config/hive/hive/installation.json --release 4.0.1
+./hive.sh install --config ~/.config/hive/hive/installation.json --release 4.0.2
 ```
 
 After setup, change to the retained release checkout path printed by the launcher before
@@ -388,6 +388,7 @@ across several releases needs the flag when any release it crosses does):
 | [3.25.9](../UPGRADING.md#suite-3259-native-node-security-update) | 3.25.8 | No | Patched Node.js minimum for the native Magnus agent and Node 26.15.0 for backup and recovery. |
 | [4.0.0](../UPGRADING.md#suite-400-separate-ops-and-agent-servers) | 3.25.9 | Yes | The 4.0.0 tag did not publish a suite release. Use Suite 4.0.1. |
 | [4.0.1](../UPGRADING.md#suite-401-separate-ops-and-agent-servers) | 3.25.9 | Yes | Use the signed split migration and qualify the exact stopped archive. The first published Hive 4 release supports both installation kinds. |
+| [4.0.2](../UPGRADING.md#suite-402-activate-reviewed-agent-data) | 4.0.1 Ops or 3.25.9 | Only when splitting from Suite 3.25.9. | The product pins stay unchanged. First activation with recovered Agent stores uses the reviewed adoption procedure. |
 <!-- upgrade-matrix:end -->
 
 Use an exact version instead of `latest` to review and apply upgrades within the installed kind.
@@ -458,10 +459,10 @@ this case, so its receipt follows that checkout.
 Then finish maintenance from the retained release checkout with the individual commands:
 
 ```bash
-./hive.sh magnus-agent status --config ~/.config/hive/hive/installation.json --release 4.0.1
-./hive.sh magnus-agent install --config ~/.config/hive/hive/installation.json --release 4.0.1
-./hive.sh console-clients add --config ~/.config/hive/hive/installation.json --release 4.0.1
-./hive.sh doctor --config ~/.config/hive/hive/installation.json --release 4.0.1
+./hive.sh magnus-agent status --config ~/.config/hive/hive/installation.json --release 4.0.2
+./hive.sh magnus-agent install --config ~/.config/hive/hive/installation.json --release 4.0.2
+./hive.sh console-clients add --config ~/.config/hive/hive/installation.json --release 4.0.2
+./hive.sh doctor --config ~/.config/hive/hive/installation.json --release 4.0.2
 ```
 
 Run the Magnus commands with the Agent server configuration that owns the host agent;

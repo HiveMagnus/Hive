@@ -34,6 +34,16 @@ holds its transaction for recovery, as described in
 delete transaction or runtime receipts to force another attempt. See also
 [the upgrade procedure](deployment/QUICKSTART.md#8-upgrade).
 
+## Suite 4.0.2: Activate reviewed Agent data
+
+Hive 4.0.2 adds first activation of reviewed Emberpath, HiveMem and Qdrant stores after an
+Agent server joins its Ops directory. Initialize the Agent with this release before staging the
+reviewed files. Follow [the recovery activation procedure](deployment/AGENT_SERVERS.md#activating-reviewed-recovered-product-stores).
+
+The product image pins and link protocol match Hive 4.0.1. An Ops installation can upgrade from
+4.0.1 with its signed controller. Existing Suite 3 installations still split from signed 3.25.9
+using the [split migration procedure](deployment/SPLIT_MIGRATION.md).
+
 ## Suite 4.0.1: Separate Ops and Agent servers
 
 Hive 4.0.1 is the first published Hive 4 release. The split rehearsal supports Docker Compose versions that read environment references before selecting services.
