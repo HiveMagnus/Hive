@@ -44,6 +44,10 @@ make_release() {
       upgrade:{minSuiteFrom:"3.90.0"}} else {} end)
   ' > "$output"
   hive_test_catalog "$output"
+  if jq -e '.kind=="ops"' "$output" >/dev/null; then
+    jq '.components.oathweave += {storageFormat:"fixture-2",migration:{from:"fixture-1",command:["migrate","--fixture"]}}' \
+      "$output" > "$output.tmp"; mv "$output.tmp" "$output"
+  fi
   if jq -e '.kind=="agents"' "$output" >/dev/null; then
     jq 'del(.components["hive-registry"])' "$output" > "$output.tmp"; mv "$output.tmp" "$output"
   fi
@@ -91,6 +95,13 @@ reject_plan "$temporary/ops.json" "$temporary/other-ops.json" 'an Ops link to th
 backup="$temporary/backup"; restored="$temporary/fixture"; work="$temporary/rehearsal"
 mkdir -p "$backup" "$restored"/{data/{hivemem,oathweave},config/hivemem,native-profiles,releases}
 mkdir -p "$restored/data/oathweave/iam"
+while IFS= read -r component; do
+  mkdir -p "$restored/data/$component" "$restored/config/$component"
+  if jq -e --arg name "$component" '.components[$name].envFile!=null' "$temporary/bridge.json" >/dev/null; then
+    printf 'FIXTURE_VALUE=archive\n' > "$restored/config/$component.env"
+  fi
+done < <(jq -r '.components|keys[]' "$temporary/bridge.json")
+printf '{"oathweave":"fixture-1","hive-registry":"hive-registry-v1"}\n' > "$restored/data-formats.json"
 python3 - "$restored/data/oathweave/iam/iam.db" <<'PY'
 import sqlite3
 import sys
@@ -115,7 +126,7 @@ jq -n --arg digest "$(jq -r '.bridge.manifestDigest' "$temporary/plan.json")" \
 jq -n '{schema:1,installation:"fixture-ops",host:"control",uuid:"fixture-uuid"}' > "$restored/installation.json"
 test_tree_digest() { (cd "$1" && find . -type f -print0 | sort -z | xargs -0 -r sha256sum --zero) | sha256sum | cut -d ' ' -f1; }
 write_fixture_backup() {
-  tar -czf "$backup/state.tar.gz" -C "$restored" data config releases native-profiles compose.json receipt.json installation.json
+  tar -czf "$backup/state.tar.gz" -C "$restored" data config releases native-profiles compose.json receipt.json installation.json data-formats.json
   jq -n --slurpfile receipt "$restored/receipt.json" --slurpfile owner "$restored/installation.json" \
     --arg sha256 "$(sha256sum "$backup/state.tar.gz" | cut -d ' ' -f1)" \
     --arg dataSHA256 "$(test_tree_digest "$restored/data")" --arg configSHA256 "$(test_tree_digest "$restored/config")" \
@@ -123,7 +134,7 @@ write_fixture_backup() {
 }
 prepare() {
   "$controller/hive.sh" migrate-split prepare-rehearsal --config "$temporary/bridge.json" --ops-config "$temporary/ops.json" \
-    --agents-config "$temporary/agents.json" --backup-directory "$backup" --workspace "$1" --non-interactive
+    --agents-config "$temporary/agents.json" --backup-directory "$backup" --workspace "$1" --non-interactive "${@:2}"
 }
 write_fixture_backup
 source_sum=$(sha256sum "$backup/state.tar.gz")
@@ -136,6 +147,34 @@ verify_identity() {
     --agents-config "$temporary/agents.json" --workspace "$work" --non-interactive
 }
 verify_identity | jq -e '.stage=="identity-verified" and .accounts==1 and .passkeys==1' >/dev/null
+runtime="$temporary/isolated-runtime"
+prepare "$runtime" --allow-migrations >/dev/null
+mkdir "$temporary/bin"
+cat > "$temporary/bin/docker" <<'DOCKER'
+#!/usr/bin/env bash
+set -Eeuo pipefail
+[[ "$1" == --host && "$2" == unix:///var/run/docker.sock && "$3" == compose && "$4" == -f ]]
+printf '%s\n' "${*:6}" >> "$FIXTURE_DOCKER_LOG"
+case "$6" in up|ps|run|down) ;; *) exit 16;; esac
+DOCKER
+cat > "$temporary/bin/chown" <<'CHOWN'
+#!/usr/bin/env bash
+set -Eeuo pipefail
+[[ "$1" == -hR && "$2" == -- && "$3" == 1000:1000 && -d "$4" ]]
+CHOWN
+chmod 700 "$temporary/bin/docker" "$temporary/bin/chown"
+rehearse() {
+  PATH="$temporary/bin:$PATH" FIXTURE_DOCKER_LOG="$temporary/docker.log" "$controller/hive.sh" migrate-split rehearse \
+    --config "$temporary/bridge.json" --ops-config "$temporary/ops.json" --agents-config "$temporary/agents.json" \
+    --workspace "$runtime" --non-interactive --allow-migrations
+}
+rehearse | jq -e '.stage=="stores-verified" and .ops.migrations==["oathweave"] and
+  .identity.accounts==1 and .identity.passkeys==1 and (.agents.services|index("hivemem")!=null)' >/dev/null
+grep -Fxq 'run --pull never --no-deps --rm -T oathweave migrate --fixture' "$temporary/docker.log"
+jq '.services.oathweave.ports=["4200:4200"]' "$runtime/ops/compose.rehearsal.json" > "$runtime/ops/modified.json"
+mv -T "$runtime/ops/modified.json" "$runtime/ops/compose.rehearsal.json"
+if rehearse > "$temporary/drift.log" 2>&1; then fail 'The altered rehearsal Compose file was accepted'; fi
+grep -Fq 'Compose file differs' "$temporary/drift.log"
 sqlite="$work/ops/data/oathweave/iam/iam.db"
 python3 - "$sqlite" <<'PYTHON'
 import sqlite3
