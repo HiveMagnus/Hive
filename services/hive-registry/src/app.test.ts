@@ -253,6 +253,22 @@ describe('Hive Registry API', () => {
       assert.equal(pinned[0].image, 'registry.example.com/emberpath@' + digest('e'));
     });
 
+    it('reconciles the signed storage format when a suite keeps the product image', async () => {
+      await sync();
+      const next = syncBody('complete', 'installed', 'd');
+      next.release = { version: '1.0.1', manifestDigest: 'd'.repeat(64), planDigest: 'd'.repeat(64) };
+      next.catalog.find((product) => product.id === 'emberpath')!.version.storageFormat = 'emberpath-v2';
+      assert.equal((await sync(next)).status, 200);
+      const result = await call('GET', '/v1/products?versions=pinned&pin=emberpath%401.0.0', { token: readToken });
+      const [version] = result.body.products.find((product: { id: string }) => product.id === 'emberpath').versions;
+      assert.equal(version.imageDigest, digest('a'));
+      assert.equal(version.storageFormat, 'emberpath-v2');
+      assert.equal(version.release, '1.0.1');
+      assert.equal((await sync(next)).body.changes, 0);
+      const history = (await call('GET', '/v1/history', { token: readToken })).body.entries;
+      assert.equal(history.filter((item: any) => item.change.storageFormatRevised === '1.0.0').length, 1);
+    });
+
     it('drops a removed release product only on completion and keeps its catalog versions', async () => {
       await sync();
       const body = syncBody('begin', 'activating', 'd') as any;

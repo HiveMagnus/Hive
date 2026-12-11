@@ -576,7 +576,15 @@ export class RegistryStore implements InstallationReader {
     const version = entry.version;
     const inserted = this.db.prepare('INSERT OR IGNORE INTO catalog_versions (product_id, version, image, image_digest, storage_format, release_version, recorded_at, added_by) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
       .run(entry.id, version.version, version.image, version.imageDigest, version.storageFormat, release, timestamp, scope);
-    if (inserted.changes) record(`catalog:${entry.id}`, { versionAdded: version.version, imageDigest: version.imageDigest, storageFormat: version.storageFormat, release });
+    if (inserted.changes) {
+      record(`catalog:${entry.id}`, { versionAdded: version.version, imageDigest: version.imageDigest, storageFormat: version.storageFormat, release });
+      return;
+    }
+    // The suite declares the storage format and can revise it while keeping the image pinned.
+    const revised = this.db.prepare(`UPDATE catalog_versions SET storage_format = ?, release_version = ?, recorded_at = ?
+      WHERE product_id = ? AND version = ? AND image_digest = ? AND image = ? AND added_by IS ? AND storage_format IS NOT ?`)
+      .run(version.storageFormat, release, timestamp, entry.id, version.version, version.imageDigest, version.image, scope, version.storageFormat);
+    if (revised.changes) record(`catalog:${entry.id}`, { storageFormatRevised: version.version, imageDigest: version.imageDigest, storageFormat: version.storageFormat, release });
   }
 
   private upsertInstalled(key: string, entry: InstalledEntry, release: string, timestamp: string, record: Recorder): void {
