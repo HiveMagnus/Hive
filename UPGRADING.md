@@ -34,7 +34,7 @@ holds its transaction for recovery, as described in
 delete transaction or runtime receipts to force another attempt. See also
 [the upgrade procedure](deployment/QUICKSTART.md#8-upgrade).
 
-## Split promotion ownership
+## Suite 4.0.3: Reliable split promotion
 
 Use the corrected signed controller and matching Ops and Agent manifests for a new split
 rehearsal and cutover. Before promoting either role, the controller assigns each restored data and
