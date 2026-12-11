@@ -34,6 +34,19 @@ holds its transaction for recovery, as described in
 delete transaction or runtime receipts to force another attempt. See also
 [the upgrade procedure](deployment/QUICKSTART.md#8-upgrade).
 
+## Split promotion ownership
+
+Use the corrected signed controller and matching Ops and Agent manifests for a new split
+rehearsal and cutover. Before promoting either role, the controller assigns each restored data and
+configuration directory the numeric owner in that role's signed plan. Optional products stay
+stopped during the storage rehearsal. The controller refuses overlapping mounts with different
+owners and reports missing configuration directories before moving the restored files into place.
+
+If an earlier controller holds a split after an ownership error, use the original controller and
+the same three configurations to roll back the held cutover. After verifying that the signed bridge
+is active, follow the [split migration procedure](deployment/SPLIT_MIGRATION.md) with a fresh
+rehearsal for the corrected release. Keep the original stopped archive and transaction evidence.
+
 ## Suite 4.0.2: Activate reviewed Agent data
 
 Hive 4.0.2 adds first activation of reviewed Emberpath, HiveMem and Qdrant stores after an

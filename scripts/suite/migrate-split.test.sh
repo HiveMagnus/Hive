@@ -230,6 +230,7 @@ with sqlite3.connect(sys.argv[1]) as database:
 PY
 printf 'fixture memory\n' > "$restored/data/hivemem/record"
 printf 'fixture identity\n' > "$restored/data/oathweave/record"
+printf 'fixture fleet\n' > "$restored/data/magnus/record"
 printf '# fixture setting\nFIXTURE_VALUE=archive\n' > "$restored/config/hivemem.env"
 printf 'HIVE_ROUTER_AUTH_MODE=iam-oidc\nHIVE_ROUTER_IAM_CLIENT_SECRET=synthetic-bridge-secret\n' >> "$restored/config/emberpath.env"
 printf 'CHATTERMOST_ENV_FILE=/config/runtime.env\nCOOKIE_SECRET=synthetic-chat-cookie\n' >> "$restored/config/chattermost.env"
@@ -352,6 +353,11 @@ DOCKER
 cat > "$temporary/bin/chown" <<'CHOWN'
 #!/usr/bin/env bash
 set -Eeuo pipefail
+if [[ -n "${FIXTURE_PROMOTION_CHOWN_LOG:-}" && "$3" == +* ]]; then
+  [[ "$1" == -hR && "$2" == -- && "$3" == "+${FIXTURE_SERVICE_OWNER/:/:+}" && -d "$4" ]]
+  printf '%s\n' "$4" >> "$FIXTURE_PROMOTION_CHOWN_LOG"
+  exec /usr/bin/chown "$@"
+fi
 [[ "$1" == -hR && "$2" == -- && "$3" == "$FIXTURE_SERVICE_OWNER" && -d "$4" ]]
 CHOWN
 chmod 700 "$temporary/bin/docker" "$temporary/bin/chown"
@@ -360,7 +366,7 @@ ln -s "$temporary/bin/docker" "$temporary/linked-bin/docker"
 rehearse() {
   PATH="$temporary/bin:$PATH" FIXTURE_DOCKER_LOG="$temporary/docker.log" FIXTURE_SERVICE_OWNER="$fixture_service_owner" \
     "$controller/hive.sh" migrate-split rehearse \
-    --config "$temporary/bridge.json" --ops-config "$temporary/ops.json" --agents-config "$temporary/agents.json" \
+    --config "$temporary/bridge.json" --ops-config "$temporary/ops.json" --agents-config "${rehearsal_agents_config:-$temporary/agents.json}" \
     --workspace "$runtime" --non-interactive "$@"
 }
 prepare "$temporary/invalid-formats-runtime" --allow-migrations >/dev/null
@@ -395,6 +401,82 @@ grep -Fxq 'run --pull never --no-deps --rm -T oathweave migrate --fixture' "$tem
 grep -Fxq 'run --pull never --no-deps --rm -T ardentstudio migrate --fixture-studio --hivemem-agent-server fixture-agents' "$temporary/docker.log"
 grep -Fxq 'up -d --pull never --wait --wait-timeout 150 oathweave-redis' "$temporary/docker.log"
 [[ ! -e "$deferred_env" ]] || fail 'Storage rehearsal wrote the deferred Agent ingress environment'
+package_promotion() (
+  local kind=$1 workspace=$2 agents_config=$3 output=$4 verified="$temporary/promotion-$1"
+  local config="$temporary/ops.json" manifest="$controller/releases/4.0.0.json"
+  HIVE_ROOT=$controller
+  source "$ROOT/scripts/suite/migrate-split.sh"
+  source "$ROOT/scripts/suite/split-cutover.sh"
+  mkdir "$verified" "$output"
+  "$controller/hive.sh" migrate-split plan --config "$temporary/bridge.json" --ops-config "$temporary/ops.json" \
+    --agents-config "$agents_config" --allow-migrations --non-interactive > "$verified/plan.json"
+  if [[ "$kind" == agents ]]; then
+    config="$agents_config"
+    manifest="$controller/releases/agents/4.0.0.json"
+  fi
+  jq -n --arg kind "$kind" --slurpfile config "$config" --slurpfile manifest "$manifest" --slurpfile plan "$verified/plan.json" '
+    {config:$config[0],manifest:$manifest[0],planDigest:$plan[0][$kind].planDigest}
+  ' > "$verified/$kind.json"
+  PATH="$temporary/bin:$PATH" FIXTURE_PROMOTION_CHOWN_LOG="$temporary/promotion-chown.log" FIXTURE_SERVICE_OWNER="$fixture_service_owner" \
+    hive_split_package_promotion "$kind" "$verified" "$workspace" "$output"
+)
+ops_payload="$temporary/ops-payload"
+package_promotion ops "$runtime" "$temporary/agents.json" "$ops_payload"
+for member in data/ingress data/magnus data/cindertrace config/ingress config/magnus config/cindertrace; do
+  grep -Fxq "$runtime/ops/$member" "$temporary/promotion-chown.log" ||
+    fail "The Ops promotion did not normalize $member"
+done
+tar --numeric-owner -tvzf "$ops_payload/stores.tar.gz" |
+  awk -v owner="${fixture_service_owner/:/\/}" '$6=="data/magnus/record" && $2==owner {found=1} END {exit !found}' ||
+    fail 'A restored optional service file was packed with the wrong owner'
+normalize_ownership() {
+  PATH="$temporary/bin:$PATH" FIXTURE_PROMOTION_CHOWN_LOG="$temporary/conflict-chown.log" FIXTURE_SERVICE_OWNER="$fixture_service_owner" \
+    python3 "$controller/scripts/suite/split-archive.py" normalize-promotion-ownership \
+    "$temporary/promotion-ops/plan.json" "$runtime" ops "$1"
+}
+mkdir "$runtime/ops/config/magnus/shared"
+jq '
+  .services.cindertrace.volumes |= map(if .target=="/config" then .source="/opt/fixture-ops/config/magnus/shared" else . end)
+' "$ops_payload/compose.json" > "$temporary/shared-mounts.json"
+normalize_ownership "$temporary/shared-mounts.json"
+if grep -Fxq "$runtime/ops/config/magnus/shared" "$temporary/conflict-chown.log"; then
+  fail 'A nested mount with the same owner was normalized twice'
+fi
+mkdir "$runtime/ops/data/magnus/shared"
+jq '
+  .services.cindertrace.volumes |= map(if .target=="/config" then .source="/opt/fixture-ops/data/magnus/shared" else . end)
+' "$ops_payload/compose.json" > "$temporary/shared-data-mounts.json"
+normalize_ownership "$temporary/shared-data-mounts.json"
+if grep -Fxq "$runtime/ops/data/magnus/shared" "$temporary/conflict-chown.log"; then
+  fail 'A configuration directory stored inside an owned data directory was normalized twice'
+fi
+for source in /opt/fixture-ops/config/magnus /opt/fixture-ops/config/magnus/shared; do
+  jq --arg source "$source" --arg owner "$((fixture_uid + 1)):$fixture_gid" '
+    .services.cindertrace.user=$owner |
+    .services.cindertrace.volumes |= map(if .target=="/config" then .source=$source else . end)
+  ' "$ops_payload/compose.json" > "$temporary/conflicting-owners.json"
+  : > "$temporary/conflict-chown.log"
+  if normalize_ownership "$temporary/conflicting-owners.json" > "$temporary/rejected" 2>&1; then
+    fail 'Conflicting promotion owners were accepted'
+  fi
+  grep -Fq 'different owners' "$temporary/rejected"
+  [[ ! -s "$temporary/conflict-chown.log" ]] || fail 'Conflicting promotion owners altered the workspace'
+done
+jq '
+  .services.cindertrace.volumes |= map(if .target=="/config" then .source="/opt/fixture-ops/config/missing" else . end)
+' "$ops_payload/compose.json" > "$temporary/missing-mount.json"
+if normalize_ownership "$temporary/missing-mount.json" > "$temporary/rejected" 2>&1; then
+  fail 'A missing configuration directory was promoted'
+fi
+grep -Fq 'promoted configuration directory is missing' "$temporary/rejected"
+[[ ! -s "$temporary/conflict-chown.log" ]] || fail 'A missing promotion mount altered the workspace'
+ln -s "$restored/config/cindertrace" "$runtime/ops/config/missing"
+if normalize_ownership "$temporary/missing-mount.json" > "$temporary/rejected" 2>&1; then
+  fail 'A linked promotion mount redirected normalization outside the workspace'
+fi
+grep -Fq 'promoted bind mount is not a canonical workspace directory' "$temporary/rejected"
+[[ ! -s "$temporary/conflict-chown.log" ]] || fail 'A linked promotion mount altered the workspace'
+unlink "$runtime/ops/config/missing"
 linked_root="$temporary/joined-agents"
 linked_workspace="$temporary/linked-rehearsal"
 mkdir -p "$linked_root/config/agent-link"
@@ -582,6 +664,16 @@ cmp "$ops_certificate" "$console_dir/ingress/backend-ca.pem"
 configured_console=$(test_tree_digest "$console_dir")
 configure_agents "$temporary/console-approved.json" "$temporary/agents-console.json" "$console_workspace" >/dev/null
 [[ $(test_tree_digest "$console_dir") == "$configured_console" ]]
+runtime="$console_workspace" rehearsal_agents_config="$temporary/agents-console.json" rehearse --allow-migrations >/dev/null
+agents_payload="$temporary/agents-payload"
+package_promotion agents "$console_workspace" "$temporary/agents-console.json" "$agents_payload"
+for member in data/ingress data/chattermost data/emberfold config/ingress config/chattermost config/emberfold; do
+  grep -Fxq "$console_workspace/agents/$member" "$temporary/promotion-chown.log" ||
+    fail "The Agent promotion did not normalize $member"
+done
+tar --numeric-owner -tvzf "$agents_payload/stores.tar.gz" |
+  awk -v owner="${fixture_service_owner/:/\/}" '$6=="config/ingress/console.key" && $2==owner {found=1} END {exit !found}' ||
+    fail 'The newly configured Agent ingress was packed with the wrong owner'
 jq '.components.ingress.configDirectory=.components.emberpath.configDirectory' \
   "$temporary/agents-console.json" > "$temporary/agents-shared-console.json"
 shared_console="$temporary/agent-console-shared-with-product"

@@ -182,6 +182,51 @@ def extend_authority(approved, restored):
     return (old.rstrip() + b"\n" if old.strip() else b"") + new.strip() + b"\n"
 
 
+def normalize_promotion_ownership(plan, workspace, kind, compose):
+    if kind not in ("ops", "agents"):
+        raise ValueError("Invalid split promotion role")
+    site = isolated_workspace(plan, workspace) / kind
+    installation = Path(plan[kind]["directory"])
+    packaged = (installation / "data", installation / "config")
+    owners = {}
+    for service in compose["services"].values():
+        for volume in service.get("volumes", []):
+            target = volume["target"]
+            if target not in ("/data", "/config"):
+                continue
+            owner = service["user"]
+            if (not re.fullmatch(r"[1-9][0-9]{0,9}:[1-9][0-9]{0,9}", owner)
+                    or any(int(identifier) >= 2**32 - 1 for identifier in owner.split(":"))):
+                raise ValueError("A promoted service needs a numeric non-root owner")
+            source = Path(volume["source"])
+            if (volume["type"] != "bind" or str(source) != volume["source"] or ".." in source.parts
+                    or not any(source != tree and source.is_relative_to(tree) for tree in packaged)):
+                raise ValueError("A promoted bind mount is outside the packaged data and configuration trees")
+            restored = site / source.relative_to(installation)
+            if restored.resolve() != restored or (restored.exists() and not restored.is_dir()):
+                raise ValueError("A promoted bind mount is not a canonical workspace directory")
+            if target == "/config" and not restored.is_dir():
+                raise ValueError("A promoted configuration directory is missing from its workspace")
+            if owners.setdefault(restored, owner) != owner:
+                raise ValueError("Promoted service mounts share a directory with different owners")
+
+    # Check the entire claim set before changing any owner. An enclosing claim
+    # with the same owner already covers a nested directory.
+    shared = set()
+    for path, owner in owners.items():
+        for parent in path.parents:
+            if parent not in owners:
+                continue
+            if owners[parent] != owner:
+                raise ValueError("Promoted service mounts overlap with different owners")
+            shared.add(path)
+    for path in sorted(owners.keys() - shared):
+        # Activation creates empty data directories for genuinely new services.
+        if path.is_dir():
+            uid, gid = owners[path].split(":")
+            subprocess.run(["chown", "-hR", "--", f"+{uid}:+{gid}", str(path)], check=True)
+
+
 def prepare(plan, backup, workspace):
     workspace = isolated_workspace(plan, workspace)
     if workspace.exists():
@@ -284,10 +329,15 @@ if __name__ == "__main__":
                 result = verify_identity(plan, Path(workspace))
             elif command == "verify-preparation":
                 _, result = verified_preparation(plan, Path(workspace))
+            elif command == "normalize-promotion-ownership":
+                kind, compose = options
+                normalize_promotion_ownership(plan, Path(workspace), kind, read_json(Path(compose)))
+                result = None
             elif command == "prepare":
                 result = prepare(plan, Path(options[0]), Path(workspace))
             else:
                 raise ValueError("Unknown split rehearsal action")
-            print(json.dumps(result))
+            if result is not None:
+                print(json.dumps(result))
     except (KeyError, OSError, ValueError, TypeError, sqlite3.Error, tarfile.TarError, subprocess.SubprocessError) as error:
         sys.exit(f"Hive split rehearsal: {error}")
