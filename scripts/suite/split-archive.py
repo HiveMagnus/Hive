@@ -112,7 +112,7 @@ def plan_digests(plan):
     return {site: plan[site]["planDigest"] for site in ("ops", "agents")}
 
 
-def verify_identity(plan, workspace):
+def verified_preparation(plan, workspace):
     workspace = isolated_workspace(plan, workspace)
     metadata = workspace.stat()
     if not stat.S_ISDIR(metadata.st_mode) or metadata.st_mode & 0o077 or metadata.st_uid != os.geteuid():
@@ -125,6 +125,14 @@ def verify_identity(plan, workspace):
             or prepared.get("sourceRelease") != plan["bridge"]["release"]
             or prepared.get("targetRelease") != plan["release"]["version"]):
         raise ValueError("Rehearsal receipt does not match the signed split plan")
+    if (not isinstance(prepared.get("archiveSHA256"), str)
+            or not re.fullmatch(r"[a-f0-9]{64}", prepared["archiveSHA256"])):
+        raise ValueError("Rehearsal receipt has no valid archive digest")
+    return workspace, prepared
+
+
+def verify_identity(plan, workspace):
+    workspace, prepared = verified_preparation(plan, workspace)
     before = prepared.get("oathweaveBaseline")
     if before is None:
         raise ValueError("The rehearsal has no archived Oathweave identity baseline")
@@ -226,6 +234,8 @@ if __name__ == "__main__":
         plan = read_json(Path(plan_file))
         if command == "verify-identity":
             result = verify_identity(plan, Path(workspace))
+        elif command == "verify-preparation":
+            _, result = verified_preparation(plan, Path(workspace))
         elif command == "prepare":
             result = prepare(plan, Path(options[0]), Path(workspace))
         else:

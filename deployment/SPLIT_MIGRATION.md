@@ -23,6 +23,18 @@ sort order.
   --agents-config agents.json --backup-directory /srv/hive-lab/backup --workspace /srv/hive-lab/rehearsal
 ```
 
+Use the prepared workspace to rehearse the signed storage migrations and verify startup on a
+disposable Docker host. Load the images pinned in both manifests before disconnecting the host.
+Pass `--allow-migrations` during preparation and rehearsal for an approved storage transition.
+This stage exercises Oathweave, Registry, Emberpath, HiveMem and HiveSkills when the bridge
+archive includes them. The launcher uses private Compose networks and stops the stores when
+the checks finish.
+
+```sh
+./hive.sh migrate-split rehearse --config bridge.json --ops-config ops.json --agents-config agents.json \
+  --workspace /srv/hive-lab/rehearsal --allow-migrations
+```
+
 After stopping the isolated Ops services, compare the restored identity database with its archived
 baseline. The comparison checks account and passkey records, including password hashes and
 passkey public keys. Its output contains counts and release evidence only.

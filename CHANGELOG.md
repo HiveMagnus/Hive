@@ -9,7 +9,8 @@ All notable changes to this project are documented in this file. The format is b
 - Updates the ingress Zstandard dependency to `github.com/klauspost/compress` 1.20.2.
 - Split rehearsal preparation verifies a protected Suite 3 backup against the signed bridge and
   creates private Ops and Agent workspaces from the verified archive. The identity check compares
-  retained Ops accounts and passkeys with the archive after an isolated startup.
+  retained Ops accounts and passkeys with the archive after an isolated startup. The storage rehearsal
+  runs signed migrations on those copies and records the health of the restored core services.
 - `hive.sh leave` asks Ops to revoke the Agent server link after operator confirmation. A signed
   retry can confirm a completed leave when the first response was lost.
 - A fresh Agent server initializes from an approved Ops link. Its products use scoped identities
