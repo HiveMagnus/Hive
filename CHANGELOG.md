@@ -6,6 +6,12 @@ All notable changes to this project are documented in this file. The format is b
 
 ## [Unreleased]
 
+## [4.0.6] - 2026-12-11
+
+- Pin HiveXUI 0.24.0 for the Ops and Agents editions. The UI has a calmer default look, a home
+  page for each kind of server, a violet accent on Agent servers, a server name in the top bar, a
+  sidebar filter and sortable tables. No other product pin changes.
+
 ## [4.0.5] - 2026-12-11
 
 - Update the Registry's recorded storage format when the signed suite changes it for the same

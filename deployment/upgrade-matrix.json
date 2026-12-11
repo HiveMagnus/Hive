@@ -472,6 +472,14 @@
       "when": "crossing the Magnus storage transition or splitting from Suite 3.25.9.",
       "note": "Registry 2.0.26 records the signed storage format for Magnus 4.6.0. The signed controller applies and verifies the Magnus Agent-server schema before promotion. Rollback across the storage transition requires the verified pre-migration backup.",
       "upgrading": "suite-405-magnus-and-agent-access"
+    },
+    {
+      "to": "4.0.6",
+      "from": "4.0.5 or 3.25.9",
+      "flag": "when",
+      "when": "splitting from Suite 3.25.9.",
+      "note": "HiveXUI 0.24.0 on Ops and Agent servers: a calmer look, a home page for each server, a violet accent on Agent servers, a sidebar filter and sortable tables. No other pin changes and no migration from 4.0.5.",
+      "upgrading": "suite-406-refreshed-ui"
     }
   ]
 }
