@@ -90,15 +90,20 @@ hive_split_configure_agents() (
     targets+=("$file" "$ca")
   done
 
-  local index next mode
+  local index next mode target
   for index in "${!targets[@]}"; do
-    next=$(mktemp "$(dirname -- "${targets[$index]}")/.hive-linked.XXXXXX")
+    target=${targets[$index]}
+    next=$(mktemp "$(dirname -- "$target")/.hive-linked.XXXXXX")
     mode=600
-    [[ "${targets[$index]}" == */authority.pem ]] && mode=644
-    if ! install -m "$mode" -- "${sources[$index]}" "$next" || ! mv -T -- "$next" "${targets[$index]}"; then
-      [[ ! -f "$next" ]] || unlink "$next"
-      hive_die 'Could not install the approved link settings into the rehearsal copy'
+    [[ "$target" == */authority.pem ]] && mode=644
+    if install -m "$mode" -- "${sources[$index]}" "$next" &&
+       { [[ ! -e "$target" || "$(stat -c '%u:%g' "$target")" == "$(stat -c '%u:%g' "$next")" ]] ||
+         chown --reference="$target" -- "$next"; } &&
+       mv -T -- "$next" "$target"; then
+      continue
     fi
+    [[ ! -f "$next" ]] || unlink "$next"
+    hive_die 'Could not install the approved link settings into the rehearsal copy'
   done
   jq -n --args '{stage:"agent-products-configured",products:$ARGS.positional}' "${products[@]}"
 )

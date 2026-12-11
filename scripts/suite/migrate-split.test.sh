@@ -178,6 +178,8 @@ set -Eeuo pipefail
 [[ "$1" == -hR && "$2" == -- && "$3" == 1000:1000 && -d "$4" ]]
 CHOWN
 chmod 700 "$temporary/bin/docker" "$temporary/bin/chown"
+mkdir "$temporary/linked-bin"
+ln -s "$temporary/bin/docker" "$temporary/linked-bin/docker"
 rehearse() {
   PATH="$temporary/bin:$PATH" FIXTURE_DOCKER_LOG="$temporary/docker.log" "$controller/hive.sh" migrate-split rehearse \
     --config "$temporary/bridge.json" --ops-config "$temporary/ops.json" --agents-config "$temporary/agents.json" \
@@ -205,7 +207,7 @@ jq -n --rawfile ca "$temporary/ops-fixture.pem" '{
     clientIds:{browser:"fixture-browser"}}
 }' > "$temporary/approved.json"
 configure_agents() {
-  PATH="$temporary/bin:$PATH" FIXTURE_DOCKER_LOG="$temporary/docker.log" FIXTURE_APPROVED_LINK="$1" \
+  PATH="$temporary/linked-bin:$PATH" FIXTURE_DOCKER_LOG="$temporary/docker.log" FIXTURE_APPROVED_LINK="$1" \
     "$controller/hive.sh" migrate-split configure-agents --config "$temporary/bridge.json" --ops-config "$temporary/ops.json" \
       --agents-config "$temporary/agents-linked.json" --workspace "$linked_workspace" --non-interactive --allow-migrations
 }
@@ -215,6 +217,11 @@ grep -Fq 'approved link does not match' "$temporary/rejected" ||
   { cat "$temporary/rejected" >&2; fail 'The foreign link was refused for another reason'; }
 cmp "$linked_workspace/agents/config/emberpath.env" "$restored/config/emberpath.env"
 cmp "$linked_workspace/agents/config/emberfold/service.json" "$restored/config/emberfold/service.json"
+linked_config="$linked_workspace/agents/config"
+if ((EUID == 0)); then
+  chown 1234:1234 "$linked_config/emberfold/service.json" "$linked_config/chattermost/runtime.env"
+fi
+config_owners=$(stat -c '%u:%g' "$linked_config/emberfold/service.json" "$linked_config/chattermost/runtime.env")
 configure_agents "$temporary/approved.json" | jq -e '.stage=="agent-products-configured" and
   .products==["emberpath","hivemem","hiveskills","chattermost","emberfold"]' >/dev/null
 source "$ROOT/scripts/suite/env-file-host.sh"
@@ -225,7 +232,7 @@ source "$ROOT/scripts/suite/env-file-host.sh"
    $(hive_env_get "$linked_workspace/agents/config/hivemem.env" FIXTURE_VALUE) == archive ]]
 ! hive_env_has "$linked_workspace/agents/config/emberpath.env" HIVE_ROUTER_IAM_CLIENT_SECRET
 cmp "$linked_workspace/agents/config/hivemem/authority.pem" "$temporary/ops-fixture.pem"
-linked_config="$linked_workspace/agents/config"
+[[ $(stat -c '%u:%g' "$linked_config/emberfold/service.json" "$linked_config/chattermost/runtime.env") == "$config_owners" ]]
 for chat_env in "$linked_config/chattermost.env" "$linked_config/chattermost/runtime.env"; do
   [[ $(hive_env_get "$chat_env" SERVER_URL) == https://agents.example.com &&
      $(hive_env_get "$chat_env" OATHWEAVE_BROWSER_ORIGINS_JSON) == '["https://agents.example.com"]' &&
