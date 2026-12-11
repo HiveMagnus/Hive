@@ -171,6 +171,18 @@ export function readAgentLinkStatus(directory: string): Promise<LinkStatus> {
   return fetchAgentLinkStatus(requireState(directory));
 }
 
+/** Leave over the pinned link. A second signed request confirms an already completed leave. */
+export async function leaveAgentServer(directory: string) {
+  const state = requireState(directory);
+  const path = '/installations/self/leave';
+  const response = await signedAgentRequest(state, 'POST', path, new URL('/api/oathweave' + path, state.opsOrigin));
+  if (response.status !== 204) {
+    await response.body?.cancel().catch(() => {});
+    throw new InstallationLinkError(`Ops did not confirm leave (HTTP ${response.status})`);
+  }
+  return { serverId: state.serverId, status: 'left' as const };
+}
+
 const syncInput = z.strictObject({ inventory: z.record(z.string(), z.unknown()), observations: z.record(z.string(), z.unknown()) });
 const linkCounter = z.object({ status: z.string(), epoch: z.int().positive(),
   applied: z.object({ sync: z.int().positive().nullable(), observations: z.int().positive().nullable(), setup: z.int().positive().nullable() }),

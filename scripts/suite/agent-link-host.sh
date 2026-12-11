@@ -32,6 +32,10 @@ case "$action" in
     [[ -d "$state" ]] || link_die 'No Agent link state has been prepared'
     "${run[@]}" "$image" /app/dist/cli.js agent-link read /state
     ;;
+  agent-link-leave)
+    [[ -d "$state" && ! -L "$state/.registry.lock" ]] || link_die 'No safe Agent link state has been prepared'
+    flock -x "$state/.registry.lock" "${run[@]}" "$image" /app/dist/cli.js agent-link leave /state
+    ;;
   agent-link-sync)
     [[ -d "$state" ]] || link_die 'No Agent link state has been prepared'
     [[ ! -L "$state/.registry.lock" ]] || link_die 'The Agent Registry lock must be a regular file'

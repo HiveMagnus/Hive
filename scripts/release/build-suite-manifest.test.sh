@@ -712,6 +712,7 @@ case "$*" in
       .opsCa!=.ca and (.products|index("hivemem")!=null)' >/dev/null
     printf '{"serverId":"example","status":"pending"}\n';;
   *'agent-link read /state') printf '{"serverId":"example","status":"active"}\n';;
+  *'agent-link leave /state') printf '{"serverId":"example","status":"left"}\n';;
   *'agent-link sync /state')
     jq -e '.inventory.installation.id=="example" and .inventory.installation.kind=="agents" and
       (.inventory.installed|any(.id=="hivemem")) and .observations.hosts[0].active==true' >/dev/null
@@ -727,6 +728,11 @@ PATH="$temporary/join-tools:$PATH" "$root/hive.sh" join --config "$temporary/joi
   jq -e '.status=="pending"' >/dev/null
 PATH="$temporary/join-tools:$PATH" "$root/hive.sh" link status --config "$temporary/join-config.json" --trust-key "$temporary/publisher.pub" \
   --non-interactive | jq -e '.status=="active"' >/dev/null
+if PATH="$temporary/join-tools:$PATH" "$root/hive.sh" leave --config "$temporary/join-config.json" --trust-key "$temporary/publisher.pub" \
+  --non-interactive > "$temporary/kind.log" 2>&1; then echo 'Unconfirmed leave was accepted' >&2; exit 1; fi
+grep -q -- 'requires --yes' "$temporary/kind.log"
+PATH="$temporary/join-tools:$PATH" "$root/hive.sh" leave --config "$temporary/join-config.json" --trust-key "$temporary/publisher.pub" \
+  --non-interactive --yes | jq -e '.status=="left"' >/dev/null
 agent_plan "$temporary/join-config.json" | jq '{version:.release, digest:.manifestDigest, plan:.planDigest}' > "$temporary/new-agent/receipt.json"
 printf '{"services":{}}\n' > "$temporary/new-agent/compose.json"
 PATH="$temporary/join-tools:$PATH" "$root/hive.sh" link sync --config "$temporary/join-config.json" --trust-key "$temporary/publisher.pub" \
