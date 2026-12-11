@@ -151,6 +151,8 @@ if [[ "$split" == true ]]; then
   openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 7 -subj "/CN=$agent_name" \
     -addext "subjectAltName=DNS:$agent_name" -keyout "$agent_key" -out "$agent_certificate" >/dev/null 2>&1
   chmod 600 "$agent_key"
+  # The public bridge certificate is also the external CA file bind for the Agent fixture.
+  chmod 644 "$output/tls/console.crt"
   jq --arg release "$to" --slurpfile signed "$new/releases/$to.json" '
     .kind="ops" | .tenant=.installation | .release=$release | .profile="custom" | del(.bootstrap) |
     .components |= with_entries(select(.key as $name | $signed[0].components[$name]!=null))

@@ -188,6 +188,28 @@ for variant in linked public unlinked; do
 done
 jq -e '.services.ingress.environment.HIVE_OPS_IDENTITY_ORIGIN==null' "$temporary/suite-default.compose.json" >/dev/null ||
   fail 'The v3 ingress got an Ops identity relay'
+for variant in legacy fresh external empty; do
+  jq --arg variant "$variant" '
+    .kind="ops" | .firewall={operators:["192.0.2.10/32"],links:["192.0.2.12/32"],nodes:["192.0.2.13/32"]} |
+    .components.magnus={host:"control"} |
+    if $variant=="fresh" then .console.nativeListeners=[{component:"magnus",port:4000}]
+    else .nativeMigration={} end |
+    if $variant=="external" then del(.components.magnus) elif $variant=="empty" then .firewall.nodes=[] else . end
+  ' "$temporary/suite.json" > "$temporary/ops-ingress.json"
+  HIVE_CONFIG=$temporary/ops-ingress.json HIVE_MANIFEST=$temporary/suite-release.json hive_render control |
+    jq -e --arg variant "$variant" '
+      .services.ingress.environment |
+      .HIVE_OPS_LEGACY_MAGNUS_ENABLED==($variant=="legacy"|tostring) and
+      .HIVE_OPS_LEGACY_MAGNUS_NODES==(if $variant=="legacy" then "\"192.0.2.13/32\"" else "\"192.0.2.255/32\"" end)
+    ' >/dev/null || fail "Unexpected canonical Magnus policy for $variant Ops"
+  HIVE_CONFIG=$temporary/ops-ingress.json HIVE_MANIFEST=$temporary/suite-release.json HIVE_ID=fixture HIVE_VERSION=4.0.3 \
+    hive_host control 'IFS= read -r input; printf "%s\n" "$input"' |
+    jq -e --arg variant "$variant" '
+      ((.firewall.console|index("192.0.2.13/32")!=null)==($variant=="legacy")) and
+      (.firewall.console|index("192.0.2.10/32")!=null) and (.firewall.console|index("192.0.2.12/32")!=null) and
+      (if $variant=="fresh" then .firewallNodePort==4000 and (.firewall.nodeAgent|index("192.0.2.13/32")!=null) else true end)
+    ' >/dev/null || fail "Unexpected firewall input for $variant Ops"
+done
 HIVE_CONFIG=$temporary/suite-subnet.json hive_render control | jq -e '.services.chattermost.environment.TRUSTED_PROXIES=="10.200.0.0/24"' >/dev/null ||
   fail 'ChatterMost does not trust exactly the pinned suite network'
 # HiveSkills 1.10.0 and later trust the ingress on their host the same way; an older image, which
@@ -405,8 +427,8 @@ for version in 3.0.0 3.1.0 10.0.0; do
   ( HIVE_MANIFEST=$temporary/ingress-release.json; hive_magnus_node_keys_only ) || fail "Magnus $version was not taken for node keys only"
   diff "$ROOT/deployment/Caddyfile" "$temporary/Caddyfile.keys" > "$temporary/Caddyfile.diff" || true
   [[ $(grep -c '^[<>]' "$temporary/Caddyfile.diff") == 1 ]] || fail "The Magnus $version ingress changes more than one line"
-  grep -qxF $'< \t\t\theader_up X-Node-Token {http.request.header.X-Node-Token}' "$temporary/Caddyfile.diff" || fail "The Magnus $version ingress still relays x-node-token"
-  awk '/^\(magnus_agent_listener\) \{/,/^}/' "$temporary/Caddyfile.keys" > "$temporary/agent-listener"
+  grep -qxF $'< \t\theader_up X-Node-Token {http.request.header.X-Node-Token}' "$temporary/Caddyfile.diff" || fail "The Magnus $version ingress still relays x-node-token"
+  awk '/^\(magnus_agent_(listener|backend)\) \{/,/^}/' "$temporary/Caddyfile.keys" > "$temporary/agent-listener"
   for kept in '{path} == "/api/v1/node-enrollment/enroll"' '{path} == "/api/v1/node-enrollment/server-key"' 'header_up X-Magnus-Node-Id' 'header_up X-Magnus-Key-Id' 'header_up X-Magnus-Timestamp' 'header_up X-Magnus-Nonce' 'header_up X-Magnus-Signature' 'header_up -*'; do
     grep -qF -- "$kept" "$temporary/agent-listener" || fail "The Magnus $version agent port lost: $kept"
   done

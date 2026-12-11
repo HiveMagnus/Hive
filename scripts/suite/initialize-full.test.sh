@@ -516,7 +516,7 @@ for name in magnus-manager magnus-result magnus-reconcile; do [[ ! -e "$magnus3/
 for setting in API_SECRET JWT_SECRET AUDIT_HMAC_SECRET LOG_INGEST_SIGNING_SECRET CREDENTIAL_ROTATION_KEY METRICS_TOKEN WEBHOOK_ENCRYPTION_KEY RESOURCE_PARTICIPANT_RECONCILIATION_SECRET; do
   rg -q "^$setting=[a-f0-9]{64}\$" "$magnus3/magnus.env" || fail "A fresh Magnus 3.0.0 lacks $setting"
 done
-relay=$'\t\t\theader_up X-Node-Token {http.request.header.X-Node-Token}'
+relay=$'\t\theader_up X-Node-Token {http.request.header.X-Node-Token}'
 grep -qxF -- "$relay" "$temporary/agents/config/ingress/Caddyfile" && ! grep -qxF -- "$relay" "$magnus3/ingress/Caddyfile" || fail 'The Magnus 3.0.0 agent port still relays x-node-token'
 grep -vxF -- "$relay" "$ROOT/deployment/Caddyfile" | cmp -s - "$magnus3/ingress/Caddyfile" || fail 'The Magnus 3.0.0 ingress changes more than the x-node-token relay'
 

@@ -175,7 +175,7 @@ export function applyStorageRecovery(manifest, recovery) {
   ] };
 }
 
-// Product-owned SQLite data formats that change in a reviewed product version. The suite
+// Product-owned data formats that change in a reviewed product version. The suite
 // runs Emberpath and HiveSkills with HIVE_AUTO_MIGRATE=false, and both refuse to start on
 // data their own `migrate` has not brought to the current format. An upgrade therefore
 // declares the storage transition, approved with --allow-migrations: the controller
@@ -208,6 +208,12 @@ const PRODUCT_FORMATS = Object.freeze({
     // Pull-mode deployment leases and target readiness are recorded in new side tables.
     { since: '1.14.0', storageFormat: 'hiveskills-managed-format-7', from: 'hiveskills-managed-format-6' },
   ]),
+  // Magnus 4.6.0 adds agent_servers and Agent server references on nodes and enrollment tokens.
+  // Suite releases through 4.0.3 shipped without this format transition. Keep their builds
+  // reproducible and qualify existing magnus-v1 data in the first correcting release.
+  magnus: Object.freeze([
+    { since: '4.6.0', afterSuite: '4.0.3', storageFormat: 'magnus-v2', from: 'magnus-v1', command: ['migrate'] },
+  ]),
   // Oathweave 2.5.0 and 2.6.0 add five SQLite migrations, one of which drops a column, and refuse to
   // start with any of them pending while HIVE_AUTO_MIGRATE is false; no earlier Oathweave reads the
   // migrated database. Its migrate takes the same backup directory argument.
@@ -230,11 +236,12 @@ export function applyProductFormats(manifest, products) {
     if (!target) continue;
     const version = products[name]?.version;
     if (typeof version !== 'string' || !/^\d+\.\d+\.\d+$/.test(version)) throw new Error(name + ': the product data format needs its exact version');
-    const format = formats.filter((entry) => atLeast(version, entry.since)).at(-1);
+    const format = formats.filter((entry) => atLeast(version, entry.since)
+      && (!entry.afterSuite || compareVersions(manifest.version, entry.afterSuite) > 0)).at(-1);
     if (!format) continue;
     target.storageFormat = format.storageFormat;
     target.readableFormats = [format.storageFormat];
-    target.migration = { from: format.from, command: [...PRODUCT_MIGRATION] };
+    target.migration = { from: format.from, command: [...(format.command ?? PRODUCT_MIGRATION)] };
   }
 }
 

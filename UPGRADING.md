@@ -34,6 +34,29 @@ holds its transaction for recovery, as described in
 delete transaction or runtime receipts to force another attempt. See also
 [the upgrade procedure](deployment/QUICKSTART.md#8-upgrade).
 
+## Unreleased: Magnus Agent server schema
+
+An Ops upgrade from `magnus-v1` to a release that declares `magnus-v2` needs
+`--allow-migrations`. The upgrade rehearses the signed migration on the restored backup
+before applying it to the stopped live store. A split verifies the migrated Magnus schema
+on the restored Ops copy before it can promote that copy.
+
+To return across the recorded transition, restore the verified pre-migration archive using
+the recovery procedure. A binary-only rollback is refused. Restore needs a recovery plan
+for writes accepted after the archive was taken.
+
+## Canonical Magnus node HTTPS after a split
+
+When Ops retains the canonical HTTPS address of a native-migrated suite and runs Magnus itself,
+keep the previously reviewed Magnus host-agent networks in `firewall.nodes`. Restart ingress
+through the normal signed controller upgrade. The canonical listener grants those addresses
+the exact Magnus node request methods and paths, including heartbeat, enrollment and key
+rotation. It relays node signatures and strips browser, operator and shared node credentials.
+
+Verify a heartbeat from an existing node on the retained address. Requests from other source
+classes still follow their own policy. A fresh Ops installation serves Magnus nodes through
+its dedicated listener configuration.
+
 ## Suite 4.0.3: Reliable split promotion
 
 Use the corrected signed controller and matching Ops and Agent manifests for a new split

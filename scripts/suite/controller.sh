@@ -102,7 +102,7 @@ hive_magnus_removed_environment() {
 # The signed ingress template is composed from common and kind-specific route sections. A v3
 # installation still reads the original file. Magnus 3 and newer use node keys on the agent port.
 hive_ingress_template() {
-  local caddyfile=$HIVE_ROOT/deployment/Caddyfile line=$'\t\t\theader_up X-Node-Token {http.request.header.X-Node-Token}'
+  local caddyfile=$HIVE_ROOT/deployment/Caddyfile line=$'\t\theader_up X-Node-Token {http.request.header.X-Node-Token}'
   local kind=suite
   if [[ -n "${HIVE_CONFIG:-}" ]]; then kind=$(jq -er '.kind // "suite"' "$HIVE_CONFIG"); fi
   if [[ "$kind" == ops || "$kind" == agents ]]; then
@@ -1340,6 +1340,7 @@ hive_render() {
       else . end
     elif $c.kind=="ops" and .services.ingress and $c.firewall then
       def cidrs($class): $c.firewall[$class]|map(@json)|join(",");
+      ($c.nativeMigration!=null and .services.magnus!=null and ($c.firewall.nodes // [] | length>0)) as $legacyMagnus |
       .services.ingress.environment = ((.services.ingress.environment // {}) + {
         HIVE_OPS_SOURCE_POLICY:"true",
         HIVE_OPS_REGISTRY_LINK:"true",
@@ -1347,7 +1348,9 @@ hive_render() {
         HIVE_OPS_SIGN_IN_ENABLED:((($c.firewall.signIn // [])|length>0)|tostring),
         HIVE_OPS_SIGN_IN:(if ($c.firewall.signIn // [])|length>0 then cidrs("signIn") else "\"192.0.2.255/32\"" end),
         HIVE_OPS_LINKS_ENABLED:((($c.firewall.links // [])|length>0)|tostring),
-        HIVE_OPS_LINKS:(if ($c.firewall.links // [])|length>0 then cidrs("links") else "\"192.0.2.255/32\"" end)
+        HIVE_OPS_LINKS:(if ($c.firewall.links // [])|length>0 then cidrs("links") else "\"192.0.2.255/32\"" end),
+        HIVE_OPS_LEGACY_MAGNUS_ENABLED:($legacyMagnus|tostring),
+        HIVE_OPS_LEGACY_MAGNUS_NODES:(if $legacyMagnus then cidrs("nodes") else "\"192.0.2.255/32\"" end)
       })
     else . end |
     .services|=with_entries(.value+=limits(.key))'

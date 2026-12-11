@@ -104,6 +104,27 @@
 	header_up X-Forwarded-For {client_ip}
 }
 
+(magnus_agent_backend) {
+	# Heartbeats and log batches stay under Magnus's 1 MiB default; a Hermes capture is
+	# at most 4.5 MB.
+	import body_limit {$HIVE_INGRESS_MAX_BODY_MAGNUS_AGENTS:8MiB}
+	reverse_proxy {$MAGNUS_ENDPOINT:https://unconfigured.invalid} {
+		import stateless_backend {$MAGNUS_TLS_NAME:unconfigured.invalid}
+		header_up -*
+		header_up Content-Type {http.request.header.Content-Type}
+		header_up Accept {http.request.header.Accept}
+		header_up X-Node-Token {http.request.header.X-Node-Token}
+		header_up X-Log-Token {http.request.header.X-Log-Token}
+		header_up X-Hermes-Registry-Token {http.request.header.X-Hermes-Registry-Token}
+		header_up X-Magnus-Node-Id {http.request.header.X-Magnus-Node-Id}
+		header_up X-Magnus-Key-Id {http.request.header.X-Magnus-Key-Id}
+		header_up X-Magnus-Timestamp {http.request.header.X-Magnus-Timestamp}
+		header_up X-Magnus-Nonce {http.request.header.X-Magnus-Nonce}
+		header_up X-Magnus-Signature {http.request.header.X-Magnus-Signature}
+		header_up X-Forwarded-For {client_ip}
+	}
+}
+
 # The published port for Magnus host agents, on a fresh installation whose console.nativeListeners
 # names magnus. It goes around the browser allowlist below, so it has its own: only the routes
 # the Magnus agent and its Hermes sync call, with their own credentials (x-node-token,
@@ -169,24 +190,7 @@
 		))
 		CEL
 	handle @magnus_agent {
-		# Heartbeats and log batches stay under Magnus's 1 MiB default; a Hermes capture is
-		# at most 4.5 MB.
-		import body_limit {$HIVE_INGRESS_MAX_BODY_MAGNUS_AGENTS:8MiB}
-		reverse_proxy {$MAGNUS_ENDPOINT:https://unconfigured.invalid} {
-			import stateless_backend {$MAGNUS_TLS_NAME:unconfigured.invalid}
-			header_up -*
-			header_up Content-Type {http.request.header.Content-Type}
-			header_up Accept {http.request.header.Accept}
-			header_up X-Node-Token {http.request.header.X-Node-Token}
-			header_up X-Log-Token {http.request.header.X-Log-Token}
-			header_up X-Hermes-Registry-Token {http.request.header.X-Hermes-Registry-Token}
-			header_up X-Magnus-Node-Id {http.request.header.X-Magnus-Node-Id}
-			header_up X-Magnus-Key-Id {http.request.header.X-Magnus-Key-Id}
-			header_up X-Magnus-Timestamp {http.request.header.X-Magnus-Timestamp}
-			header_up X-Magnus-Nonce {http.request.header.X-Magnus-Nonce}
-			header_up X-Magnus-Signature {http.request.header.X-Magnus-Signature}
-			header_up X-Forwarded-For {client_ip}
-		}
+		import magnus_agent_backend
 	}
 	handle {
 		respond "API unavailable" 404

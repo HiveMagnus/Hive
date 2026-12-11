@@ -7,6 +7,18 @@ canonical_file() {
   [[ -f "$1" && -r "$1" && "$1" == "$(realpath -e -- "$1")" ]]
 }
 
+# A file bind exposes the inode inside the container without its host parent directories.
+bind_readable_by() {
+  local path=$1 user=$2 attributes mode uid gid mask
+  attributes=$(stat -c '%a %u %g' -- "$path") || return 1
+  read -r mode uid gid <<< "$attributes"
+  if [[ "${user%%:*}" == "$uid" ]]; then mask=0400
+  elif [[ "${user#*:}" == "$gid" ]]; then mask=0040
+  else mask=0004
+  fi
+  (( (8#$mode & mask) != 0 ))
+}
+
 certificate_pair() {
   local origin=$1 certificate=$2 key=$3 host option=-verify_hostname pub key_pub
   host=${origin#https://}; host=${host%%:*}
@@ -81,6 +93,10 @@ ops_anchor=$(openssl x509 -in "$configured_ca" -outform PEM 2>/dev/null) || refu
 [[ "$agent_anchor" == "$ops_anchor" ]] || refuse 'The Agent pin and the Ops link CA differ'
 openssl verify -partial_chain -trusted <(printf '%s\n' "$ops_anchor") -untrusted "$ops_cert" "$ops_cert" >/dev/null 2>&1 ||
   refuse 'The current Ops certificate does not chain to the configured link CA'
+ingress_user=$(jq -er '.splitPreflight.ingressUser | select(type=="string" and test("^[1-9][0-9]*:[1-9][0-9]*$"))' <<< "$input") ||
+  refuse 'The signed Agent ingress needs a numeric non-root UID:GID'
+bind_readable_by "$ops_ca" "$ingress_user" ||
+  refuse "The public certificate in Agent ops.caFile must be readable by the signed ingress UID:GID ($ingress_user)"
 
 docker_host=(docker --host unix:///var/run/docker.sock)
 "${docker_host[@]}" info >/dev/null || refuse 'Local Docker is not reachable on the bridge host'
