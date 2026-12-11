@@ -34,7 +34,7 @@ holds its transaction for recovery, as described in
 delete transaction or runtime receipts to force another attempt. See also
 [the upgrade procedure](deployment/QUICKSTART.md#8-upgrade).
 
-## Unreleased: Magnus Agent server schema
+## Suite 4.0.5: Magnus and Agent access
 
 An Ops upgrade from `magnus-v1` to a release that declares `magnus-v2` needs
 `--allow-migrations`. The upgrade rehearses the signed migration on the restored backup
@@ -45,7 +45,7 @@ To return across the recorded transition, restore the verified pre-migration arc
 the recovery procedure. A binary-only rollback is refused. Restore needs a recovery plan
 for writes accepted after the archive was taken.
 
-## Canonical Magnus node HTTPS after a split
+### Canonical Magnus node HTTPS after a split
 
 When Ops retains the canonical HTTPS address of a native-migrated suite and runs Magnus itself,
 keep the previously reviewed Magnus host-agent networks in `firewall.nodes`. Restart ingress

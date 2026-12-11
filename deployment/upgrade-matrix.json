@@ -464,6 +464,14 @@
       "when": "splitting from Suite 3.25.9.",
       "note": "The product pins stay unchanged. Split promotion verifies legacy filename ordering and prepares the selected service owners.",
       "upgrading": "suite-403-reliable-split-promotion"
+    },
+    {
+      "to": "4.0.5",
+      "from": "4.0.3 Ops or 3.25.9",
+      "flag": "when",
+      "when": "crossing the Magnus storage transition or splitting from Suite 3.25.9.",
+      "note": "Registry 2.0.26 records the signed storage format for Magnus 4.6.0. The signed controller applies and verifies the Magnus Agent-server schema before promotion. Rollback across the storage transition requires the verified pre-migration backup.",
+      "upgrading": "suite-405-magnus-and-agent-access"
     }
   ]
 }
