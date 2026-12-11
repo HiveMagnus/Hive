@@ -34,7 +34,9 @@ holds its transaction for recovery, as described in
 delete transaction or runtime receipts to force another attempt. See also
 [the upgrade procedure](deployment/QUICKSTART.md#8-upgrade).
 
-## Suite 4.0.0: Separate Ops and Agent servers
+## Suite 4.0.1: Separate Ops and Agent servers
+
+Hive 4.0.1 is the first published Hive 4 release. The split rehearsal supports Docker Compose versions that read environment references before selecting services.
 
 With a Hive 4 installation file, run `hive.sh plan --config PATH --non-interactive` from the
 matching verified controller checkout. The plan verifies the signed manifest for that kind.
@@ -101,6 +103,10 @@ the migration, restore the verified pre-upgrade backup.
 
 Agent server outbox writes require the current `link.epoch` in the request body. See
 [Registry writes and the outbox](docs/hive-registry-api.md#writes-and-the-outbox).
+
+## Suite 4.0.0: Separate Ops and Agent servers
+
+The 4.0.0 tag did not publish a suite release. Use [Suite 4.0.1](#suite-401-separate-ops-and-agent-servers).
 
 ## Suite 3.25.9: Native Node security update
 
