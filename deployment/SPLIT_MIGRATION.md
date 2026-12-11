@@ -90,7 +90,9 @@ and recovery from that backup in the lab.
 `prepare-cutover` takes a fresh stopped archive on the bridge host and leaves the source stores
 stopped. It requires the matching completed rehearsal and `--yes`. It records the archive in a
 host transaction and returns the same verified archive when retried. Prepare and rehearse that
-exact archive before promoting either target.
+exact archive before promoting either target. Then repeat `prepare-cutover` with the workspace for
+that exact archive. A receipt with `qualified: true` records that the freshly held archive passed
+the rehearsal and that the stopped bridge still matches it.
 
 ```sh
 ./hive.sh migrate-split prepare-cutover --config bridge.json --ops-config ops.json \

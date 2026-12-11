@@ -173,7 +173,9 @@ assert_transaction() {
   jq -e --arg plan "$plan" --arg operation "$(jq -r .operation <<< "$input")" '.plan==$plan and .operation==$operation' "$transaction" >/dev/null || die 'A different transaction requires recovery'
 }
 assert_stopped() {
-  [[ -z $(compose ps --status running -q) ]] || die 'All installation containers must be stopped'
+  local running
+  running=$(compose ps --status running -q) || die 'Could not verify that installation containers are stopped'
+  [[ -z "$running" ]] || die 'All installation containers must be stopped'
 }
 verify_archive() {
   [[ "$archive" =~ ^[a-zA-Z0-9][a-zA-Z0-9.-]{0,95}$ ]] || die 'Archive must be a backup ID from this installation'

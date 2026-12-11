@@ -49,15 +49,25 @@ split_bridge_validate_operation() {
   ' <<< "$state" >/dev/null || die 'The bridge archive or phase changed before the next split action'
 }
 
+split_bridge_reviewed_archive() {
+  jq -ce --argjson source "$1" '
+    .splitCutover | select(.sourceBridge==$source and (.rehearsalArchiveSHA256|type=="string" and test("^[a-f0-9]{64}$"))) |
+    {sourceBridge,rehearsalArchiveSHA256}
+  ' <<< "$input" || die 'The rehearsed installation differs from the current bridge'
+}
+
+split_bridge_assert_unchanged() {
+  [[ $(tree_digest "$directory/data") == "$(jq -er .dataSHA256 "$backup/receipt.json")" &&
+     $(tree_digest "$directory/config") == "$(jq -er .configSHA256 "$backup/receipt.json")" ]] ||
+    die "$1"
+}
+
 split_bridge_action() {
-  local source state reviewed prefix
-  source=$(split_bridge_source)
+  local source state reviewed prefix rehearsed archived qualified=false
+  source=$(split_bridge_source) || exit 1
   [[ ! -L "$transaction" ]] || die 'Unsafe bridge transaction record'
   if [[ "$1" == split-bridge-prepare ]]; then
-    reviewed=$(jq -ce --argjson source "$source" '
-      .splitCutover | select(.sourceBridge==$source and (.rehearsalArchiveSHA256|type=="string" and test("^[a-f0-9]{64}$"))) |
-      {sourceBridge,rehearsalArchiveSHA256}
-    ' <<< "$input") || die 'The rehearsed installation differs from the current bridge'
+    reviewed=$(split_bridge_reviewed_archive "$source") || exit 1
     if [[ ! -e "$transaction" ]] || closed; then
       jq -e '.splitCutover.start==true' <<< "$input" >/dev/null || die 'The bridge hold closed; repeat preflight before creating another'
       prefix="before-split-$(date -u +%Y%m%d%H%M%S)-$(openssl rand -hex 4)"
@@ -75,8 +85,8 @@ split_bridge_action() {
     printf '{"stage":"bridge-resumed"}\n'
     exit 0
   fi
-  state=$(split_bridge_transaction "$source")
-  archive=$(jq -er .archive <<< "$state")
+  state=$(split_bridge_transaction "$source") || exit 1
+  archive=$(jq -er .archive <<< "$state") || exit 1
   case "$1" in
     split-bridge-status) printf '%s\n' "$state";;
     split-bridge-prepare)
@@ -85,17 +95,33 @@ split_bridge_action() {
       printf '%s\n' "$state";;
     split-bridge-evidence)
       [[ $(jq -r .phase <<< "$state") == backed-up ]] || die 'No stopped cutover archive is recorded'
+      reviewed=$(split_bridge_reviewed_archive "$source") || exit 1
+      rehearsed=$(jq -er '.rehearsalArchiveSHA256' <<< "$reviewed")
       assert_stopped
       split_bridge_verify_archive "$source"
-      jq -ce --arg archive "$archive" --argjson source "$source" '{stage:"bridge-held",$archive,sourceBridge:$source,archiveSHA256:.sha256}' "$backup/receipt.json";;
+      archived=$(jq -er '.sha256|select(test("^[a-f0-9]{64}$"))' "$backup/receipt.json") ||
+        die 'The stopped archive has no verified digest'
+      if [[ "$rehearsed" == "$archived" ]]; then
+        split_bridge_assert_unchanged 'Bridge files changed after capture; qualify the exact stopped archive before promotion'
+        case $(jq -r '.split.qualifiedArchiveSHA256 // empty' "$transaction") in
+          '') jq --arg sha "$archived" '.split.qualifiedArchiveSHA256=$sha' "$transaction" | atomic_json "$transaction";;
+          "$archived") ;;
+          *) die 'The qualified cutover archive differs';;
+        esac
+        qualified=true
+      elif [[ "$rehearsed" != "$(jq -er '.rehearsalArchiveSHA256' <<< "$state")" ]]; then
+        die 'The rehearsal does not match the original rehearsal or the exact held archive'
+      fi
+      jq -nce --arg archive "$archive" --argjson source "$source" --arg sha "$archived" --argjson qualified "$qualified" '
+        {stage:"bridge-held",$archive,sourceBridge:$source,archiveSHA256:$sha} +
+        (if $qualified then {qualified:true} else {} end)
+      ';;
     split-bridge-resume)
       if [[ $(jq -r .phase <<< "$state") != split-resuming ]] &&
         { [[ -e "$directory/backups/$archive/receipt.json" || -L "$directory/backups/$archive/receipt.json" ]] ||
           jq -e --arg archive "$archive" '.archive==$archive' "$transaction" >/dev/null; }; then
         split_bridge_verify_archive "$source"
-        [[ $(tree_digest "$directory/data") == "$(jq -er .dataSHA256 "$backup/receipt.json")" &&
-           $(tree_digest "$directory/config") == "$(jq -er .configSHA256 "$backup/receipt.json")" ]] ||
-          die 'Bridge files changed after capture; resuming them requires recovery'
+        split_bridge_assert_unchanged 'Bridge files changed after capture; resuming them requires recovery'
       fi;;
   esac
 }
