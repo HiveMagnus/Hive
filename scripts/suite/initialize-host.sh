@@ -32,6 +32,8 @@ magnus_node_keys_only=$(jq -r '.magnusNodeKeysOnly==true' <<< "$input")
 skills_executor_client=hiveskills-magnus-executor
 skills_executor_oathweave=$(jq -r '.skillsExecutorOathweave==true' <<< "$input")
 distributed=$(jq -r '.bootstrap.productEndpoints!=null' <<< "$input")
+installation_kind=$(jq -r '.kind // "suite"' <<< "$input")
+ops_directory_client=magnus-agent-directory
 # A Magnus outside this installation (deployment/FULL.md#external-magnus): the console and Studio
 # use it as their Magnus, and Hive writes the entries it needs for the operator to add there.
 external_magnus=$(jq -r '.external.magnus.url // empty' <<< "$input")
@@ -57,6 +59,19 @@ if has_component ingress; then
   certificate=$(jq -er .bootstrap.certificateFile <<< "$input")
   private_key=$(jq -er .bootstrap.privateKeyFile <<< "$input")
   check_certificate "$certificate" "$private_key" "$console_hostname"
+fi
+ops_link_ca_sha256=''
+if [[ "$installation_kind" == ops ]]; then
+  ops_link_ca=$(jq -er .bootstrap.opsLinkCaFile <<< "$input")
+  [[ -f "$ops_link_ca" && ! -L "$ops_link_ca" && -r "$ops_link_ca" && "$ops_link_ca" == "$(realpath -m -- "$ops_link_ca")" ]] ||
+    die 'The Ops link CA must be a readable regular file'
+  (( $(stat -c %s "$ops_link_ca") <= 49152 )) || die 'The Ops link CA file exceeds its size limit'
+  ops_link_anchor=$(openssl x509 -in "$ops_link_ca" -outform PEM) || die 'Invalid Ops link trust anchor'
+  # Join tools use exactly the first pinned certificate. Verify that it alone anchors the served chain.
+  openssl verify -partial_chain -trusted <(printf '%s\n' "$ops_link_anchor") -untrusted "$certificate" "$certificate" >/dev/null 2>&1 ||
+    die 'The Ops console certificate must chain to the first certificate in bootstrap.opsLinkCaFile'
+  ops_link_ca_sha256=$(printf '%s\n' "$ops_link_anchor" | openssl x509 -outform DER | sha256sum | cut -d ' ' -f1)
+  certificate_references+=("$ops_link_ca")
 fi
 if [[ "$distributed" == true ]]; then
   trust_bundle=$(jq -er .bootstrap.trustBundleFile <<< "$input")
@@ -234,6 +249,7 @@ for component in magnus magnus-gateway cindertrace chattermost emberfold emberme
   if has_component "$component"; then while IFS= read -r name; do ensure_secret "$name"; done < <(hive_full_secret_names "$component"); fi
 done
 if [[ "$magnus_memory" == true ]] && has_component magnus; then ensure_secret magnus-hivemem-client; fi
+if [[ "$installation_kind" == ops ]] && has_component magnus; then ensure_secret magnus-agent-directory; fi
 if [[ "$skills_executor_oathweave" == true ]] && has_component oathweave; then ensure_secret hiveskills-magnus-client; fi
 secret() { cat "$state/secrets/$1"; }
 ensure_key() {
@@ -358,7 +374,12 @@ if has_component oathweave; then
   line IAM_BROWSER_AUTHORIZATION_URL "$origin/auth/authorize"; line IAM_BROWSER_API_BASE_URL "$origin/api/oathweave"
   # Native OIDC discovery advertises this base: Oathweave's own HTTPS endpoint, which serves /api/v1
   # (the ingress serves it under /api/oathweave instead). Older Oathweave images ignore it.
-  line IAM_PUBLIC_URL "$(product_endpoint oathweave https://oathweave:4200)"
+  if [[ "$installation_kind" == ops ]]; then
+    line IAM_PUBLIC_URL "$origin/api/oathweave"
+    line IAM_LINK_CA_SHA256 "$ops_link_ca_sha256"
+  else
+    line IAM_PUBLIC_URL "$(product_endpoint oathweave https://oathweave:4200)"
+  fi
   line COOKIE_SECRET "$(secret oath-cookie)"; line IAM_AGENT_SECRET "$(secret oath-agent)"
   line SEED_ADMIN_USERNAME "$username"; line SEED_ADMIN_EMAIL "$email"; line SEED_ADMIN_PASSWORD "$(secret admin-password)"
   line SEED_HIVE_CLIENT_SECRET "$(secret native-hive-client)"; line SEED_HIVE_ROUTER_CLIENT_SECRET "$(secret native-router-client)"
@@ -374,6 +395,11 @@ if has_component oathweave; then
     # Whom a selected product may act for through Oathweave token exchange (hive_full_exchange_policies).
     exchange_policies=$(jq -c --argjson wanted "$(hive_full_exchange_policies "$component")" '. + $wanted' <<< "$exchange_policies")
   done
+  if [[ "$installation_kind" == ops ]] && has_component magnus; then
+    clients=$(hive_full_machine_clients "$ops_directory_client")
+    machine_policies=$(jq -c --argjson clients "$clients" '. + ($clients|map_values(.policy))' <<< "$machine_policies")
+    machine_secrets=$(hive_full_machine_secrets "$clients" "$machine_secrets")
+  fi
   if [[ "$skills_executor_oathweave" == true ]]; then
   # The registry's Magnus executor: tokens on the browser issuer, the one Magnus verifies, with only
   # the HiveSkills executor permission. Magnus links the client to the registry (HIVESKILLS_SERVICE).

@@ -1,6 +1,10 @@
 #!/usr/bin/env bash
 
 hive_bootstrap_validate() {
+  jq -e 'if .kind=="ops" then
+    (.bootstrap.opsLinkCaFile|type=="string" and test("^/[A-Za-z0-9_./-]+$") and (split("/")|all(.!="..")))
+    else (.bootstrap|has("opsLinkCaFile")|not) end' "$HIVE_CONFIG" >/dev/null ||
+    hive_die 'Fresh Ops setup needs bootstrap.opsLinkCaFile with the public trust anchor for the Ops console'
   jq -e '
     def path: type=="string" and test("^/[A-Za-z0-9_./-]+$") and (split("/")|all(.!=".."));
     def origin: type=="string" and test("^https://[A-Za-z0-9.-]+(:[0-9]+)?$") and

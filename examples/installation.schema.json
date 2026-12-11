@@ -128,6 +128,10 @@
         "privateKeyFile": {
           "$ref": "#/$defs/path"
         },
+        "opsLinkCaFile": {
+          "$ref": "#/$defs/path",
+          "description": "First PEM certificate anchors the Ops console for Agent server join tokens. Required for fresh Ops setup."
+        },
         "productEndpoints": {
           "type": "object",
           "additionalProperties": false,
@@ -490,6 +494,11 @@
     }
   },
   "allOf": [
+    {
+      "if": { "required": ["kind", "bootstrap"], "properties": { "kind": { "const": "ops" } } },
+      "then": { "properties": { "bootstrap": { "required": ["opsLinkCaFile"] } } },
+      "else": { "properties": { "bootstrap": { "not": { "required": ["opsLinkCaFile"] } } } }
+    },
     {
       "if": { "required": ["firewall"] },
       "then": { "required": ["kind", "console"] }

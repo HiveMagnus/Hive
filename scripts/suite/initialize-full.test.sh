@@ -65,6 +65,49 @@ done
 export PATH="$temporary/bin:$PATH"
 run_init() { "$ROOT/hive.sh" init --config "$temporary/config.json" --manifest "$temporary/release.json" --trust-key "$temporary/publisher.pub" --non-interactive --yes; }
 HIVE_TEST_ARGV_LOG="$temporary/initializer-argv.jsonl" run_init > "$temporary/initialization.log" 2>&1
+jq --arg original "$temporary/install/" --arg target "$temporary/ops/" --arg ca "$temporary/server.crt" '
+  .kind="ops" | .profile="custom" | .release="4.0.0" | .installation="fixture-ops" |
+  .firewall={operators:["127.0.0.1/32"]} |
+  del(.components.emberpath,.components.hivemem,.components["hivemem-qdrant"],.components.hiveskills,.components.chattermost,
+      .components["chattermost-postgres"],.components.emberfold) |
+  walk(if type=="string" and startswith($original) then $target+ltrimstr($original) else . end) |
+  .hosts.control.directory=($target|rtrimstr("/")) | .bootstrap.opsLinkCaFile=$ca
+' "$temporary/config.json" > "$temporary/ops.json"
+controller_digest=$(source "$ROOT/scripts/suite/controller.sh"; HIVE_ROOT=$ROOT hive_controller_digest)
+jq --slurpfile config "$temporary/ops.json" --arg digest "$controller_digest" '
+  .kind="ops" | .version="4.0.0" | .controllerSHA256=$digest | .link={protocol:1,accepts:[1],toolImage:.components["hive-registry"].image} |
+  .upgrade={minSuiteFrom:"3.25.9"} |
+  .components|=with_entries(.key as $name|select($config[0].components[$name]!=null)) |
+  .profiles={core:(.components|keys),full:(.components|keys)}
+' "$temporary/release.json" > "$temporary/ops-release.json"
+openssl pkeyutl -sign -inkey "$temporary/publisher.key" -rawin -in "$temporary/ops-release.json" -out "$temporary/ops-release.json.sig"
+run_ops_init() { "$ROOT/hive.sh" init --config "$1" --manifest "$temporary/ops-release.json" --trust-key "$temporary/publisher.pub" --non-interactive --yes; }
+
+openssl req -x509 -newkey ed25519 -nodes -keyout "$temporary/unrelated.key" -out "$temporary/unrelated.crt" -subj '/CN=unrelated.example.com' -days 2 >/dev/null 2>&1
+cat "$temporary/unrelated.crt" "$temporary/server.crt" > "$temporary/wrong-stack.crt"
+jq --arg ca "$temporary/wrong-stack.crt" '.bootstrap.opsLinkCaFile=$ca' "$temporary/ops.json" > "$temporary/ops-untrusted.json"
+reject run_ops_init "$temporary/ops-untrusted.json"
+rg -q 'must chain to the first certificate' "$temporary/rejection.log" ||
+  { cat "$temporary/rejection.log" >&2; fail 'Ops did not reject the substituted link anchor'; }
+[[ ! -e "$temporary/ops/config/.initializer" ]] || fail 'Wrong Ops link trust left a partial initialization'
+run_ops_init "$temporary/ops.json" > "$temporary/ops.log" 2>&1 || { cat "$temporary/ops.log"; fail 'Ops initialization failed'; }
+issuer="$temporary/ops/config/oathweave.env"
+ops_magnus="$temporary/ops/config/magnus.env"
+ca_digest=$(openssl x509 -in "$temporary/server.crt" -outform DER | sha256sum | cut -d ' ' -f1)
+grep -qx "IAM_LINK_CA_SHA256=$ca_digest" "$issuer" && grep -qx 'IAM_PUBLIC_URL=https://localhost:65426/api/oathweave' "$issuer" ||
+  fail 'Ops did not publish its canonical join endpoint and trusted fingerprint'
+sed -n 's/^IAM_MACHINE_CLIENT_POLICIES=//p' "$issuer" |
+  jq -e '.["magnus-agent-directory"]|.audience=="oathweave" and .permissions==["iam:installations:read"]' >/dev/null ||
+  fail 'The Ops directory identity gained a different audience or permissions'
+directory_credential=$(sed -n 's/^IAM_MACHINE_CLIENT_SECRETS=//p' "$issuer" | jq -er '.["magnus-agent-directory"]')
+[[ -n $directory_credential && $(sed -n 's/^MAGNUS_AGENT_DIRECTORY_CLIENT_SECRET=//p' "$ops_magnus") == "$directory_credential" ]] ||
+  fail 'Magnus did not get its Ops directory credential'
+grep -qx 'MAGNUS_INSTALLATION_KIND=ops' "$ops_magnus" &&
+  grep -qx 'MAGNUS_AGENT_DIRECTORY_URL=https://oathweave:4200/api/v1' "$ops_magnus" ||
+  fail 'Magnus is not using the private verified Ops identity endpoint'
+if rg -q '^(MAGNUS_INSTALLATION_KIND|IAM_LINK_CA_SHA256)=' "$temporary/install/config/"{magnus,oathweave}.env; then
+  fail 'Suite 3 fresh configuration gained Ops link settings'
+fi
 jq -e '.clients|length==8' "$temporary/install/config/oathweave/suite-bootstrap.json" >/dev/null
 # The Hive Registry inventory view's client, with its one permission, in the policies too.
 jq -e '[.clients[]|select(.id=="hivexui-registry")|.audience=="hive-registry" and .permissions==["registry:inventory"] and .firstParty==true]==[true]' "$temporary/install/config/oathweave/suite-bootstrap.json" >/dev/null || fail 'The registry browser client is not the reviewed grant'

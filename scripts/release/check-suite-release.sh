@@ -59,6 +59,7 @@ installation() { # MANIFEST PROFILE
   jq --arg version "$version" --arg profile "$2" --slurpfile release "$1" '
     .release=$version | .profile=$profile |
     (if $release[0].kind==null then . else .kind=$release[0].kind | .tenant="example" end) |
+    (if $release[0].kind=="ops" and .bootstrap then .bootstrap.opsLinkCaFile="/opt/hive/config/ops-ca.pem" else . end) |
     (if $release[0].kind=="agents" then .ops={url:"https://ops.example.com",installation:"example-ops",linkProtocol:$release[0].link.protocol} else . end) |
     .components=(($release[0].profiles[$profile]) as $names | $names | map(. as $name | {key:$name, value:({host:"control"} +
       (if $release[0].components[$name].kind=="static-ui" then {}

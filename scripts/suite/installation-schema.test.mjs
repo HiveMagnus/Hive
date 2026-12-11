@@ -11,6 +11,7 @@ import { validateInstallation } from './installation-schema.mjs';
 
 const root = resolve(import.meta.dirname, '../..');
 const example = JSON.parse(readFileSync(join(root, 'examples/installation.json'), 'utf8'));
+const opsBootstrap = { ...example.bootstrap, opsLinkCaFile: '/opt/hive/config/ops-ca.pem' };
 
 function controllerAccepts(config) {
   const directory = mkdtempSync(join(tmpdir(), 'hive schema-'));
@@ -61,7 +62,7 @@ test('container limits are in the schema', () => {
 });
 
 test('suite 4 kinds, the tenant and the Ops link are in the schema', () => {
-  const ops = { ...structuredClone(example), kind: 'ops', tenant: 'example' };
+  const ops = { ...structuredClone(example), kind: 'ops', tenant: 'example', bootstrap: opsBootstrap };
   const link = { url: 'https://ops.example.com', installation: 'ops', agentServerId: 'agents-1', linkProtocol: 1, caFile: '/opt/hive/config/ops-ca.pem' };
   const agents = { ...structuredClone(example), kind: 'agents', tenant: 'example', ops: link };
   const accepted = [ops, agents,
@@ -105,7 +106,18 @@ test('suite 4 kinds, the tenant and the Ops link are in the schema', () => {
   const external = structuredClone(example);
   external.external = { magnus: { url: 'https://magnus.example.com' } };
   assert.deepEqual(validateInstallation(external), []);
-  assert.deepEqual(validateInstallation({ ...external, kind: 'ops' }), []);
+  assert.deepEqual(validateInstallation({ ...external, kind: 'ops', bootstrap: opsBootstrap }), []);
+});
+
+test('fresh Ops needs a link trust anchor and other installation kinds refuse that field', () => {
+  for (const config of [
+    { ...structuredClone(example), kind: 'ops' },
+    { ...structuredClone(example), bootstrap: opsBootstrap },
+    { ...structuredClone(example), kind: 'agents', bootstrap: opsBootstrap },
+  ]) {
+    assert.notDeepEqual(validateInstallation(config), []);
+    assert.equal(controllerAccepts(config), false);
+  }
 });
 
 test('unknown keys are refused by both', () => {
@@ -123,7 +135,7 @@ test('unknown keys are refused by both', () => {
 
 test('accepts a Hive 4 ingress CIDR policy and rejects it on suite 3', () => {
   const policy = { operators: ['192.0.2.0/24'], signIn: ['2001:db8::/64'], nodes: ['198.51.100.5/32'] };
-  const ops = { ...structuredClone(example), kind: 'ops', firewall: policy };
+  const ops = { ...structuredClone(example), kind: 'ops', firewall: policy, bootstrap: opsBootstrap };
   assert.deepEqual(validateInstallation(ops), []);
   assert.ok(controllerAccepts(ops));
   const legacy = { ...structuredClone(example), firewall: policy };
