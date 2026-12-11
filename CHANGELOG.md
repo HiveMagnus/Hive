@@ -18,6 +18,8 @@ All notable changes to this project are documented in this file. The format is b
   - The kind-aware controller renders separate ingress routes for Ops and Agents. Linked Agent
     servers can relay browser token exchange and issuer reads through a verified HTTPS hop to Ops.
     The relay strips cookies and does not expose authorization or IAM administration routes.
+  - Fresh Ops setup verifies the certificate used for join tokens and gives its Magnus service a
+    dedicated credential to read the Oathweave Agent server directory.
   - Hive 4 ingress uses configured source CIDRs and restores its installation-scoped Docker
     firewall before starting after a reboot. Doctor checks both the running and saved policy.
   - `hive.sh join` prepares an Agent server identity, sends its signed join request to Ops, and

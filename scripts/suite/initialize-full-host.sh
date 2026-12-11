@@ -50,6 +50,7 @@ hive_full_machine_clients() {
       "embermend-verifier":{policy:{audience:"embermend",permissions:["embermend:read","embermend:evidence","embermend:ingest"],lifetimeSeconds:300,rotationOwner:"hive-suite",issuer:"browser"},secret:"embermend-verifier"}}';;
     # Magnus enrolls each Ardent agent in HiveMem: it holds every scope it grants an agent.
     magnus) jq -nc --arg client "$magnus_hivemem_client" --argjson scopes "$magnus_hivemem_permissions" '{($client):{policy:{audience:"hivemem",permissions:($scopes|map("hivemem:"+.)),lifetimeSeconds:300,rotationOwner:"hive-suite"},secret:"magnus-hivemem-client"}}';;
+    magnus-agent-directory) jq -nc --arg client "$ops_directory_client" '{($client):{policy:{audience:"oathweave",permissions:["iam:installations:read"],lifetimeSeconds:300,rotationOwner:"hive-suite"},secret:"magnus-agent-directory"}}';;
     *) printf '{}\n';;
   esac
 }
@@ -159,6 +160,12 @@ hive_full_configuration() {
       line SECURITY_FUSION_MODE off; line ENABLE_AGENT_DISCOVERY false
       line MAGNUS_CONSOLE_BASE_PATH /fleet; line MAGNUS_HERMES_ENABLED true
       line MAGNUS_OATHWEAVE_IDENTITIES_JSON "$magnus_identities"
+      if [[ "${installation_kind:-suite}" == ops ]]; then
+        line MAGNUS_INSTALLATION_KIND ops
+        line MAGNUS_AGENT_DIRECTORY_URL "$(product_endpoint oathweave https://oathweave:4200)/api/v1"
+        line MAGNUS_AGENT_DIRECTORY_CLIENT_ID "$ops_directory_client"
+        line MAGNUS_AGENT_DIRECTORY_CLIENT_SECRET "$(secret magnus-agent-directory)"
+      fi
       # Ardent New Agent enrolls each agent in HiveMem as Magnus's own Oathweave service identity and
       # creates the agents' workspace. Agents on fleet nodes reach HiveMem through the console.
       if [[ "$magnus_memory" == true ]]; then

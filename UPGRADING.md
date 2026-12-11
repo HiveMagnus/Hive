@@ -46,6 +46,10 @@ The Agent ingress reads its identity upstream from the installation's `ops.url` 
 private Ops certificate authority, set `ops.caFile` to the verified CA bundle on the Agent host.
 The controller mounts that bundle read-only for the OAuth relay.
 
+For fresh Ops setup, set `bootstrap.opsLinkCaFile` on the Ops host. Its first PEM certificate
+must anchor the console's certificate chain. The installer pins its fingerprint in Oathweave's
+join tokens. Use a stable trust anchor so the console can renew its leaf certificate.
+
 Before activating either kind, supply the operator networks in `firewall.operators`.
 An Ops server can also define `signIn`, `links` and `nodes`. An Agent server can define
 `clients`, `ops` and `nodes`. Use CIDRs for each source class. Hive scopes the Docker
