@@ -161,6 +161,7 @@ if [[ "$split" == true ]]; then
   jq -e --slurpfile preflight "$output/split-preflight.json" \
     '.sourceBridge==$preflight[0].sourceBridge and .planDigests==($preflight[0].planDigests|del(.bridge))' "$output/split-prepared.json" >/dev/null ||
     die 'The restored copy differs from the preflight bridge or target plans'
+  "$new/hive.sh" migrate-split configure-ops "${split_args[@]}" --workspace "$workspace" > "$output/split-ops-configured.json"
   for site in ops agents; do
     docker compose -f "$workspace/$site/compose.rehearsal.json" pull
   done
@@ -231,10 +232,22 @@ PY
   held_workspace="$output/split-cutover-rehearsal"
   "$new/hive.sh" migrate-split prepare-rehearsal "${split_args[@]}" \
     --backup-directory "$installation/backups/$held_archive" --workspace "$held_workspace" > "$output/bridge-hold-prepared.json"
+  "$new/hive.sh" migrate-split configure-ops "${split_args[@]}" --workspace "$held_workspace" > "$output/bridge-hold-ops-configured.json"
   "$new/hive.sh" migrate-split rehearse "${split_args[@]}" --workspace "$held_workspace" > "$output/bridge-hold-rehearsal.json"
   jq -e --slurpfile hold "$output/bridge-hold.json" '
     .stage=="stores-verified" and .sourceBridge==$hold[0].sourceBridge and .archiveSHA256==$hold[0].archiveSHA256
   ' "$output/bridge-hold-rehearsal.json" >/dev/null || die 'The final rehearsal differs from the held bridge archive'
+  if jq -e '.components.magnus!=null' "$ops" >/dev/null; then
+    step 'Use the restored Ops Oathweave directory with the scoped Magnus client'
+    (
+      link_compose=(docker compose -f "$held_workspace/ops/compose.rehearsal.json")
+      trap '"${link_compose[@]}" down --timeout 25 >> "$output/ops-link-probe.log" 2>&1 || true' EXIT
+      "${link_compose[@]}" up -d --pull never --wait --wait-timeout 150 oathweave > "$output/ops-link-probe.log" 2>&1
+      "${link_compose[@]}" exec -T oathweave node --input-type=module - \
+        < "$ROOT/scripts/suite/ops-split-link-proof.mjs" > "$output/ops-link-probe.json"
+    )
+    jq -e '.directoryAccessible and .scopeVerified' "$output/ops-link-probe.json" >/dev/null || die 'The restored Ops directory probe failed'
+  fi
   [[ -z $(docker compose -f "$installation/compose.json" ps --status running -q) ]] || die 'Rehearsal reopened bridge writes'
   "$new/hive.sh" migrate-split rollback "${split_args[@]}" --yes > "$output/bridge-resume.out"
   jq -e '.phase=="complete" and .operation=="migrate-split"' "$installation/transaction.json" >/dev/null ||

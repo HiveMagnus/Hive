@@ -7,6 +7,7 @@ trap 'rm -rf -- "$temporary"' EXIT
 fail() { printf 'FAIL: %s\n' "$*" >&2; exit 1; }
 source "$ROOT/scripts/suite/controller.sh"
 source "$ROOT/scripts/suite/test-catalog.sh"
+source "$ROOT/scripts/suite/initialize-full-host.sh"
 controller="$temporary/controller"
 mkdir -p "$controller"/{trust,releases/agents}
 (cd "$ROOT"; hive_runtime_files | xargs -d '\n' cp --parents -t "$controller" --)
@@ -18,7 +19,7 @@ jq '
   .installation="fixture-ops" | .origin="https://ops.example.com" | .release="3.90.0" | .profile="custom" |
   .hosts.control.target="local" | .hosts.control.directory="/opt/fixture-ops" | del(.bootstrap) |
   walk(if type=="string" and startswith("/opt/hive/") then "/opt/fixture-ops/"+ltrimstr("/opt/hive/") else . end) |
-  reduce ("chattermost", "emberfold") as $name
+  reduce ("chattermost", "emberfold", "magnus", "cindertrace", "ardentstudio") as $name
     (. ; .components[$name]={host:"control",envFile:("/opt/fixture-ops/config/"+$name+".env"),
       configDirectory:("/opt/fixture-ops/config/"+$name)}) |
   .components["chattermost-postgres"]={host:"control",configDirectory:"/opt/fixture-ops/config/chattermost-postgres"}
@@ -28,12 +29,13 @@ jq '
   del(.components.emberpath,.components.hivemem,.components["hivemem-qdrant"],.components.hiveskills,
     .components.chattermost,.components["chattermost-postgres"],.components.emberfold)
 ' "$temporary/bridge.json" > "$temporary/ops.json"
-jq '
+jq --arg ca "$temporary/staged-ops-anchor.pem" '
   .kind="agents" | .installation="fixture-agents" | .origin="https://agents.example.com" | .tenant="fixture" |
-  .release="4.0.0" | .ops={url:"https://ops.example.com",installation:"fixture-ops",linkProtocol:1} |
+  .release="4.0.0" | .ops={url:"https://ops.example.com",installation:"fixture-ops",linkProtocol:1,caFile:$ca} |
   .hosts.control.directory="/opt/fixture-agents" |
   walk(if type=="string" and startswith("/opt/fixture-ops/") then "/opt/fixture-agents/"+ltrimstr("/opt/fixture-ops/") else . end) |
-  del(.components.oathweave,.components["oathweave-redis"],.components["hive-registry"])
+  del(.components.oathweave,.components["oathweave-redis"],.components["hive-registry"],
+    .components.magnus,.components.cindertrace,.components.ardentstudio)
 ' "$temporary/bridge.json" > "$temporary/agents.json"
 
 make_release() {
@@ -114,6 +116,7 @@ agent_certificate="$temporary/agent.crt"
 agent_key="$temporary/agent.key"
 openssl req -x509 -newkey ed25519 -nodes -subj /CN=ops.example.com -days 3 \
   -keyout "$live/config/ingress/console.key" -out "$ops_certificate" >/dev/null 2>&1
+cp "$ops_certificate" "$temporary/staged-ops-anchor.pem"
 openssl req -x509 -newkey ed25519 -nodes -subj /CN=agents.example.com -days 3 \
   -keyout "$agent_key" -out "$agent_certificate" >/dev/null 2>&1
 jq --arg cert "$agent_certificate" --arg key "$agent_key" --arg ca "$ops_certificate" '
@@ -225,8 +228,20 @@ printf 'CHATTERMOST_ENV_FILE=/config/runtime.env\nCOOKIE_SECRET=synthetic-chat-c
 printf 'COOKIE_SECRET=synthetic-runtime-cookie\n' > "$restored/config/chattermost/runtime.env"
 printf 'EMBERFOLD_API_TOKEN=synthetic-context-token\n' >> "$restored/config/emberfold.env"
 jq -n '{providers:[{name:"fixture"}],oathweave:{issuer:"https://old.example.com",timeout_ms:2000}}' > "$restored/config/emberfold/service.json"
-jq -n '{schema:1,products:{oathweave:"/api/oathweave"},identity:{issuer:"https://ops.example.com",
-  apiPrefix:"/api/oathweave",clients:{oathweave:"hivexui-oathweave"}}}' > "$restored/config/runtime.json"
+cp "$ops_certificate" "$restored/config/ingress/console.crt"
+policies=$(jq -cn --argjson magnus "$(hive_full_machine_clients magnus)" --argjson studio "$(hive_full_machine_clients ardentstudio)" '
+  (($magnus+$studio)|map_values(.policy))+{"unrelated-client":{audience:"oathweave",permissions:["iam:users:read"]}} |
+  .["magnus-hivemem"].lifetimeSeconds=120 | .["magnus-hivemem"].permissions|=reverse')
+printf 'IAM_MACHINE_CLIENT_POLICIES=%s\n' "$policies" >> "$restored/config/oathweave.env"
+printf '%s\n' 'IAM_MACHINE_CLIENT_SECRETS={"magnus-hivemem":"fixture-memory-secret","ardentstudio-magnus":"fixture-studio-magnus-secret","ardentstudio-hivemem":"fixture-studio-memory-secret","unrelated-client":"fixture-other-secret"}' \
+  'JWT_ISSUER=https://identity.example.com' 'IAM_BROWSER_ISSUER=https://ops.example.com/api/oathweave' \
+  'COOKIE_SECRET=fixture-identity-cookie' 'SEED_ADMIN_PASSWORD=fixture-administrator-password' >> "$restored/config/oathweave.env"
+printf '%s\n' 'MAGNUS_ARDENT_HIVEMEM_CLIENT_ID=magnus-hivemem' 'MAGNUS_ARDENT_HIVEMEM_CLIENT_SECRET=fixture-memory-secret' \
+  'MAGNUS_ARDENT_HIVEMEM_WORKSPACE_ID=fixture-workspace' 'JWT_SECRET=fixture-fleet-jwt' >> "$restored/config/magnus.env"
+printf '%s\n' 'ARDENT_STUDIO_HIVEMEM_CLIENT_ID=ardentstudio-hivemem' 'ARDENT_STUDIO_HIVEMEM_CLIENT_SECRET=fixture-studio-memory-secret' >> "$restored/config/ardentstudio.env"
+jq -n '{schema:1,enrollmentInstallationId:"fixture-ops",products:{oathweave:"/api/oathweave",hivemem:"/api/hivemem",magnus:"/api/magnus"},
+  identity:{issuer:"https://ops.example.com/api/oathweave",apiPrefix:"/api/oathweave",
+    clients:{oathweave:"hivexui-oathweave",hivemem:"hivexui-hivemem",magnus:"hivexui-magnus"}}}' > "$restored/config/runtime.json"
 printf 'fixture profile\n' > "$restored/native-profiles/profile"
 jq '{services:(.components|map_values({}))}' "$temporary/bridge.json" > "$restored/compose.json"
 cp "$temporary/verified-live-receipt.json" "$restored/receipt.json"
@@ -312,25 +327,26 @@ grep -Fxq 'run --pull never --no-deps --rm -T oathweave migrate --fixture' "$tem
 linked_root="$temporary/joined-agents"
 linked_workspace="$temporary/linked-rehearsal"
 mkdir -p "$linked_root/config/agent-link"
-jq --arg base "$linked_root" '
-  walk(if type=="string" and startswith("/opt/fixture-agents") then $base + ltrimstr("/opt/fixture-agents") else . end)
+openssl req -x509 -newkey ed25519 -nodes -days 1 -subj '/CN=ops.example.com' \
+  -keyout "$temporary/ops-fixture.key" -out "$temporary/ops-fixture.pem" >/dev/null 2>&1
+jq --arg base "$linked_root" --arg ca "$temporary/ops-fixture.pem" '
+  walk(if type=="string" and startswith("/opt/fixture-agents") then $base + ltrimstr("/opt/fixture-agents") else . end) |
+  .ops.caFile=$ca
 ' "$temporary/agents.json" > "$temporary/agents-linked.json"
 "$controller/hive.sh" migrate-split prepare-rehearsal --config "$temporary/bridge.json" --ops-config "$temporary/ops.json" \
   --agents-config "$temporary/agents-linked.json" --backup-directory "$backup" --workspace "$linked_workspace" --non-interactive --allow-migrations >/dev/null
-openssl req -x509 -newkey ed25519 -nodes -days 1 -subj '/CN=ops.example.com' \
-  -keyout "$temporary/ops-fixture.key" -out "$temporary/ops-fixture.pem" >/dev/null 2>&1
 jq -n --rawfile ca "$temporary/ops-fixture.pem" '{
   agentOrigin:"https://agents.example.com",opsOrigin:"https://ops.example.com",opsCa:$ca,
   link:{serverId:"fixture-agents",linkProtocol:1,issuer:"https://ops.example.com/api/oathweave",
     audiences:{emberpath:"emberpath@fixture-agents",hivemem:"hivemem@fixture-agents",hiveskills:"hiveskills@fixture-agents",
       chattermost:"chattermost@fixture-agents",emberfold:"emberfold@fixture-agents"},
     endpoints:{jwks:"https://ops.example.com/api/oathweave/jwks",userinfo:"https://ops.example.com/api/oathweave/userinfo"},
-    clientIds:{browser:"fixture-browser"}}
+    clientIds:{browser:"hivexui-agents--fixture-agents"}}
 }' > "$temporary/approved.json"
 configure_agents() {
   PATH="$temporary/linked-bin:$PATH" FIXTURE_DOCKER_LOG="$temporary/docker.log" FIXTURE_APPROVED_LINK="$1" \
     "$controller/hive.sh" migrate-split configure-agents --config "$temporary/bridge.json" --ops-config "$temporary/ops.json" \
-      --agents-config "$temporary/agents-linked.json" --workspace "$linked_workspace" --non-interactive --allow-migrations
+      --agents-config "${2:-$temporary/agents-linked.json}" --workspace "${3:-$linked_workspace}" --non-interactive --allow-migrations
 }
 jq '.link.serverId="foreign-agents"' "$temporary/approved.json" > "$temporary/rejected-link.json"
 if configure_agents "$temporary/rejected-link.json" > "$temporary/rejected" 2>&1; then fail 'A foreign link configured restored products'; fi
@@ -339,6 +355,11 @@ grep -Fq 'approved link does not match' "$temporary/rejected" ||
 cmp "$linked_workspace/agents/config/emberpath.env" "$restored/config/emberpath.env"
 cmp "$linked_workspace/agents/config/emberfold/service.json" "$restored/config/emberfold/service.json"
 linked_config="$linked_workspace/agents/config"
+jq '.link.clientIds.browser="hivexui-agents--foreign-agents"' "$temporary/approved.json" > "$temporary/wrong-browser.json"
+if configure_agents "$temporary/wrong-browser.json" > "$temporary/rejected" 2>&1; then fail 'A foreign Agent browser client was staged'; fi
+grep -Fq 'restored Agent browser client does not match' "$temporary/rejected"
+[[ ! -e "$linked_config/runtime.json" && ! -e "$linked_config/rehearsal-ops-ca.pem" ]]
+cmp "$linked_config/emberpath.env" "$restored/config/emberpath.env"
 if ((EUID == 0)); then
   chown 1234:1234 "$linked_config/emberfold/service.json" "$linked_config/chattermost/runtime.env"
 fi
@@ -369,6 +390,75 @@ jq -e '.providers==[{name:"fixture"}] and .oathweave=={issuer:"https://ops.examp
 configure_agents "$temporary/approved.json" >/dev/null
 cmp "$linked_workspace/agents/config/hivemem/authority.pem" "$temporary/ops-fixture.pem"
 cmp "$linked_config/emberfold/authority.pem" "$temporary/ops-fixture.pem"
+
+ops_stage="$temporary/ops-link-rehearsal"
+prepare "$ops_stage" --allow-migrations >/dev/null
+configure_ops() {
+  PATH="$temporary/linked-bin:$PATH" FIXTURE_DOCKER_LOG="$temporary/docker.log" \
+    "$controller/hive.sh" migrate-split configure-ops --config "$temporary/bridge.json" --ops-config "$temporary/ops.json" \
+      --agents-config "$temporary/agents.json" --workspace "$ops_stage" --non-interactive --allow-migrations
+}
+ops_config="$ops_stage/ops/config"
+cp "$temporary/ops-fixture.pem" "$temporary/staged-ops-anchor.pem"
+if configure_ops > "$temporary/rejected" 2>&1; then fail 'A different authority configured the archived Ops origin'; fi
+grep -Fq 'archived Ops certificate does not verify' "$temporary/rejected"
+cp "$ops_certificate" "$temporary/staged-ops-anchor.pem"
+cmp "$ops_config/oathweave.env" "$restored/config/oathweave.env"
+hive_env_render_set "$ops_config/magnus.env" MAGNUS_ARDENT_HIVEMEM_CLIENT_SECRET <(printf 'fixture-conflicting-secret') > "$temporary/conflict-env"
+cp "$temporary/conflict-env" "$ops_config/magnus.env"
+if configure_ops > "$temporary/rejected" 2>&1; then fail 'A mismatched restored machine credential was replaced'; fi
+grep -Fq 'restored service credential for magnus-hivemem differs' "$temporary/rejected"
+cmp "$ops_config/oathweave.env" "$restored/config/oathweave.env"
+cp "$restored/config/magnus.env" "$ops_config/magnus.env"
+configure_ops | jq -e '.stage=="ops-products-configured" and .products==["oathweave","magnus","cindertrace","ardentstudio","hivexui"]' >/dev/null
+expected_ca=$(openssl x509 -in "$ops_certificate" -outform DER | sha256sum | cut -d ' ' -f1)
+[[ $(hive_env_get "$ops_config/oathweave.env" IAM_LINK_CA_SHA256) == "$expected_ca" &&
+   $(hive_env_get "$ops_config/oathweave.env" IAM_PUBLIC_URL) == https://ops.example.com/api/oathweave &&
+   $(hive_env_get "$ops_config/oathweave.env" IAM_BROWSER_ISSUER) == https://ops.example.com/api/oathweave &&
+   $(hive_env_get "$ops_config/oathweave.env" COOKIE_SECRET) == fixture-identity-cookie &&
+   $(hive_env_get "$ops_config/oathweave.env" SEED_ADMIN_PASSWORD) == fixture-administrator-password &&
+   $(hive_env_get "$ops_config/magnus.env" JWT_SECRET) == fixture-fleet-jwt &&
+   $(hive_env_get "$ops_config/magnus.env" MAGNUS_ARDENT_HIVEMEM_WORKSPACE_ID) == fixture-workspace &&
+   $(hive_env_get "$ops_config/magnus.env" MAGNUS_INSTALLATION_KIND) == ops &&
+   $(hive_env_get "$ops_config/ardentstudio.env" ARDENT_STUDIO_AGENT_DIRECTORY_URL) == https://oathweave:4200/api/v1 ]]
+hive_env_get "$ops_config/oathweave.env" IAM_MACHINE_CLIENT_POLICIES | jq -e '
+  .["magnus-agent-directory"].audience=="oathweave" and .["magnus-hivemem"].issuer=="browser" and
+  .["magnus-hivemem"].lifetimeSeconds==120 and
+  .["ardentstudio-hivemem"].permissions==["iam:installations:read"] and .["unrelated-client"].permissions==["iam:users:read"]
+' >/dev/null
+hive_env_get "$ops_config/oathweave.env" IAM_LINK_OPS_GRANTS_JSON | jq -e '
+  .["magnus-agent-directory"].hiveskills==["hiveskills:deployments:execute"] and
+  .["ardentstudio-hivemem"].hivemem==["hivemem:workspaces:write","hivemem:memories:write"] and
+  .["cindertrace-audit-linked"].emberfold==["emberfold:audit:read"]
+' >/dev/null
+ops_secrets=$(hive_env_get "$ops_config/oathweave.env" IAM_MACHINE_CLIENT_SECRETS)
+jq -e '.["magnus-hivemem"]=="fixture-memory-secret" and .["ardentstudio-hivemem"]=="fixture-studio-memory-secret" and
+  .["unrelated-client"]=="fixture-other-secret" and (.["magnus-agent-directory"]|test("^[a-f0-9]{64}$"))' <<< "$ops_secrets" >/dev/null
+[[ $(hive_env_get "$ops_config/magnus.env" MAGNUS_AGENT_DIRECTORY_CLIENT_SECRET) == "$(jq -er '.["magnus-agent-directory"]' <<< "$ops_secrets")" &&
+   $(cat "$ops_config/cindertrace/linked-audit-client-secret") == "$(jq -er '.["cindertrace-audit-linked"]' <<< "$ops_secrets")" &&
+   $(stat -c %a "$ops_config/cindertrace/linked-audit-client-secret") == 600 ]]
+jq -e '.edition=="ops" and (has("enrollmentInstallationId")|not) and
+  (.products|keys)==["magnus","oathweave"] and .identity.issuer=="https://ops.example.com/api/oathweave"' "$ops_config/runtime.json" >/dev/null
+configured_sum=$(test_tree_digest "$ops_config")
+configure_ops >/dev/null
+[[ "$(test_tree_digest "$ops_config")" == "$configured_sum" ]] || fail 'A retry changed the Ops credentials or configuration bytes'
+cmp "$ops_stage/ops/data/oathweave/iam/iam.db" "$restored/data/oathweave/iam/iam.db"
+
+cmp "$linked_config/rehearsal-ops-ca.pem" "$temporary/ops-fixture.pem"
+[[ $(stat -c %a "$linked_config/runtime.json") == 644 && $(stat -c %a "$linked_config/rehearsal-ops-ca.pem") == 644 ]]
+jq -e '.edition=="agents" and (.products|keys)==["chattermost","emberpath","hivemem","hiveskills"] and
+  .identity.issuer=="https://ops.example.com/api/oathweave" and .identity.linkedInstallationId=="fixture-agents" and
+  all(.identity.clients[];.=="hivexui-agents--fixture-agents")' "$linked_config/runtime.json" >/dev/null
+jq '.console.runtimeFile=.components.emberpath.envFile' "$temporary/agents-linked.json" > "$temporary/agents-runtime-conflict.json"
+conflicting_workspace="$temporary/agent-runtime-conflict"
+"$controller/hive.sh" migrate-split prepare-rehearsal --config "$temporary/bridge.json" --ops-config "$temporary/ops.json" \
+  --agents-config "$temporary/agents-runtime-conflict.json" --backup-directory "$backup" --workspace "$conflicting_workspace" \
+  --non-interactive --allow-migrations >/dev/null
+if configure_agents "$temporary/approved.json" "$temporary/agents-runtime-conflict.json" "$conflicting_workspace" > "$temporary/rejected" 2>&1; then
+  fail 'The browser runtime overwrote a protected product environment file'
+fi
+grep -Fq 'runtime path already holds other configuration' "$temporary/rejected"
+cmp "$conflicting_workspace/agents/config/emberpath.env" "$restored/config/emberpath.env"
 jq '.services.oathweave.ports=["4200:4200"]' "$runtime/ops/compose.rehearsal.json" > "$runtime/ops/modified.json"
 mv -T "$runtime/ops/modified.json" "$runtime/ops/compose.rehearsal.json"
 if rehearse > "$temporary/drift.log" 2>&1; then fail 'The altered rehearsal Compose file was accepted'; fi

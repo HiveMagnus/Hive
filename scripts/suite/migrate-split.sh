@@ -151,8 +151,8 @@ hive_split_preflight() (
 )
 
 hive_migrate_split() (
-  [[ $# == 1 && "$1" =~ ^(plan|preflight|prepare-rehearsal|configure-agents|rehearse|verify-identity|prepare-cutover|rollback)$ ]] ||
-    hive_die 'Use hive.sh migrate-split plan, preflight, prepare-rehearsal, configure-agents, rehearse, verify-identity, prepare-cutover or rollback with both target configurations'
+  [[ $# == 1 && "$1" =~ ^(plan|preflight|prepare-rehearsal|configure-ops|configure-agents|rehearse|verify-identity|prepare-cutover|rollback)$ ]] ||
+    hive_die 'Use hive.sh migrate-split plan, preflight, prepare-rehearsal, configure-ops, configure-agents, rehearse, verify-identity, prepare-cutover or rollback with both target configurations'
   [[ -n "${HIVE_SPLIT_OPS_CONFIG:-}" && -n "${HIVE_SPLIT_AGENTS_CONFIG:-}" ]] || hive_die 'Supply both proposed installation configuration files'
   for config in "$HIVE_SPLIT_OPS_CONFIG" "$HIVE_SPLIT_AGENTS_CONFIG"; do
     [[ -f "$config" && ! -L "$config" ]] || hive_die 'Split target configurations must be regular files'
@@ -175,6 +175,14 @@ hive_migrate_split() (
     hive_split_map "$temporary/bridge.json" "$temporary/ops.json" "$temporary/agents.json" > "$temporary/plan.json"
     source "$HIVE_ROOT/scripts/suite/split-cutover.sh"
     hive_split_cutover "$1" "$temporary" "${HIVE_SPLIT_WORKSPACE:-}"
+  elif [[ "$1" == configure-ops ]]; then
+    [[ -n "${HIVE_SPLIT_WORKSPACE:-}" && -z "${HIVE_SPLIT_BACKUP_DIRECTORY:-}" ]] ||
+      hive_die 'Configuring restored Ops needs only the prepared --workspace'
+    hive_need python3; hive_need docker; hive_need flock
+    hive_split_map "$temporary/bridge.json" "$temporary/ops.json" "$temporary/agents.json" > "$temporary/plan.json"
+    source "$HIVE_ROOT/scripts/suite/split-linked-config.sh"
+    source "$HIVE_ROOT/scripts/suite/split-ops-config.sh"
+    hive_split_configure_ops "$temporary" "$HIVE_SPLIT_WORKSPACE"
   elif [[ "$1" == configure-agents ]]; then
     [[ -n "${HIVE_SPLIT_WORKSPACE:-}" && -z "${HIVE_SPLIT_BACKUP_DIRECTORY:-}" ]] ||
       hive_die 'Configuring restored Agent products needs only the prepared --workspace'

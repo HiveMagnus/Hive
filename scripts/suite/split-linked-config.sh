@@ -5,7 +5,7 @@
 hive_split_configure_agents() (
   set -Eeuo pipefail
   umask 077
-  local verified=$1 workspace=$2 spec approved stage product file config ca origin audience auxiliary
+  local verified=$1 workspace=$2 spec approved stage product file config ca origin audience auxiliary runtime='' relay_ca='' server
   python3 "$HIVE_ROOT/scripts/suite/split-archive.py" verify-preparation "$verified/plan.json" "$workspace" > "$verified/prepared.json"
   workspace=$(realpath -e -- "$workspace")
   [[ ! -L "$workspace/.rehearsal.lock" ]] || hive_die 'Unsafe split rehearsal lock'
@@ -35,6 +35,26 @@ hive_split_configure_agents() (
   source "$HIVE_ROOT/scripts/suite/env-file-host.sh"
   origin=$(jq -er .agentOrigin "$approved")
   local -a products=() sources=() targets=()
+  if jq -e '.services.hivexui!=null' "$spec" >/dev/null; then
+    source "$HIVE_ROOT/scripts/suite/initialize-full-host.sh"
+    source "$HIVE_ROOT/scripts/suite/public-runtime.sh"
+    server=$(jq -er .link.serverId "$approved")
+    runtime=$(jq -er '.services.hivexui.volumes[] | select(.target=="/usr/share/nginx/html/runtime.json") | .source' "$spec")
+    hive_split_agent_public_path "$workspace" "$runtime" || hive_die 'The restored Agent console runtime path is unsafe'
+    if [[ -e "$runtime" ]]; then
+      hive_check_public_runtime "$runtime" agents "$server" || hive_die 'The Agent console runtime path already holds other configuration'
+    fi
+    hive_agents_public_runtime "$(cat "$approved")" "$(jq -c .services "$spec")" > "$verified/agent-runtime.json"
+    hive_check_public_runtime "$verified/agent-runtime.json" agents "$server" || hive_die 'The restored Agent browser client does not match the approved installation'
+  fi
+  relay_ca=$(jq -r '.services.ingress.volumes[]? | select(.target=="/run/hive-ops-ca.pem") | .source' "$spec")
+  if [[ -n "$relay_ca" ]]; then
+    hive_split_agent_public_path "$workspace" "$relay_ca" || hive_die 'The restored Agent relay authority path is unsafe'
+    openssl x509 -in "$verified/ops-ca.pem" -outform PEM > "$verified/agent-relay-ca.pem"
+    if [[ -e "$relay_ca" ]] && ! cmp -s "$relay_ca" "$verified/agent-relay-ca.pem"; then
+      hive_die 'The Agent relay authority path already holds a different file'
+    fi
+  fi
   for product in emberpath hivemem hiveskills chattermost emberfold; do
     jq -e --arg product "$product" '.placements[$product]!=null' "$verified/prepared.json" >/dev/null || continue
     file=$(jq -er --arg product "$product" '.services[$product].env_file|select(length==1)|.[0]' "$spec")
@@ -55,23 +75,23 @@ hive_split_configure_agents() (
         select(type=="object") | .oathweave=((.oathweave // {}) + ($approval[0].link |
           {issuer,audience:$audience,jwks_url:.endpoints.jwks}))
       ' "$auxiliary" > "$verified/emberfold-service.json"
-      hive_split_agent_setting "$stage" NODE_EXTRA_CA_CERTS /config/authority.pem
+      hive_split_env_setting "$stage" NODE_EXTRA_CA_CERTS /config/authority.pem
       sources+=("$verified/emberfold-service.json")
       targets+=("$auxiliary")
     else
       hive_split_agent_identity "$stage" "$approved" "$audience"
     fi
     if [[ "$product" == emberpath ]]; then
-      hive_split_agent_setting "$stage" EMBERPATH_IAM_BRIDGE off
-      hive_split_agent_setting "$stage" HIVE_ROUTER_AUTH_MODE os
+      hive_split_env_setting "$stage" EMBERPATH_IAM_BRIDGE off
+      hive_split_env_setting "$stage" HIVE_ROUTER_AUTH_MODE os
       hive_env_render_unset "$stage" HIVE_ROUTER_IAM_CLIENT_SECRET > "$stage.next"
       mv -T -- "$stage.next" "$stage"
-      hive_split_agent_setting "$stage" PUBLIC_API_URL "$origin"
-      hive_split_agent_setting "$stage" PUBLIC_ADMIN_URL "$origin"
-      hive_split_agent_setting "$stage" EMBERPATH_STEP_UP_AUDIENCES "$(jq -er '.link.clientIds.browser' "$approved")"
+      hive_split_env_setting "$stage" PUBLIC_API_URL "$origin"
+      hive_split_env_setting "$stage" PUBLIC_ADMIN_URL "$origin"
+      hive_split_env_setting "$stage" EMBERPATH_STEP_UP_AUDIENCES "$(jq -er '.link.clientIds.browser' "$approved")"
     elif [[ "$product" == hiveskills ]]; then
-      hive_split_agent_setting "$stage" HIVE_SKILLS_EXECUTOR_MODE pull
-      hive_split_agent_setting "$stage" HIVE_SKILLS_PUBLIC_URL "$origin/api/hiveskills"
+      hive_split_env_setting "$stage" HIVE_SKILLS_EXECUTOR_MODE pull
+      hive_split_env_setting "$stage" HIVE_SKILLS_PUBLIC_URL "$origin/api/hiveskills"
     elif [[ "$product" == chattermost ]]; then
       hive_split_agent_chat_origins "$stage" "$origin"
       if [[ $(hive_env_get "$stage" CHATTERMOST_ENV_FILE) == /config/runtime.env ]]; then
@@ -89,24 +109,48 @@ hive_split_configure_agents() (
     sources+=("$stage" "$verified/$product.ca")
     targets+=("$file" "$ca")
   done
+  if [[ -n "$relay_ca" ]]; then
+    sources+=("$verified/agent-relay-ca.pem")
+    targets+=("$relay_ca")
+  fi
+  if [[ -n "$runtime" ]]; then
+    sources+=("$verified/agent-runtime.json")
+    targets+=("$runtime")
+  fi
+  if ((${#targets[@]})) && [[ $(printf '%s\n' "${targets[@]}" | sort -u | wc -l) != "${#targets[@]}" ]]; then
+    hive_die 'Restored Agent settings share a destination path'
+  fi
 
-  local index next mode target
+  local index mode target
   for index in "${!targets[@]}"; do
     target=${targets[$index]}
-    next=$(mktemp "$(dirname -- "$target")/.hive-linked.XXXXXX")
     mode=600
-    [[ "$target" == */authority.pem ]] && mode=644
-    if install -m "$mode" -- "${sources[$index]}" "$next" &&
-       { [[ ! -e "$target" || "$(stat -c '%u:%g' "$target")" == "$(stat -c '%u:%g' "$next")" ]] ||
-         chown --reference="$target" -- "$next"; } &&
-       mv -T -- "$next" "$target"; then
-      continue
-    fi
-    [[ ! -f "$next" ]] || unlink "$next"
-    hive_die 'Could not install the approved link settings into the rehearsal copy'
+    [[ "$target" == */authority.pem || "$target" == "$runtime" || "$target" == "$relay_ca" ]] && mode=644
+    hive_split_publish_config "${sources[$index]}" "$target" "$mode" ||
+      hive_die 'Could not install the approved link settings into the rehearsal copy'
   done
   jq -n --args '{stage:"agent-products-configured",products:$ARGS.positional}' "${products[@]}"
 )
+
+hive_split_publish_config() {
+  local source=$1 target=$2 mode=$3 owner=${4:-} next
+  next=$(mktemp "$(dirname -- "$target")/.hive-linked.XXXXXX") || return 1
+  if install -m "$mode" -- "$source" "$next" &&
+     { if [[ -n "$owner" ]]; then chown "$owner" -- "$next";
+       elif [[ -e "$target" && $(stat -c '%u:%g' "$target") != "$(stat -c '%u:%g' "$next")" ]]; then
+         chown --reference="$target" -- "$next"
+       fi; } && mv -T -- "$next" "$target"; then
+    return 0
+  fi
+  unlink "$next"
+  return 1
+}
+
+hive_split_agent_public_path() {
+  local workspace=$1 path=$2
+  [[ "$path" == "$workspace/agents/config/"* && "$path" == "$(realpath -m -- "$path")" &&
+     -d "$(dirname -- "$path")" && ! -L "$path" && ( ! -e "$path" || -f "$path" ) ]]
+}
 
 hive_split_agent_config_file() {
   local file=$1 workspace=$2
@@ -116,20 +160,20 @@ hive_split_agent_config_file() {
 
 hive_split_agent_identity() {
   local file=$1 approved=$2 audience=$3
-  hive_split_agent_setting "$file" OATHWEAVE_ISSUER "$(jq -er '.link.issuer' "$approved")"
-  hive_split_agent_setting "$file" OATHWEAVE_JWKS_URL "$(jq -er '.link.endpoints.jwks' "$approved")"
-  hive_split_agent_setting "$file" OATHWEAVE_USERINFO_URL "$(jq -er '.link.endpoints.userinfo' "$approved")"
-  hive_split_agent_setting "$file" OATHWEAVE_AUDIENCE "$audience"
-  hive_split_agent_setting "$file" NODE_EXTRA_CA_CERTS /config/authority.pem
+  hive_split_env_setting "$file" OATHWEAVE_ISSUER "$(jq -er '.link.issuer' "$approved")"
+  hive_split_env_setting "$file" OATHWEAVE_JWKS_URL "$(jq -er '.link.endpoints.jwks' "$approved")"
+  hive_split_env_setting "$file" OATHWEAVE_USERINFO_URL "$(jq -er '.link.endpoints.userinfo' "$approved")"
+  hive_split_env_setting "$file" OATHWEAVE_AUDIENCE "$audience"
+  hive_split_env_setting "$file" NODE_EXTRA_CA_CERTS /config/authority.pem
 }
 
 hive_split_agent_chat_origins() {
   local file=$1 origin=$2
-  hive_split_agent_setting "$file" SERVER_URL "$origin"
-  hive_split_agent_setting "$file" OATHWEAVE_BROWSER_ORIGINS_JSON "$(jq -nc --arg origin "$origin" '[$origin]')"
+  hive_split_env_setting "$file" SERVER_URL "$origin"
+  hive_split_env_setting "$file" OATHWEAVE_BROWSER_ORIGINS_JSON "$(jq -nc --arg origin "$origin" '[$origin]')"
 }
 
-hive_split_agent_setting() {
+hive_split_env_setting() {
   local file=$1 setting=$2 value=$3
   hive_env_render_set "$file" "$setting" <(printf '%s' "$value") > "$file.next"
   mv -T -- "$file.next" "$file"

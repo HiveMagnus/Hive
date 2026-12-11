@@ -11,6 +11,16 @@ studio_hivemem_client=ardentstudio-hivemem
 magnus_hivemem_client=magnus-hivemem
 magnus_hivemem_permissions='["admin:agents","workspaces:write","memories:read","memories:write","sessions:read","sessions:write"]'
 
+# The Agent browser uses the approved link client across the products on its own origin.
+hive_agents_public_runtime() {
+  jq -n --argjson approved "$1" --argjson selection "$2" '
+    $approved.link as $link | ($selection|keys|map(select(IN("emberpath","hivemem","hiveskills","chattermost")))) as $products |
+    {schema:1,mode:"suite",edition:"agents",products:($products|map({key:.,value:("/api/"+.)})|from_entries),
+     identity:{issuer:$link.issuer,apiPrefix:"/api/oathweave",linkedInstallationId:$link.serverId,
+       clients:($products|map({key:.,value:$link.clientIds.browser})|from_entries)}}
+  '
+}
+
 # The generated secrets a full-profile product's configuration reads, besides its account ID.
 # Magnus's HiveMem client secret (magnus-hivemem-client) is not listed: it exists only where
 # Magnus has a HiveMem service identity.

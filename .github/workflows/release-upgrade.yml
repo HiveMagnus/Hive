@@ -33,6 +33,7 @@ on:
   pull_request:
     paths:
       - scripts/suite/release-upgrade-roundtrip.sh
+      - scripts/suite/ops-split-link-proof.mjs
       - scripts/release/upgrade-pair.sh
       - scripts/release/upgrade-control-host.sh
       - scripts/release/environment-added.sh
