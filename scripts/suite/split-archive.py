@@ -143,6 +143,21 @@ def verify_identity(plan, workspace):
             "planDigests": plan_digests(plan), "accounts": after["accounts"], "passkeys": after["passkeys"]}
 
 
+def extend_authority(approved, restored):
+    certificate = re.compile(rb"-----BEGIN CERTIFICATE-----\s+([A-Za-z0-9+/=\s]+?)-----END CERTIFICATE-----")
+    new = approved.read_bytes()
+    old = restored.read_bytes() if restored.exists() else b""
+    if certificate.sub(b"", new).strip() or certificate.sub(b"", old).strip():
+        raise ValueError("The Agent CA bundle must contain only public certificates")
+    new_certificates = certificate.findall(new)
+    if len(new_certificates) != 1:
+        raise ValueError("The approved Ops CA must be one public certificate")
+    normalized = b"".join(new_certificates[0].split())
+    if any(b"".join(cert.split()) == normalized for cert in certificate.findall(old)):
+        return old
+    return (old.rstrip() + b"\n" if old.strip() else b"") + new.strip() + b"\n"
+
+
 def prepare(plan, backup, workspace):
     workspace = isolated_workspace(plan, workspace)
     if workspace.exists():
@@ -231,15 +246,18 @@ if __name__ == "__main__":
     os.umask(0o077)
     try:
         command, plan_file, workspace, *options = sys.argv[1:]
-        plan = read_json(Path(plan_file))
-        if command == "verify-identity":
-            result = verify_identity(plan, Path(workspace))
-        elif command == "verify-preparation":
-            _, result = verified_preparation(plan, Path(workspace))
-        elif command == "prepare":
-            result = prepare(plan, Path(options[0]), Path(workspace))
+        if command == "extend-authority":
+            sys.stdout.buffer.write(extend_authority(Path(plan_file), Path(workspace)))
         else:
-            raise ValueError("Unknown split rehearsal action")
-        print(json.dumps(result))
+            plan = read_json(Path(plan_file))
+            if command == "verify-identity":
+                result = verify_identity(plan, Path(workspace))
+            elif command == "verify-preparation":
+                _, result = verified_preparation(plan, Path(workspace))
+            elif command == "prepare":
+                result = prepare(plan, Path(options[0]), Path(workspace))
+            else:
+                raise ValueError("Unknown split rehearsal action")
+            print(json.dumps(result))
     except (KeyError, OSError, ValueError, TypeError, sqlite3.Error, tarfile.TarError, subprocess.SubprocessError) as error:
         sys.exit(f"Hive split rehearsal: {error}")

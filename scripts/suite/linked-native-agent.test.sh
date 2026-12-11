@@ -25,21 +25,34 @@ hive_agent_link() {
 }
 hive_magnus_agent_action() {
   [[ "$1" == control ]]
+  jq -e '.root=="/opt/magnus-agent"' <<< "$3" >/dev/null
   case "$2" in
-    magnus-agent-preflight) printf '{"systemd":true,"port":{"state":"free"},"node":{"ok":true}}\n';;
-    magnus-agent-identity) printf '{"state":"none"}\n';;
+    magnus-agent-preflight)
+      printf '{"systemd":true,"port":{"state":"free"},"node":{"ok":true},"installedVersion":"","service":"active"}\n';;
+    magnus-agent-identity)
+      printf '{"installedVersion":"1.0.0","unit":true,"identity":{"state":"bound"}}\n';;
     magnus-agent-install)
       jq -e '
         .controlApiUrl=="https://ops.example.com:4400" and .hostFqdn=="agents.example.com" and
-        .nodeKeysOnly and .linkedControlCa=="fixture CA" and .nodeCredentials=="token" and .package.version=="1.0.0"
+        .nodeKeysOnly and .linkedControlCa=="fixture CA" and .package.version=="1.0.0"
       ' <<< "$3" >/dev/null
-      [[ "$(stat -c %a "$HIVE_HOST_SECRET_FILE")" == 600 && "$3" != *mne_* ]]
-      jq -e '.enrollmentToken|test("^mne_0{43}$")' "$HIVE_HOST_SECRET_FILE" >/dev/null
+      if [[ -n "${HIVE_LINKED_NODE_TOKEN_FILE:-}" ]]; then
+        jq -e '.nodeCredentials=="token"' <<< "$3" >/dev/null
+        [[ "$(stat -c %a "$HIVE_HOST_SECRET_FILE")" == 600 && "$3" != *mne_* ]]
+        jq -e '.enrollmentToken|test("^mne_0{43}$")' "$HIVE_HOST_SECRET_FILE" >/dev/null
+      else
+        [[ -z "$HIVE_HOST_SECRET_FILE" ]]
+        jq -e '.nodeCredentials==null' <<< "$3" >/dev/null
+      fi
       printf '{"service":"active","nodeCredential":{"state":"bound"}}\n';;
     *) return 1;;
   esac
 }
+hive_magnus_agent status | jq -e '
+  .installedVersion=="1.0.0" and .service=="active" and .nodeCredential.state=="bound"
+' >/dev/null
 hive_magnus_agent install | jq -e '.nodeCredential.state=="bound"' >/dev/null
+HIVE_LINKED_NODE_TOKEN_FILE='' hive_magnus_agent install | jq -e '.nodeCredential.state=="bound"' >/dev/null
 if test_server=foreign-agent hive_magnus_agent install > "$fixture/refusal" 2>&1; then
   printf 'Accepted a foreign Agent installation\n' >&2; exit 1
 fi

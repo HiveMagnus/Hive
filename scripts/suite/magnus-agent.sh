@@ -271,13 +271,16 @@ hive_magnus_agent_linked() (
   jq -e '.kind=="agents" and (.hosts|length)==1 and .bootstrap!=null' "$HIVE_CONFIG" >/dev/null ||
     hive_die 'Linked node enrollment needs the local Agent installation configuration'
   host=$(jq -er '.console.host' "$HIVE_CONFIG")
-  root=$(jq -er --arg host "$host" '.hosts[$host].directory+"/magnus-agent"' "$HIVE_CONFIG")
+  # The suite operator owns the container installation directory. The native manager
+  # runs as root and needs a root-owned path from /opt down.
+  root=/opt/magnus-agent
   HIVE_AGENT_HOST=$host
   request=$(jq -nc --arg root "$root" '{$root}')
   if [[ "$action" == status ]]; then
     preflight=$(hive_magnus_agent_action "$host" magnus-agent-preflight "$request")
     identity=$(hive_magnus_agent_action "$host" magnus-agent-identity "$request" true)
-    jq -n --argjson preflight "$preflight" --argjson identity "$identity" +      '{installedVersion:$preflight.installedVersion,service:$preflight.service,nodeCredential:$identity}'
+    jq -n --argjson preflight "$preflight" --argjson identity "$identity" \
+      '{installedVersion:$identity.installedVersion,service:$preflight.service,nodeCredential:$identity.identity}'
     return
   fi
   [[ -z "${HIVE_AGENT_TARGET:-}" && ${HIVE_AGENT_TRUST:-false} != true ]] ||
@@ -309,7 +312,7 @@ hive_magnus_agent_linked() (
     [[ -f "$token_file" && ! -L "$token_file" && -O "$token_file" ]] || hive_die 'The enrollment token file must be operator-owned'
     (( (8#$(stat -c %a "$token_file") & 077)==0 )) || hive_die 'The enrollment token file must be owner-only'
     IFS= read -r -n 48 token < "$token_file" || [[ -n "$token" ]]
-  elif [[ $(jq -r '.state' <<< "$identity") != bound ]]; then
+  elif [[ $(jq -r '.identity.state' <<< "$identity") != bound ]]; then
     [[ -t 0 ]] || hive_die 'Supply an Ops enrollment token with --enrollment-token-file'
     IFS= read -r -s -n 48 -p 'One-time Magnus node token issued for this Agent server: ' token || [[ -n "$token" ]]
     printf '\n' >&2
@@ -321,7 +324,7 @@ hive_magnus_agent_linked() (
     jq -Rs '{enrollmentToken:.}' <<< "$token" | jq '.enrollmentToken |= rtrimstr("\n")' > "$secrets"
     unset token
     request=$(jq -c '.nodeCredentials="token"' <<< "$request")
-  elif [[ $(jq -r '.state' <<< "$identity") != bound ]]; then
+  elif [[ $(jq -r '.identity.state' <<< "$identity") != bound ]]; then
     hive_die 'A node enrollment token is required'
   fi
   hive_magnus_agent_confirm "${HIVE_CONFIRMED:-false}" "Install the signed Magnus agent on $host?" || hive_die 'Installation needs confirmation'

@@ -6,6 +6,8 @@ All notable changes to this project are documented in this file. The format is b
 
 ## [Unreleased]
 
+- `hive.sh migrate-split configure-agents` applies an approved Ops link to the restored Emberpath,
+  HiveMem and HiveSkills configuration in the private rehearsal workspace.
 - Updates the ingress Zstandard dependency to `github.com/klauspost/compress` 1.20.2.
 - Split rehearsal preparation verifies a protected Suite 3 backup against the signed bridge and
   creates private Ops and Agent workspaces from the verified archive. The identity check compares
@@ -17,6 +19,9 @@ All notable changes to this project are documented in this file. The format is b
   and the verified Ops CA. The controller queues a Registry update after the services start.
 - Agent installations support local logs and support bundles. JSON doctor reports the Ops Registry
   as remote.
+- `hive.sh magnus-agent status` reports the local agent version, service and node credential on
+  an Agent server.
+- Linked Magnus enrollment uses a root-owned install directory and the Ops link's verified CA.
 - Ops configures scoped service grants for Magnus, Studio and Cindertrace on approved Agent servers.
 - The guided installer configures either Hive 4 installation kind. Agent setup shows the signed
   join fingerprint and waits for Ops approval before starting products. It offers to enroll the

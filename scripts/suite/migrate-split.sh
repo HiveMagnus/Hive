@@ -110,8 +110,8 @@ hive_split_render_candidate() ( # VERIFIED_TARGET WORKSPACE
 )
 
 hive_migrate_split() (
-  [[ $# == 1 && "$1" =~ ^(plan|prepare-rehearsal|rehearse|verify-identity)$ ]] ||
-    hive_die 'Use hive.sh migrate-split plan, prepare-rehearsal, rehearse or verify-identity with --config, --ops-config and --agents-config'
+  [[ $# == 1 && "$1" =~ ^(plan|prepare-rehearsal|configure-agents|rehearse|verify-identity)$ ]] ||
+    hive_die 'Use hive.sh migrate-split plan, prepare-rehearsal, configure-agents, rehearse or verify-identity with both target configurations'
   [[ -n "${HIVE_SPLIT_OPS_CONFIG:-}" && -n "${HIVE_SPLIT_AGENTS_CONFIG:-}" ]] || hive_die 'Supply both proposed installation configuration files'
   for config in "$HIVE_SPLIT_OPS_CONFIG" "$HIVE_SPLIT_AGENTS_CONFIG"; do
     [[ -f "$config" && ! -L "$config" ]] || hive_die 'Split target configurations must be regular files'
@@ -127,6 +127,13 @@ hive_migrate_split() (
   if [[ "$1" == plan ]]; then
     [[ -z "${HIVE_SPLIT_BACKUP_DIRECTORY:-}${HIVE_SPLIT_WORKSPACE:-}" ]] || hive_die 'Backup and workspace arguments apply to prepare-rehearsal'
     hive_split_map "$temporary/bridge.json" "$temporary/ops.json" "$temporary/agents.json"
+  elif [[ "$1" == configure-agents ]]; then
+    [[ -n "${HIVE_SPLIT_WORKSPACE:-}" && -z "${HIVE_SPLIT_BACKUP_DIRECTORY:-}" ]] ||
+      hive_die 'Configuring restored Agent products needs only the prepared --workspace'
+    hive_need python3; hive_need docker; hive_need flock
+    hive_split_map "$temporary/bridge.json" "$temporary/ops.json" "$temporary/agents.json" > "$temporary/plan.json"
+    source "$HIVE_ROOT/scripts/suite/split-linked-config.sh"
+    hive_split_configure_agents "$temporary" "$HIVE_SPLIT_WORKSPACE"
   elif [[ "$1" == rehearse ]]; then
     [[ -n "${HIVE_SPLIT_WORKSPACE:-}" && -z "${HIVE_SPLIT_BACKUP_DIRECTORY:-}" ]] ||
       hive_die 'Rehearsing restored stores needs only the prepared --workspace'
