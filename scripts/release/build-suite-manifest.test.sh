@@ -540,7 +540,7 @@ jq -e --slurpfile agents "$agents" '
   $agents[0] as $a |
   .schema==1 and $a.schema==1 and .version=="4.0.0" and $a.version=="4.0.0" and .kind=="ops" and $a.kind=="agents" and
   (.controllerSHA256|test("^[a-f0-9]{64}$")) and .controllerSHA256==$a.controllerSHA256 and
-  .link=={protocol:1,accepts:[1]} and $a.link==.link and .upgrade=={minSuiteFrom:"3.26.0"} and $a.upgrade==.upgrade and
+  .link=={protocol:1,accepts:[1],toolImage:.components["hive-registry"].image} and $a.link==.link and .upgrade=={minSuiteFrom:"3.26.0"} and $a.upgrade==.upgrade and
   (.components|keys)==["cindertrace","cindertrace-collector","cindertrace-postgres","cindertrace-redis","hive-registry","hivexui","ingress","magnus","magnus-gateway","magnus-postgres","magnus-redis","oathweave","oathweave-redis"] and
   .profiles.core==["hive-registry","hivexui","ingress","magnus","magnus-postgres","magnus-redis","oathweave","oathweave-redis"] and .profiles.full==.profiles.core and
   (.networks|keys)==["cindertrace-data","identity-data","magnus-data"] and
@@ -692,6 +692,37 @@ refuse_agent_plan '.ops.linkProtocol=2' 'accepts the configured Ops link protoco
 refuse_agent_plan '.ops.url=(.origin|ascii_upcase|sub("^HTTPS";"https"))+":443"' 'separate HTTPS origin'
 refuse_agent_plan '.hosts.extra=.hosts.control' 'one host'
 refuse_agent_plan '.components["hive-registry"]={host:"control"}' 'cannot run a local one'
+# The controller uses the signed tool image in a disposable container and sends the token only
+# on stdin. The HTTPS ceremony itself is tested with the Registry CLI.
+mkdir "$temporary/join-tools"
+printf 'fixture Agent public CA\n' > "$temporary/agent-ca.pem"
+printf 'fixture Ops public CA\n' > "$temporary/ops-ca.pem"
+printf 'hjt_fixture-token\n' > "$temporary/join-token"
+jq --arg directory "$temporary/new-agent" --arg ca "$temporary/ops-ca.pem" '
+  .release="4.0.0" | .hosts.control.target="local" | .hosts.control.directory=$directory | .ops.caFile=$ca |
+  .console.runtimeFile=($directory+"/config/runtime.json") | .ops.agentServerId="example"
+' "$temporary/kind-config.json" > "$temporary/join-config.json"
+cat > "$temporary/join-tools/docker" <<'EOF'
+#!/usr/bin/env bash
+set -euo pipefail
+[[ "$*" != *hjt_fixture-token* && "$*" == *"$FIXTURE_LINK_IMAGE"* ]]
+case "$*" in
+  *'agent-link join /state')
+    jq -e '.joinToken=="hjt_fixture-token" and .serverId=="example" and .opsOrigin=="https://ops.example.com" and
+      .opsCa!=.ca and (.products|index("hivemem")!=null)' >/dev/null
+    printf '{"serverId":"example","status":"pending"}\n';;
+  *'agent-link read /state') printf '{"serverId":"example","issuer":"https://ops.example.com/api/oathweave"}\n';;
+  *) exit 1;;
+esac
+EOF
+chmod +x "$temporary/join-tools/docker"
+FIXTURE_LINK_IMAGE=$(jq -er '.link.toolImage' "$agents")
+export FIXTURE_LINK_IMAGE
+PATH="$temporary/join-tools:$PATH" "$root/hive.sh" join --config "$temporary/join-config.json" --trust-key "$temporary/publisher.pub" \
+  --non-interactive --agent-ca-file "$temporary/agent-ca.pem" --join-token-file "$temporary/join-token" |
+  jq -e '.status=="pending"' >/dev/null
+PATH="$temporary/join-tools:$PATH" "$root/hive.sh" link status --config "$temporary/join-config.json" --trust-key "$temporary/publisher.pub" \
+  --non-interactive | jq -e '.issuer=="https://ops.example.com/api/oathweave"' >/dev/null
 jq '.controllerSHA256=("0"*64)' "$agents" > "$temporary/kinds/agents/other.json"; sign "$temporary/kinds/agents/other.json"
 if agents_check "$temporary/kinds/agents/other.json"; then echo 'An Agents manifest of another controller passed' >&2; exit 1; fi
 grep -q 'Signed release requires different controller source' "$temporary/kind.log" || { cat "$temporary/kind.log" >&2; echo 'The Agents manifest did not reach the controller digest check' >&2; exit 1; }

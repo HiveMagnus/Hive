@@ -572,5 +572,11 @@ export function kindRelease(manifest, kind, { link, upgrade }) {
   // `core`, because the controller requires both lists.
   const profiles = { core, full: kind === 'agents' ? [...sets.core, ...sets.full].sort() : [...core] };
   const { schema, version, controllerSHA256, withdrawn } = manifest;
-  return { schema, version, kind, profiles, networks, components, controllerSHA256, link: { protocol: link.protocol, accepts: [...link.accepts] }, upgrade: { ...upgrade }, ...(withdrawn ? { withdrawn } : {}) };
+  return {
+    schema, version, kind, profiles, networks, components, controllerSHA256,
+    // The Registry image also carries the signed join client. The Agent controller runs only
+    // that client from this digest, without starting or installing a Registry service.
+    link: { protocol: link.protocol, accepts: [...link.accepts], toolImage: manifest.components['hive-registry'].image },
+    upgrade: { ...upgrade }, ...(withdrawn ? { withdrawn } : {}),
+  };
 }

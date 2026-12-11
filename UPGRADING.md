@@ -53,6 +53,15 @@ firewall to the installation bridge and configures the ingress to start after it
 is restored. Run `hive.sh doctor` on the installation to check its active and startup
 policies.
 
+On the reviewed Agent server configuration, set `ops.url` and `ops.caFile` to the
+Ops origin and the public certificate authority named by its one-time join token.
+Run `hive.sh join --config PATH --agent-ca-file PATH --join-token-file PATH`. The
+CA paths are on the Agent host. The join token file is on the controller host and
+may be `-` to read stdin. Compare the printed key fingerprint on Ops before
+approving the server, then run `hive.sh link status --config PATH` to confirm that
+Ops sees its link as active. The installation keeps its link key and product credentials
+in a private state file on the Agent host.
+
 ## Hive 4 Registry groundwork
 
 The Registry migration `0002_installations` keeps the existing installation and its
