@@ -169,11 +169,11 @@ release's bytes only from the controller source of that release's tag.
    (see [docs/ci-recovery.md](ci-recovery.md#coverage-selection)). Anything else in it runs the
    whole CI. The release-candidate lab run precedes tagging. Publication requires the full recovery
    corpus, the signed manifest checks and the image security gate. At the first split release, the
-   tag workflow also runs the core rehearsal from the exact Suite 3 bridge in
-   `upgrade.minSuiteFrom`. The bridge controller installs the suite and verifies recovery from
-   its stopped backup. The tagged release rehearses the signed storage migrations and verifies
-   restored identity records with both signed target manifests. Complete the full-profile and
-   linked service checks in the release-candidate lab.
+   tag workflow also rehearses the core and full installations of the exact Suite 3 bridge in
+   `upgrade.minSuiteFrom`. The bridge controller installs the selected profile and verifies
+   recovery from its stopped backup. For each profile, the tagged release rehearses the signed
+   core storage migrations and verifies restored identity records with both signed target
+   manifests. Complete the remaining product and linked service checks in the release-candidate lab.
    Then push the tag `vX.Y.Z` on that commit of `main`; the workflow refuses a tag whose
    commit is not on `main`, and a release without notes under `## [X.Y.Z]` in `CHANGELOG.md`. The *Suite release* workflow checks the tagged tree again
    and checks every pinned digest against the published tag named in the inputs file. Then it publishes the GitHub
