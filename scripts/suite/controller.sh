@@ -169,7 +169,7 @@ hive_runtime_files() {
     scripts/suite/console-clients.sh scripts/suite/console-clients-host.sh scripts/suite/browser-signin-host.sh \
     scripts/suite/admin-access.sh scripts/suite/admin-access-host.sh scripts/suite/admin-access-files-host.sh scripts/suite/admin-access-data.mjs scripts/suite/admin-access-identity.mjs scripts/suite/admin-access-native.mjs \
     scripts/suite/ops-agent-servers.sh scripts/suite/ops-agent-servers-host.sh scripts/suite/ops-agent-servers.mjs \
-    scripts/suite/migrate-split.sh scripts/suite/split-preflight-host.sh scripts/suite/split-rehearsal.sh scripts/suite/split-linked-config.sh scripts/suite/split-archive.py \
+    scripts/suite/migrate-split.sh scripts/suite/split-preflight-host.sh scripts/suite/split-cutover.sh scripts/suite/split-cutover-host.sh scripts/suite/split-rehearsal.sh scripts/suite/split-linked-config.sh scripts/suite/split-archive.py \
     scripts/suite/post-upgrade.sh scripts/suite/setup-checklist.sh \
     scripts/suite/retention.sh scripts/suite/retention-host.sh scripts/suite/retention-schedule.sh scripts/suite/rehearsal-copy-host.sh \
     scripts/suite/add-product.sh scripts/suite/add-product-host.sh scripts/suite/product-files-host.sh scripts/suite/remove-product-host.sh \
@@ -1128,6 +1128,7 @@ hive_host() {
     --argjson diagnostics "${HIVE_DIAGNOSTICS_INPUT:-null}" \
     --argjson backupTransfer "${HIVE_BACKUP_TRANSFER_INPUT:-null}" \
     --argjson splitPreflight "${HIVE_SPLIT_PREFLIGHT_INPUT:-null}" \
+    --argjson splitCutover "${HIVE_SPLIT_CUTOVER_INPUT:-null}" \
     --argjson uninstall "${HIVE_UNINSTALL_INPUT:-null}" \
     --arg abortStep "${HIVE_ABORT_STEP:-}" \
     --rawfile nativeBackupTool <(printf '%s' "${HIVE_NATIVE_BACKUP_TOOL:-}") \
@@ -1702,7 +1703,7 @@ hive_main() {
       HIVE_OPS_OPERATOR_INTERACTIVE=$interactive hive_ops_agent_servers "${registry_arguments[@]}"; return;;
     magnus-trust) hive_magnus_trust "${trust_arguments[@]}"; return;;
     migrate-native) hive_native_migrate "${registry_arguments[0]:-}" "$confirmed" "$hold_on_failure"; return;;
-    migrate-split) hive_need openssl; hive_need sha256sum; hive_migrate_split "${registry_arguments[@]}"; return;;
+    migrate-split) hive_need openssl; hive_need sha256sum; HIVE_SPLIT_CONFIRMED=$confirmed hive_migrate_split "${registry_arguments[@]}"; return;;
     tls-refresh) hive_need openssl; hive_need sha256sum; hive_manifest; hive_tls_refresh; return;;
     cindertrace-collector) hive_need openssl; hive_need sha256sum; hive_manifest; hive_cindertrace_collector "${registry_arguments[@]}"; return;;
     magnus-agent) hive_need openssl; hive_need sha256sum; hive_manifest; HIVE_CONFIRMED=$confirmed hive_magnus_agent "${registry_arguments[@]}"; return;;

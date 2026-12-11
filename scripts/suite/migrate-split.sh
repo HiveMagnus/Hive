@@ -151,8 +151,8 @@ hive_split_preflight() (
 )
 
 hive_migrate_split() (
-  [[ $# == 1 && "$1" =~ ^(plan|preflight|prepare-rehearsal|configure-agents|rehearse|verify-identity)$ ]] ||
-    hive_die 'Use hive.sh migrate-split plan, preflight, prepare-rehearsal, configure-agents, rehearse or verify-identity with both target configurations'
+  [[ $# == 1 && "$1" =~ ^(plan|preflight|prepare-rehearsal|configure-agents|rehearse|verify-identity|prepare-cutover|rollback)$ ]] ||
+    hive_die 'Use hive.sh migrate-split plan, preflight, prepare-rehearsal, configure-agents, rehearse, verify-identity, prepare-cutover or rollback with both target configurations'
   [[ -n "${HIVE_SPLIT_OPS_CONFIG:-}" && -n "${HIVE_SPLIT_AGENTS_CONFIG:-}" ]] || hive_die 'Supply both proposed installation configuration files'
   for config in "$HIVE_SPLIT_OPS_CONFIG" "$HIVE_SPLIT_AGENTS_CONFIG"; do
     [[ -f "$config" && ! -L "$config" ]] || hive_die 'Split target configurations must be regular files'
@@ -169,6 +169,12 @@ hive_migrate_split() (
     [[ -z "${HIVE_SPLIT_BACKUP_DIRECTORY:-}${HIVE_SPLIT_WORKSPACE:-}" ]] || hive_die 'Backup and workspace arguments apply to prepare-rehearsal'
     hive_split_map "$temporary/bridge.json" "$temporary/ops.json" "$temporary/agents.json" > "$temporary/plan.json"
     if [[ "$1" == plan ]]; then cat "$temporary/plan.json"; else hive_split_preflight "$temporary"; fi
+  elif [[ "$1" == prepare-cutover || "$1" == rollback ]]; then
+    [[ "${HIVE_SPLIT_CONFIRMED:-false}" == true ]] || hive_die 'Changing bridge service state requires --yes'
+    [[ -z "${HIVE_SPLIT_BACKUP_DIRECTORY:-}${HIVE_ARCHIVE:-}" ]] || hive_die 'The split transaction owns its stopped archive on the bridge host'
+    hive_split_map "$temporary/bridge.json" "$temporary/ops.json" "$temporary/agents.json" > "$temporary/plan.json"
+    source "$HIVE_ROOT/scripts/suite/split-cutover.sh"
+    hive_split_cutover "$1" "$temporary" "${HIVE_SPLIT_WORKSPACE:-}"
   elif [[ "$1" == configure-agents ]]; then
     [[ -n "${HIVE_SPLIT_WORKSPACE:-}" && -z "${HIVE_SPLIT_BACKUP_DIRECTORY:-}" ]] ||
       hive_die 'Configuring restored Agent products needs only the prepared --workspace'
