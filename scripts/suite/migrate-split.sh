@@ -117,6 +117,15 @@ hive_split_render_candidate() ( # VERIFIED_TARGET WORKSPACE
   '
 )
 
+hive_split_rehearsal_project() { # VERIFIED_COMPOSE
+  jq -er '.name|select(test("^split-[a-f0-9]{12}-(ops|agents)$"))' "$1"
+}
+
+hive_split_running_rehearsal() { # PROJECT
+  # Inspect the complete project without asking Compose to load deferred environment files.
+  docker --host unix:///var/run/docker.sock ps -q --filter "label=com.docker.compose.project=$1"
+}
+
 hive_split_preflight() (
   local verified=$1 host
   host=$(jq -er '.hosts|keys[0]' "$HIVE_CONFIG")

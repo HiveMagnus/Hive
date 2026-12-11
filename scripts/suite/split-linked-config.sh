@@ -16,8 +16,9 @@ hive_split_configure_agents() (
   spec="$workspace/agents/compose.rehearsal.json"
   hive_split_render_candidate "$verified/agents.json" "$workspace" > "$verified/agents.compose"
   cmp -s "$spec" "$verified/agents.compose" || hive_die 'The Agent Compose file differs from the verified rehearsal candidate'
-  local running
-  running=$(docker --host unix:///var/run/docker.sock compose -f "$spec" ps -q) ||
+  local project running
+  project=$(hive_split_rehearsal_project "$verified/agents.compose") || hive_die 'Invalid Agent rehearsal project'
+  running=$(hive_split_running_rehearsal "$project") ||
     hive_die 'The local rehearsal project could not be inspected'
   [[ -z "$running" ]] || hive_die 'Stop the restored Agent services before applying the approved link'
   approved="$verified/approved-agent-link.json"
