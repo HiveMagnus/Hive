@@ -33,6 +33,8 @@ All notable changes to this project are documented in this file. The format is b
     whose signed definition differs between the two manifests.
   - A suite 3 installation offered a Hive 4 manifest is told that it must be converted first; the
     conversion arrives with Hive 4.0.
+  - `hive.sh migrate-split plan` verifies the signed bridge and target releases, preserves the Ops
+    identity and origin, and maps each existing product to the target that will own its data.
   - The Hive Registry keeps one record per installation (migration `0002_installations`, one way):
     its own, and one per Agent server under `/v1/agent-servers`, which an Agent server writes with
     its own Oathweave token and current link epoch. Outbox ordering preserves independent
