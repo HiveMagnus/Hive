@@ -271,14 +271,16 @@ hive_magnus_agent_linked() (
   jq -e '.kind=="agents" and (.hosts|length)==1 and .bootstrap!=null' "$HIVE_CONFIG" >/dev/null ||
     hive_die 'Linked node enrollment needs the local Agent installation configuration'
   host=$(jq -er '.console.host' "$HIVE_CONFIG")
-  root=$(jq -er --arg host "$host" '.hosts[$host].directory+"/magnus-agent"' "$HIVE_CONFIG")
+  # The suite operator owns the container installation directory. The native manager
+  # runs as root and needs a root-owned path from /opt down.
+  root=/opt/magnus-agent
   HIVE_AGENT_HOST=$host
   request=$(jq -nc --arg root "$root" '{$root}')
   if [[ "$action" == status ]]; then
     preflight=$(hive_magnus_agent_action "$host" magnus-agent-preflight "$request")
     identity=$(hive_magnus_agent_action "$host" magnus-agent-identity "$request" true)
     jq -n --argjson preflight "$preflight" --argjson identity "$identity" \
-      '{installedVersion:$preflight.installedVersion,service:$preflight.service,nodeCredential:$identity.identity}'
+      '{installedVersion:$identity.installedVersion,service:$preflight.service,nodeCredential:$identity.identity}'
     return
   fi
   [[ -z "${HIVE_AGENT_TARGET:-}" && ${HIVE_AGENT_TRUST:-false} != true ]] ||
