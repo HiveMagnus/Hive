@@ -3,7 +3,7 @@
   "images": [
     {
       "image": "hive-registry",
-      "version": "2.0.25",
+      "version": "2.0.26",
       "nodeVersion": "26.15.0",
       "context": "services/hive-registry",
       "file": "services/hive-registry/Dockerfile",
