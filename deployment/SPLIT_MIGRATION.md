@@ -106,6 +106,23 @@ To cancel the hold before promotion, use `migrate-split rollback` with the same 
 configuration files, migration flag and `--yes`. Rollback resumes the original bridge and closes
 the host transaction. If a completed capture exists, it checks that the stopped files still match it.
 
+Supply the firewall source classes for both target configurations before applying the split.
+Run `migrate-split apply` with the exact held archive's workspace. The command starts Ops on the
+retained console address. Join the planned Agent server, compare its fingerprint on Ops, and
+approve the link. Repeat `apply` with the same workspace to activate the restored Agent server
+and enable the temporary native routes through the original Ops address.
+
+```sh
+./hive.sh migrate-split apply --config bridge.json --ops-config ops.json \
+  --agents-config agents.json --workspace /srv/hive-lab/exact-held-rehearsal --allow-migrations --yes
+```
+
+Before finishing, verify both installations and retarget the native agents to their Agent server.
+Run `migrate-split finish` with the same three configuration files, migration flag and `--yes` to
+retire the temporary routes. While the split is open, `rollback` stops the promoted services,
+retains their files for reconciliation and resumes the archived bridge. After finishing, use the
+retained stopped archive and its original controller for recovery.
+
 For an installation with Ardent Project Studio, stop Studio before assigning the restored projects
 and pending retirements to the Agent server that receives their HiveMem workspaces. Use the server
 ID from the approved link. Run `ardent-studio migrate --backup-dir /data/migration-backups --hivemem-agent-server ID`

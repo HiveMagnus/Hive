@@ -775,6 +775,10 @@
 		}
 	}
 # @hive-kind end
+# @hive-kind begin ops
+	# The split controller publishes this optional native-client route set during migration.
+	import /config/split-compat/*.caddy
+# @hive-kind end
 # @hive-kind begin agents
 	# Emberfold has an optional co-located HTTP listener. HTTPS terminates here;
 	# its own bearer token remains mandatory and is supplied by the native client.

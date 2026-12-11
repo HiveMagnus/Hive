@@ -119,10 +119,27 @@ refresh_ingress() {
 # Reports what this host actually runs. Never fails on an absent or stopped service.
 observe() {
   local compose="$directory/compose.json" services='' row service image container state health running local_image matches reference active=false receipt=null phase=null catalog=null version
+  local split_phase=null split_archive split_plan role_transaction
   if [[ -f "$directory/receipt.json" && -f "$compose" ]] && jq -e '.services|type=="object"' "$compose" >/dev/null 2>&1; then
     active=true
     receipt=$(jq -c '{version,digest,plan}' "$directory/receipt.json")
     phase=$(jq -c '.phase // null' "$directory/transaction.json" 2>/dev/null || printf 'null\n')
+    if jq -e '.kind=="ops"' <<< "$input" >/dev/null && [[ -f "$directory/transaction.json" && ! -L "$directory/transaction.json" ]]; then
+      split_plan=$(jq -r '.plan' <<< "$receipt")
+      split_archive=$(jq -r --arg plan "$split_plan" '
+        select(.operation=="migrate-split" and .split.opsPromotion.planDigest==$plan and
+          (.phase|IN("ops-live","agents-starting","agents-live"))) |
+        .split.archive|select(test("^before-split-[0-9]{14}-[a-f0-9]{8}$"))
+      ' "$directory/transaction.json")
+      if [[ -n "$split_archive" && "$split_plan" =~ ^[a-f0-9]{64}$ ]]; then
+        role_transaction="$directory/ops-transaction.$split_archive.$split_plan.json"
+        if [[ -f "$role_transaction" && ! -L "$role_transaction" ]] &&
+          jq -e --arg plan "$split_plan" '.operation=="migrate-split" and .plan==$plan and .phase=="complete"' "$role_transaction" >/dev/null; then
+          split_phase=$phase
+          phase='"complete"'
+        fi
+      fi
+    fi
     version=$(jq -r .version <<< "$receipt")
     [[ ! -f "$directory/releases/$version/manifest" ]] || catalog=$(jq -c '.components|to_entries|map({id:.key,image:.value.image,storageFormat:(.value.storageFormat // null),version:(.value.version // null),catalog:(.value.catalog!=null)})' "$directory/releases/$version/manifest")
     while IFS= read -r service; do
@@ -139,9 +156,10 @@ observe() {
       services+="$row"$'\n'
     done < <(jq -r '.services|keys[]' "$compose")
   fi
-  jq -n --arg host "$host" --argjson active "$active" --argjson receipt "$receipt" --argjson phase "$phase" \
+  jq -n --arg host "$host" --argjson active "$active" --argjson receipt "$receipt" --argjson phase "$phase" --argjson splitPhase "$split_phase" \
     --slurpfile catalog <(printf '%s' "$catalog") --slurpfile services <(printf '%s' "$services") \
-    '{host:$host,active:$active,receipt:$receipt,transactionPhase:$phase,catalog:$catalog[0],services:$services}'
+    '{host:$host,active:$active,receipt:$receipt,transactionPhase:$phase,catalog:$catalog[0],services:$services} +
+     (if $splitPhase==null then {} else {$splitPhase} end)'
 }
 case "$action" in
   registry-provision) placed || exit 0; install -d -m 700 "$directory"; lock; provision;;

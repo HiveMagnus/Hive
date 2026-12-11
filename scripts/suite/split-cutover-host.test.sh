@@ -25,6 +25,7 @@ compose() {
   if [[ -e "$directory/serving" ]]; then printf '%s\n' fixture-container; fi
 }
 verify_archive() { backup="$directory/backups/$archive"; [[ -f "$backup/receipt.json" ]] || die 'Archive missing'; }
+digest() { sha256sum -- "$1" | cut -d ' ' -f1; }
 tree_digest() { cat "$1/.fixture-digest"; }
 refuse() {
   local expected=$1; shift
@@ -86,6 +87,47 @@ qualified=$(input=$exact split_bridge_action split-bridge-evidence)
 jq -e --arg sha "$archive_sha" '.stage=="bridge-held" and .archiveSHA256==$sha and .qualified==true' <<< "$qualified" >/dev/null
 jq -e --arg sha "$archive_sha" '.split.qualifiedArchiveSHA256==$sha' "$transaction" >/dev/null
 [[ $(input=$exact split_bridge_action split-bridge-evidence) == "$qualified" ]]
+mkdir -p "$directory/payload/"{config,data}
+printf '%s' "$archive_sha" > "$directory/payload/config/.fixture-digest"
+printf '%s' "$archive_sha" > "$directory/payload/data/.fixture-digest"
+printf '%s\n' '{"services":{"hive-registry":{}}}' > "$directory/payload/compose.json"
+printf '%s\n' '{"hive-registry":"fixture-v2"}' > "$directory/payload/data-formats.json"
+tar -czf "$directory/payload.tar.gz" -C "$directory/payload" config data compose.json data-formats.json
+plans=$(jq -nc --arg ops "$source_plan" --arg agents "$digest" '{ops:{planDigest:$ops},agents:{planDigest:$agents}}')
+plan=$(printf '%s\n' "$plans" | sha256sum | cut -d ' ' -f1)
+jq --arg plan "$plan" '.plan=$plan' "$transaction" | atomic_json "$transaction"
+promotion=$(jq -c --argjson plans "$plans" --arg digest "$(digest "$directory/payload.tar.gz")" \
+  --arg compose "$(digest "$directory/payload/compose.json")" --arg sha "$archive_sha" --arg plan "$source_plan" '
+    .splitCutover |= (. + {$plans,promotion:{schema:1,kind:"ops",sourceBridge,
+      planDigest:$plan,archiveSHA256:$sha,storesSHA256:$digest,composeSHA256:$compose}})
+  ' <<< "$exact")
+bad_promotion=$(jq -c '.splitCutover.promotion.storesSHA256=("a"*64)' <<< "$promotion")
+input=$bad_promotion refuse 'restored promotion payload checksum differs' split_bridge_action split-bridge-stage-ops < "$directory/payload.tar.gz"
+[[ ! -e "$directory/split-ops.$archive" ]]
+staged=$(input=$promotion split_bridge_action split-bridge-stage-ops < "$directory/payload.tar.gz")
+jq -e --arg plan "$source_plan" '.stage=="ops-payload-staged" and .planDigest==$plan' <<< "$staged" >/dev/null
+[[ $(input=$promotion split_bridge_action split-bridge-stage-ops < "$directory/payload.tar.gz") == "$staged" ]]
+printf changed > "$directory/split-ops.$archive/config/.fixture-digest"
+input=$promotion refuse 'different staged promotion payload' split_bridge_action split-bridge-stage-ops < "$directory/payload.tar.gz"
+printf '%s' "$archive_sha" > "$directory/split-ops.$archive/config/.fixture-digest"
+printf '%s\n' '{"hive-registry":"fixture-v1"}' > "$directory/data-formats.json"
+tar -czf "$backup/state.tar.gz" -C "$directory" data-formats.json
+refuse 'directory switch requires the exact held archive' split_bridge_action split-bridge-switch-ops-files
+retained="$directory/bridge-before-ops.$archive"
+mkdir -m 700 "$retained"
+jq '.phase="ops-switching"' "$transaction" | atomic_json "$transaction"
+mv -T -- "$directory/data" "$retained/data"
+switched=$(input=$promotion split_bridge_action split-bridge-switch-ops-files)
+jq -e '.stage=="ops-files-ready"' <<< "$switched" >/dev/null
+[[ $(input=$promotion split_bridge_action split-bridge-switch-ops-files) == "$switched" ]]
+[[ $(tree_digest "$directory/data") == "$archive_sha" && $(tree_digest "$retained/data") == "$digest" ]]
+jq -e '."hive-registry"=="fixture-v2"' "$directory/data-formats.json" >/dev/null
+printf changed > "$directory/data/.fixture-digest"
+refuse 'Ops files changed during promotion' split_bridge_action split-bridge-resume
+printf '%s' "$archive_sha" > "$directory/data/.fixture-digest"
+split_bridge_action split-bridge-resume
+[[ $(tree_digest "$directory/data") == "$digest" && $(tree_digest "$directory/config") == "$source_plan" ]]
+jq -e '."hive-registry"=="fixture-v1"' "$directory/data-formats.json" >/dev/null
 printf changed > "$directory/data/.fixture-digest"
 refuse 'Bridge files changed after capture' split_bridge_action split-bridge-resume
 jq '.phase="recovery-required"' "$transaction" | atomic_json "$transaction"
@@ -94,4 +136,36 @@ jq '.phase="split-resuming"' "$transaction" | atomic_json "$transaction"
 split_bridge_action split-bridge-resume
 jq '.phase="complete"' "$transaction" | atomic_json "$transaction"
 (split_bridge_action split-bridge-resume) | jq -e '.stage=="bridge-resumed"' >/dev/null
-printf '%s\n' 'Passed: bridge binding, stable hold, exact stopped archive qualification, and recoverable resume.'
+(
+  split_bridge_verify_live_agents() { :; }
+  native_backup_finish() { :; }
+  compose() {
+    case "$1" in
+      restart) [[ ! -e "$directory/interrupted-ingress" ]];;
+      up) [[ "${*: -1}" == ingress ]];;
+      *) exit 1;;
+    esac
+  }
+  fixture_ingress="$directory/config/ingress"
+  files="$fixture_ingress/split-compat"
+  mkdir -p "$files"
+  printf '%s\n' 'fixture route' > "$files/legacy-agents.caddy"
+  printf '%s\n' 'fixture authority' > "$files/agent-ca.pem"
+  jq --arg config "$fixture_ingress" '.services.ingress.volumes=[{target:"/config",source:$config}]' \
+    "$directory/compose.json" | atomic_json "$directory/compose.json"
+  jq --arg route "$(digest "$files/legacy-agents.caddy")" --arg ca "$(digest "$files/agent-ca.pem")" '
+    .phase="agents-live" | .split.compatibilityStarted=true |
+    .split.compatibilitySHA256={"legacy-agents.caddy":$route,"agent-ca.pem":$ca}
+  ' "$transaction" | atomic_json "$transaction"
+  printf changed > "$files/legacy-agents.caddy"
+  refuse 'recorded split compatibility files differ' split_bridge_compatibility finish
+  [[ -f "$files/legacy-agents.caddy" && -f "$files/agent-ca.pem" ]]
+  printf '%s\n' 'fixture route' > "$files/legacy-agents.caddy"
+  touch "$directory/interrupted-ingress"
+  if split_bridge_compatibility finish; then die 'Expected the first restart to fail'; fi
+  unlink "$directory/interrupted-ingress"
+  split_bridge_compatibility finish | jq -e '.stage=="split-complete"' >/dev/null
+  [[ ! -e "$files" ]]
+  split_bridge_action split-bridge-finish | jq -e '.stage=="split-complete"' >/dev/null
+)
+printf '%s\n' 'Passed: exact bridge qualification, recoverable Ops switching, and repeatable compatibility retirement.'
