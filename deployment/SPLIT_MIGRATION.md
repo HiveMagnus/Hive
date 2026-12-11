@@ -19,6 +19,16 @@ ownership and emits internal-network candidate definitions without published por
   --agents-config agents.json --backup-directory /srv/hive-lab/backup --workspace /srv/hive-lab/rehearsal
 ```
 
-Keep the original bridge backup and the matching signed release. Before rollout, the full
+After stopping the isolated Ops services, compare the restored identity database with its archived
+baseline. The comparison checks account and passkey records, including password hashes and
+passkey public keys. Its output contains counts and release evidence only.
+
+```sh
+./hive.sh migrate-split verify-identity --config bridge.json --ops-config ops.json \
+  --agents-config agents.json --workspace /srv/hive-lab/rehearsal
+```
+
+Use browser sign-in with the existing Ops origin to verify credential usability. Keep the original
+bridge backup and the matching signed release. Before rollout, the full
 rehearsal must verify existing identity access, product record counts, native profile placement
 and recovery from that backup in the lab.

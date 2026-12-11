@@ -6,6 +6,7 @@ import os
 from pathlib import Path, PurePosixPath
 import re
 import shutil
+import sqlite3
 import stat
 import subprocess
 import sys
@@ -42,6 +43,35 @@ def read_json(path):
         return json.load(handle)
 
 
+def identity_baseline(ops):
+    database = ops / "data" / "oathweave" / "iam" / "iam.db"
+    if not database.is_file():
+        return None
+    if database.resolve() != database:
+        raise ValueError("Unsafe restored Oathweave database path")
+    connection = sqlite3.connect(database.as_uri() + "?mode=ro", uri=True)
+    try:
+        connection.execute("BEGIN")
+        if connection.execute("PRAGMA quick_check").fetchall() != [("ok",)]:
+            raise ValueError("The restored Oathweave database did not pass its integrity check")
+        checksum = hashlib.sha256()
+        counts = {}
+        checks = {
+            "accounts": "SELECT id, email, username, passwordHash, active FROM users ORDER BY id",
+            "passkeys": "SELECT id, userId, credentialId, publicKey FROM webauthn_credentials ORDER BY id",
+        }
+        for name, statement in checks.items():
+            checksum.update(name.encode() + b"\0")
+            count = 0
+            for row in connection.execute(statement):
+                checksum.update(json.dumps(row, ensure_ascii=True, separators=(",", ":")).encode() + b"\n")
+                count += 1
+            counts[name] = count
+        return {**counts, "identitySHA256": checksum.hexdigest()}
+    finally:
+        connection.close()
+
+
 def validate_members(archive):
     seen = set()
     with tarfile.open(archive, mode="r|gz") as stream:
@@ -66,16 +96,50 @@ def private_file(path):
         raise ValueError("Backup receipts and archive must be private regular files")
 
 
-def prepare(plan, backup, workspace):
+def isolated_workspace(plan, workspace):
     workspace = workspace.absolute()
-    if workspace.resolve() != workspace or workspace.exists():
-        raise ValueError("Rehearsal workspace must be a new canonical path")
-    if not workspace.parent.is_dir() or workspace.is_relative_to(backup.absolute()):
-        raise ValueError("Rehearsal workspace must have an existing parent outside the backup")
+    if workspace.resolve() != workspace:
+        raise ValueError("Rehearsal workspace must have a canonical path")
     for site in ("ops", "agents"):
         deployment = Path(plan[site]["directory"])
         if workspace.is_relative_to(deployment) or deployment.is_relative_to(workspace):
             raise ValueError("Rehearsal workspace overlaps an installation directory")
+    return workspace
+
+
+def plan_digests(plan):
+    return {site: plan[site]["planDigest"] for site in ("ops", "agents")}
+
+
+def verify_identity(plan, workspace):
+    workspace = isolated_workspace(plan, workspace)
+    metadata = workspace.stat()
+    if not stat.S_ISDIR(metadata.st_mode) or metadata.st_mode & 0o077 or metadata.st_uid != os.geteuid():
+        raise ValueError("The existing rehearsal workspace must be private and operator-owned")
+    receipt = workspace / "prepared.json"
+    private_file(receipt)
+    prepared = read_json(receipt)
+    if (prepared.get("stage") != "prepared" or prepared.get("schema") != 1
+            or prepared.get("planDigests") != plan_digests(plan)
+            or prepared.get("sourceRelease") != plan["bridge"]["release"]
+            or prepared.get("targetRelease") != plan["release"]["version"]):
+        raise ValueError("Rehearsal receipt does not match the signed split plan")
+    before = prepared.get("oathweaveBaseline")
+    if before is None:
+        raise ValueError("The rehearsal has no archived Oathweave identity baseline")
+    after = identity_baseline(workspace / "ops")
+    if before != after:
+        raise ValueError("Restored Oathweave accounts or passkeys differ from the archived baseline")
+    return {"schema": 1, "stage": "identity-verified", "archiveSHA256": prepared["archiveSHA256"],
+            "planDigests": plan_digests(plan), "accounts": after["accounts"], "passkeys": after["passkeys"]}
+
+
+def prepare(plan, backup, workspace):
+    workspace = isolated_workspace(plan, workspace)
+    if workspace.exists():
+        raise ValueError("Rehearsal workspace must be new")
+    if not workspace.parent.is_dir() or workspace.is_relative_to(backup.absolute()):
+        raise ValueError("Rehearsal workspace must have an existing parent outside the backup")
     if backup.resolve() != backup.absolute() or not backup.is_dir():
         raise ValueError("Backup directory must be a canonical directory")
     receipt_path, archive = backup / "receipt.json", backup / "state.tar.gz"
@@ -132,6 +196,7 @@ def prepare(plan, backup, workspace):
             if (ops / name).exists():
                 shutil.move(ops / name, agents / name)
 
+        identity = identity_baseline(ops)
         records = Path(temporary) / "bridge-records"
         records.mkdir(mode=0o700)
         for name in (*RECORDS, "releases"):
@@ -141,8 +206,8 @@ def prepare(plan, backup, workspace):
             path.rename(workspace / path.name)
     result = {"schema": 1, "stage": "prepared", "archiveSHA256": receipt["sha256"],
               "sourceRelease": expected_release["release"], "targetRelease": plan["release"]["version"],
-              "planDigests": {site: plan[site]["planDigest"] for site in ("ops", "agents")},
-              "productsStarted": False, "placements": placements}
+              "planDigests": plan_digests(plan),
+              "productsStarted": False, "placements": placements, "oathweaveBaseline": identity}
     staging = workspace / ".prepared.pending"
     with staging.open("x", encoding="utf-8") as handle:
         json.dump(result, handle)
@@ -156,6 +221,14 @@ def prepare(plan, backup, workspace):
 if __name__ == "__main__":
     os.umask(0o077)
     try:
-        print(json.dumps(prepare(read_json(Path(sys.argv[1])), Path(sys.argv[2]), Path(sys.argv[3]))))
-    except (KeyError, OSError, ValueError, TypeError, tarfile.TarError, subprocess.SubprocessError) as error:
-        sys.exit(f"Hive split rehearsal preparation: {error}")
+        command, plan_file, workspace, *options = sys.argv[1:]
+        plan = read_json(Path(plan_file))
+        if command == "verify-identity":
+            result = verify_identity(plan, Path(workspace))
+        elif command == "prepare":
+            result = prepare(plan, Path(options[0]), Path(workspace))
+        else:
+            raise ValueError("Unknown split rehearsal action")
+        print(json.dumps(result))
+    except (KeyError, OSError, ValueError, TypeError, sqlite3.Error, tarfile.TarError, subprocess.SubprocessError) as error:
+        sys.exit(f"Hive split rehearsal: {error}")

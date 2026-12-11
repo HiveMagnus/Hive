@@ -426,7 +426,7 @@ case "$action" in
     done < <(jq -r '.services[].volumes[]? | select(.target=="/config") | .source' "$candidate")
     while IFS= read -r path; do
       [[ "$path" == "$directory/config/"* && -f "$path" && ! -L "$path" ]] || die 'Static runtime must be a regular public configuration file in the installation config tree'
-      hive_check_public_runtime "$path" || die 'Public static runtime contains unsupported fields, credentials or incomplete product identity configuration'
+      hive_check_public_runtime "$path" "$(jq -r '.kind // "suite"' <<< "$input")" "$(jq -r '.agentServerId // empty' <<< "$input")" || die 'Public static runtime contains unsupported fields, credentials or incomplete product identity configuration'
     done < <(jq -r '.services[].volumes[]? | select(.target=="/usr/share/nginx/html/runtime.json") | .source' "$candidate")
     pin_deployment_inputs "$candidate"
     docker compose -f "$candidate" pull --quiet
@@ -607,6 +607,9 @@ case "$action" in
     docker compose -f "$candidate" up -d --wait --wait-timeout 180
     if jq -e '.kind!=null' <<< "$input" >/dev/null; then
       hive_firewall_install_boot "$input" "$candidate" || die 'Could not install the boot-time ingress firewall; activation remains open'
+    fi
+    if jq -e '.kind=="agents"' <<< "$input" >/dev/null; then
+      hive_agent_registry_timer "$input" "$directory/manifest.$plan.json" || die 'Could not install the Agent Registry retry timer'
     fi
     save_release_artifacts "$candidate"
     mv -T -- "$candidate" "$directory/compose.json"

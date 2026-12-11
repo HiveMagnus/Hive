@@ -49,4 +49,24 @@ if hive_magnus_agent install > "$fixture/refusal" 2>&1; then
   printf 'Accepted an exposed enrollment token\n' >&2; exit 1
 fi
 grep -Fq 'must be owner-only' "$fixture/refusal"
+
+jq -n --arg directory "$fixture/ops" '
+  {kind:"ops",components:{magnus:{host:"control"}},hosts:{control:{$directory}}}
+' > "$HIVE_CONFIG"
+HIVE_LINKED_NODE_TOKEN_OUTPUT="$fixture/issued-token"
+issued_calls="$fixture/issued-calls"
+hive_magnus_agent_action() {
+  [[ "$1" == control && "$2" == magnus-agent-linked-node-token ]]
+  jq -e '.nodeId=="fixture-node" and .agentServerId=="fixture-agent"' <<< "$3" >/dev/null
+  printf 'call\n' >> "$issued_calls"
+  printf 'mne_%043d\n' 0
+}
+hive_magnus_agent issue-node-token fixture-node fixture-agent > "$fixture/notice"
+[[ $(stat -c %a "$HIVE_LINKED_NODE_TOKEN_OUTPUT") == 600 ]]
+LC_ALL=C grep -xqE 'mne_0{43}' "$HIVE_LINKED_NODE_TOKEN_OUTPUT"
+! grep -q 'mne_' "$fixture/notice"
+if hive_magnus_agent issue-node-token fixture-node fixture-agent > "$fixture/refusal" 2>&1; then
+  printf 'Existing node token file was overwritten\n' >&2; exit 1
+fi
+[[ $(wc -l < "$issued_calls") == 1 ]]
 printf 'Passed: protected node enrollment uses the approved Agent link and its signed package.\n'

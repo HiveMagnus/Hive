@@ -337,8 +337,38 @@ hive_magnus_agent_linked() (
   printf '%s\n' "$result"
 )
 
+hive_magnus_agent_issue_linked() (
+  set +x +v
+  umask 077
+  [[ $# == 2 ]] || hive_die 'Use magnus-agent issue-node-token NODE-ID SERVER-ID --token-output FILE'
+  local node=$1 server=$2 host compose request output=${HIVE_LINKED_NODE_TOKEN_OUTPUT:-} pending
+  [[ "$node" =~ ^[a-zA-Z0-9_-]{1,200}$ && "$server" =~ ^[a-z][a-z0-9-]{0,47}$ && "$server" != *--* && "$server" != *- ]] ||
+    hive_die 'Supply the Magnus node ID and the linked Agent server ID'
+  host=$(jq -er '. | select(.kind=="ops") | .components.magnus.host' "$HIVE_CONFIG") ||
+    hive_die 'Bound node tokens are issued from the Ops installation'
+  [[ -n "$output" && ! -e "$output" && ! -L "$output" && -d $(dirname -- "$output") ]] || hive_die 'Supply a new file with --token-output'
+  hive_magnus_agent_confirm "${HIVE_CONFIRMED:-false}" "Issue a one-time token for node $node on Agent server $server?" ||
+    hive_die 'Token issuance needs confirmation'
+  compose=$(jq -er --arg host "$host" '.hosts[$host].directory+"/compose.json"' "$HIVE_CONFIG")
+  request=$(jq -nc --arg compose "$compose" --arg nodeId "$node" --arg agentServerId "$server" '{$compose,$nodeId,$agentServerId}')
+  pending=$(mktemp "$(dirname -- "$output")/.magnus-node-token.XXXXXX")
+  trap 'unlink "$pending"' EXIT
+  hive_magnus_agent_action "$host" magnus-agent-linked-node-token "$request" > "$pending" ||
+    hive_die 'Magnus did not issue the bound node token'
+  [[ $(wc -c < "$pending") == 48 ]] && LC_ALL=C grep -xqE 'mne_[A-Za-z0-9_-]{43}' "$pending" ||
+    hive_die 'Magnus returned an invalid node token'
+  ln -T -- "$pending" "$output" || hive_die 'The output file could not be created'
+  printf 'Bound enrollment token stored in %s.\n' "$output"
+)
+
 hive_magnus_agent() {
   local subcommand=${1:-} port origin console_name preflight package fqdn request certificate magnus_directory started record fingerprint result
+  if [[ "$subcommand" == issue-node-token ]]; then
+    shift
+    hive_magnus_agent_issue_linked "$@"
+    return
+  fi
+  [[ -z "${HIVE_LINKED_NODE_TOKEN_OUTPUT:-}" ]] || hive_die '--token-output applies only to issue-node-token'
   if jq -e '.kind=="agents"' "$HIVE_CONFIG" >/dev/null; then
     hive_magnus_agent_linked "$subcommand"
     return

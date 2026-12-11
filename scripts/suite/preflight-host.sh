@@ -62,7 +62,7 @@ fi
 if jq -e '.console!=null' <<< "$input" >/dev/null; then
   command -v ss >/dev/null || { printf 'Required tool missing on this host: ss (iproute2). %s\n' "$prerequisites" >&2; exit 1; }
   runtime=$(jq -r .console.runtimeFile <<< "$input")
-  hive_check_public_runtime "$runtime" || { printf 'Invalid or missing public console runtime\n' >&2; exit 1; }
+  hive_check_public_runtime "$runtime" "$(jq -r '.kind // "suite"' <<< "$input")" "$(jq -r '.agentServerId // empty' <<< "$input")" || { printf 'Invalid or missing public console runtime\n' >&2; exit 1; }
   [[ "$runtime" == "$(realpath -m -- "$runtime")" ]] || refuse "Console runtime file $runtime is reached through a symlink"
   config=$(jq -r .placements.ingress.configDirectory <<< "$input")
   for file in Caddyfile console.crt console.key backend-ca.pem; do

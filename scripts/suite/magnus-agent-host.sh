@@ -878,6 +878,25 @@ node_credential() {
     magnus node --input-type=module -e "$NODE_CREDENTIAL_SCRIPT"
 }
 
+linked_node_token() {
+  local compose node server
+  compose=$(jq -er '.compose' <<< "$request")
+  node=$(jq -er '.nodeId|select(test("^[a-zA-Z0-9_-]{1,200}$"))' <<< "$request")
+  server=$(jq -er '.agentServerId|select(test("^[a-z][a-z0-9-]{0,47}$"))' <<< "$request")
+  docker compose -f "$compose" exec -T -e "HIVE_LINKED_NODE_ID=$node" -e "HIVE_BOUND_AGENT_SERVER=$server" magnus node --input-type=module -e '
+    const base = "https://localhost:" + (process.env.CONTROL_API_PORT || "4000") + "/api/v1/nodes/";
+    const response = await fetch(base + encodeURIComponent(process.env.HIVE_LINKED_NODE_ID) + "/enrollment-token", {
+      method: "POST", headers: { "x-api-secret": process.env.API_SECRET, "content-type": "application/json" },
+      redirect: "error", signal: AbortSignal.timeout(15000),
+      body: JSON.stringify({ ttlSeconds: 900, agentServerId: process.env.HIVE_BOUND_AGENT_SERVER }),
+    });
+    const token = (await response.json().catch(() => null))?.data?.token;
+    if (response.status !== 201 || typeof token !== "string" || !/^mne_[A-Za-z0-9_-]{43}$/.test(token))
+      throw new Error("Magnus refused bound node token issuance (HTTP " + response.status + ")");
+    process.stdout.write(token + "\n");
+  '
+}
+
 # The fleet summary of per-node credentials, read like the node record. Only the mode, whether it
 # is deprecated, and the blocker codes with their counts leave the container: no node names.
 NODE_SUMMARY_SCRIPT='const response = await fetch("https://localhost:" + (process.env.CONTROL_API_PORT || "4000") + "/api/v1/node-credentials/summary", { headers: { "x-api-secret": process.env.API_SECRET } });
@@ -1228,6 +1247,7 @@ case "$action" in
   magnus-agent-heartbeat) heartbeat;;
   magnus-agent-identity) identity;;
   magnus-agent-node-credential) node_credential;;
+  magnus-agent-linked-node-token) linked_node_token;;
   magnus-agent-node-summary) node_summary;;
   magnus-agent-ardent-installations) ardent_installations;;
   magnus-agent-ardent-dependencies) ardent_dependencies;;

@@ -44,4 +44,18 @@ for patch in '.secrets={key:"obviously-fake"}' '.identity.password="obviously-fa
   jq "$patch" "$temporary/valid-runtime.json" > "$temporary/runtime.json"
   reject hive_check_public_runtime "$temporary/runtime.json"
 done
+jq 'del(.products.emberpath,.identity.clients.emberpath) | .edition="ops"' "$temporary/valid-runtime.json" > "$temporary/ops-runtime.json"
+hive_check_public_runtime "$temporary/ops-runtime.json" ops
+reject hive_check_public_runtime "$temporary/ops-runtime.json" agents
+reject hive_check_public_runtime "$temporary/ops-runtime.json"
+jq 'del(.products.oathweave,.identity.clients.oathweave) | .edition="agents" |
+  .identity.linkedInstallationId="fixture-agents" | .identity.clients.emberpath="hivexui-agents--fixture-agents"' \
+  "$temporary/valid-runtime.json" > "$temporary/agents-runtime.json"
+hive_check_public_runtime "$temporary/agents-runtime.json" agents fixture-agents
+reject hive_check_public_runtime "$temporary/agents-runtime.json" agents another-fixture
+for change in '.identity.clients.emberpath="hivexui-agents--wrong-site"' '.products.oathweave="/api/oathweave"' \
+  '.identity.clientSecret="obviously-fake"' '.enrollmentInstallationId="fixture"' '.links.magnus="https://fixture.example.com"'; do
+  jq "$change" "$temporary/agents-runtime.json" > "$temporary/invalid-agents-runtime.json"
+  reject hive_check_public_runtime "$temporary/invalid-agents-runtime.json" agents fixture-agents
+done
 printf 'Passed: console assembly, static credential isolation, listener placement, signed service kinds and public runtime allowlist.\n'

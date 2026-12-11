@@ -25,7 +25,7 @@ const savedState = configuration.extend({
 const pendingReceipt = z.object({ id: serverId, status: z.literal('pending'), keyId: z.string() });
 type LinkConfiguration = z.input<typeof configuration>;
 type LinkState = z.infer<typeof savedState>;
-type LinkStatus = { serverId: string; status: 'pending' | 'active'; keyFingerprint: string };
+type LinkStatus = { serverId: string; status: 'pending' | 'active' | 'left'; keyFingerprint: string };
 const REQUEST_TIMEOUT_MS = 15_000;
 export class InstallationLinkError extends Error {}
 
@@ -172,26 +172,59 @@ async function fetchAgentLinkStatus(state: LinkState): Promise<LinkStatus> {
   return { serverId: state.serverId, status: 'active', keyFingerprint: linkKeyFingerprint(linkKeyId(state.publicKey)) };
 }
 
-export function readAgentLinkStatus(directory: string): Promise<LinkStatus> {
-  return fetchAgentLinkStatus(requireState(directory));
+function writeLinkReceipt(directory: string, file: string, receipt: object): void {
+  const pending = join(directory, '.receipt-' + randomUUID());
+  try {
+    writeFileSync(pending, JSON.stringify(receipt), { flag: 'wx', mode: 0o600, flush: true });
+    renameSync(pending, join(directory, file));
+    const handle = openSync(directory, constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW);
+    try { fsyncSync(handle); } finally { closeSync(handle); }
+  } finally { rmSync(pending, { force: true }); }
+}
+
+function left(directory: string, state: LinkState): boolean {
+  let handle: number;
+  try { handle = openSync(join(directory, 'left.json'), constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK); }
+  catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return false;
+    throw error;
+  }
+  try {
+    const metadata = fstatSync(handle);
+    if (!metadata.isFile() || metadata.uid !== process.getuid?.() || (metadata.mode & 0o777) !== 0o600 || metadata.size > 1024 ||
+        JSON.parse(readFileSync(handle, 'utf8')).serverId !== state.serverId)
+      throw new InstallationLinkError('Invalid local Agent leave receipt');
+    return true;
+  } finally { closeSync(handle); }
+}
+
+export async function readAgentLinkStatus(directory: string): Promise<LinkStatus> {
+  const state = requireState(directory);
+  if (left(directory, state))
+    return { serverId: state.serverId, status: 'left', keyFingerprint: linkKeyFingerprint(linkKeyId(state.publicKey)) };
+  return fetchAgentLinkStatus(state);
 }
 
 /** Leave over the pinned link. A second signed request confirms an already completed leave. */
 export async function leaveAgentServer(directory: string) {
   const state = requireState(directory);
+  if (left(directory, state)) return { serverId: state.serverId, status: 'left' as const };
   const path = '/installations/self/leave';
   const response = await signedAgentRequest(state, 'POST', path, new URL('/api/oathweave' + path, state.opsOrigin));
   if (response.status !== 204) {
     await response.body?.cancel().catch(() => {});
     throw new InstallationLinkError(`Ops did not confirm leave (HTTP ${response.status})`);
   }
-  return { serverId: state.serverId, status: 'left' as const };
+  const result = { serverId: state.serverId, status: 'left' as const };
+  writeLinkReceipt(directory, 'left.json', result);
+  return result;
 }
 
 /** Fresh initialization consumes only public connection details. A verified active reply can be
  * used again after a local interruption even if Ops is offline by then. */
 export async function readAgentBootstrapLink(directory: string) {
   const state = requireState(directory);
+  if (left(directory, state)) throw new InstallationLinkError('The Agent server has left its Ops installation');
   const snapshot = join(directory, 'bootstrap-link.json');
   const describe = (link: ReturnType<typeof ownLinkDocument>) => ({
     link, opsCa: state.opsCa, agentCa: state.ca, agentOrigin: state.origin, opsOrigin: state.opsOrigin,
@@ -211,13 +244,7 @@ export async function readAgentBootstrapLink(directory: string) {
     } finally { closeSync(handle); }
   }
   const link = await readLinkDocument(response, state);
-  const pending = join(directory, '.bootstrap-' + randomUUID());
-  try {
-    writeFileSync(pending, JSON.stringify(link), { flag: 'wx', mode: 0o600, flush: true });
-    renameSync(pending, snapshot);
-    const directoryHandle = openSync(directory, constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW);
-    try { fsyncSync(directoryHandle); } finally { closeSync(directoryHandle); }
-  } finally { rmSync(pending, { force: true }); }
+  writeLinkReceipt(directory, 'bootstrap-link.json', link);
   return describe(link);
 }
 
@@ -228,12 +255,25 @@ const linkCounter = z.object({ status: z.string(), epoch: z.int().positive(),
 
 export async function syncAgentRegistry(directory: string, input: unknown) {
   const state = requireState(directory);
+  if (left(directory, state)) throw new InstallationLinkError('The Agent server has left its Ops installation');
   const { inventory, observations } = syncInput.parse(input);
   const installation = z.object({ id: serverId, origin: linkOrigin }).parse(inventory['installation']);
   if (installation.id !== state.serverId || installation.origin !== state.origin)
     throw new InstallationLinkError('The Registry snapshot names a different Agent installation');
   const outbox = new AgentRegistryOutbox(join(directory, 'outbox'));
   outbox.saveDesired([{ kind: 'sync', body: inventory }, { kind: 'observations', body: observations }]);
+  return deliverAgentRegistry(state, outbox);
+}
+
+export function flushAgentRegistry(directory: string) {
+  const state = requireState(directory);
+  if (left(directory, state)) return { status: 'left' as const };
+  const outbox = new AgentRegistryOutbox(join(directory, 'outbox'));
+  return deliverAgentRegistry(state, outbox);
+}
+
+async function deliverAgentRegistry(state: LinkState, outbox: AgentRegistryOutbox) {
+  if (!outbox.hasPending()) return { status: 'synchronized', remaining: 0 };
   let link: Awaited<ReturnType<typeof readLinkDocument>>;
   let record: z.infer<typeof linkCounter>;
   let request: (method: string, suffix: string, contents?: string) => Promise<Response>;

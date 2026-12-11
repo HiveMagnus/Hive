@@ -60,6 +60,8 @@ const registryName = id + '-registry',
   registryPort = await port(),
   consolePort = await port();
 const registry = '127.0.0.1:' + registryPort;
+const fixtureRelease = process.env.HIVE_CORE_FIXTURE_RELEASE || '0.1.0';
+assert.match(fixtureRelease, /^(?:0\.1\.0|3\.[0-9]+\.[0-9]+)$/, 'Use a synthetic core or Suite 3 fixture release');
 const tags = [];
 let passed = false,
   closeExternalProvider;
@@ -147,10 +149,11 @@ try {
     docker('image', 'inspect', ingressTag, '--format', '{{json .RepoDigests}}'),
   ).find((value) => value.startsWith(registry + '/' + id + '/ingress@sha256:'));
   const user = `${process.getuid()}:${process.getgid()}`;
-  const manifest = coreRelease({ version: '0.1.0', images, user });
+  const manifest = coreRelease({ version: fixtureRelease, images, user });
   applySuiteCatalog(manifest);
   config = JSON.parse(readFileSync(join(root, 'examples/installation.json'), 'utf8'));
   config.installation = id;
+  config.release = fixtureRelease;
   config.origin = 'https://localhost:' + consolePort;
   config.hosts.control.directory = owned;
   config.console.httpsPort = consolePort;
@@ -217,7 +220,7 @@ try {
       command: [
         join(root, 'hive.sh'),
         '--release',
-        '0.1.0',
+        fixtureRelease,
         '--manifest',
         manifestFile,
         '--trust-key',
