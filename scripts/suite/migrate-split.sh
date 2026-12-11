@@ -6,6 +6,9 @@ hive_split_target() (
   HIVE_CONFIG=$config
   HIVE_MANIFEST=
   HIVE_SIGNATURE=
+  # Target manifests belong to this controller bundle. An explicit trust key for the archived
+  # bridge cannot replace the candidate publisher key carried by the target controller.
+  HIVE_TRUST_KEY="$HIVE_ROOT/trust/publisher.pub"
   HIVE_VERSION=$(jq -er '.release|select(type=="string")' "$config") || hive_die "The $kind configuration needs an exact target release"
   jq -e --arg kind "$kind" '.kind==$kind' "$config" >/dev/null || hive_die "The target configuration must have kind $kind"
   [[ "$HIVE_VERSION" =~ ^4\.[0-9]+\.[0-9]+$ ]] || hive_die 'A split target must name a Hive 4 release'

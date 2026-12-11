@@ -74,11 +74,16 @@ export function catalogFor(name, version) {
 
 // Non-root, read-only service definition for the release manifest.
 export function hiveRegistryComponent(image, user, version = '1.0.0') {
+  const linkedInstallations = compareVersions(version, '1.9.0') >= 0;
   return {
     image,
     kind: 'application',
     version,
-    storageFormat: 'hive-registry-v1',
+    storageFormat: linkedInstallations ? 'hive-registry-v2' : 'hive-registry-v1',
+    ...(linkedInstallations ? {
+      readableFormats: ['hive-registry-v2'],
+      migration: { from: 'hive-registry-v1', command: ['node', '/app/dist/cli.js', 'migrate'] },
+    } : {}),
     catalog: catalogFor('hive-registry', version),
     service: {
       user,

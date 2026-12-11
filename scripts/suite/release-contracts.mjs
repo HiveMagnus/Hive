@@ -201,6 +201,8 @@ const PRODUCT_FORMATS = Object.freeze({
     { since: '1.5.0', storageFormat: 'hiveskills-managed-format-3', from: 'hiveskills-v1' },
     { since: '1.10.0', storageFormat: 'hiveskills-managed-format-5', from: 'hiveskills-managed-format-3' },
     { since: '1.12.0', storageFormat: 'hiveskills-managed-format-6', from: 'hiveskills-managed-format-5' },
+    // Pull-mode deployment leases and target readiness are recorded in new side tables.
+    { since: '1.14.0', storageFormat: 'hiveskills-managed-format-7', from: 'hiveskills-managed-format-6' },
   ]),
   // Oathweave 2.5.0 and 2.6.0 add five SQLite migrations, one of which drops a column, and refuse to
   // start with any of them pending while HIVE_AUTO_MIGRATE is false; no earlier Oathweave reads the
@@ -212,6 +214,8 @@ const PRODUCT_FORMATS = Object.freeze({
   oathweave: Object.freeze([
     { since: '2.5.0', storageFormat: 'oathweave-managed-format-2', from: 'oathweave-v1' },
     { since: '2.10.0', storageFormat: 'oathweave-managed-format-3', from: 'oathweave-managed-format-2' },
+    // Linked installations and runtime policies add migrations that previous images cannot read.
+    { since: '2.11.0', storageFormat: 'oathweave-managed-format-4', from: 'oathweave-managed-format-3' },
   ]),
 });
 const PRODUCT_MIGRATION = Object.freeze(['migrate', '--backup-dir', '/data/migration-backups']);

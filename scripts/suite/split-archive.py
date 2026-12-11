@@ -31,10 +31,11 @@ def tree_digest(root):
     if not root.is_dir():
         raise ValueError("Backup tree is incomplete")
     contents = hashlib.sha256()
-    files = sorted((file for file in root.rglob("*") if file.is_file()),
-                   key=lambda file: os.fsencode(file.relative_to(root)))
-    for file in files:
-        contents.update(digest(file).encode() + b"  ./" + os.fsencode(file.relative_to(root)) + b"\0")
+    files = [os.fsencode(file.relative_to(root)) + b"\0" for file in root.rglob("*") if file.is_file()]
+    # Suite 3 receipts sort filenames under the backup process's collation, not byte order.
+    ordered = subprocess.run(["sort", "-z"], input=b"".join(files), stdout=subprocess.PIPE, check=True)
+    for relative in ordered.stdout.split(b"\0")[:-1]:
+        contents.update(digest(root / os.fsdecode(relative)).encode() + b"  ./" + relative + b"\0")
     return contents.hexdigest()
 
 
