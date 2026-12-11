@@ -17,6 +17,8 @@ All notable changes to this project are documented in this file. The format is b
   and the verified Ops CA. The controller queues a Registry update after the services start.
 - Agent installations support local logs and support bundles. JSON doctor reports the Ops Registry
   as remote.
+- `hive.sh magnus-agent status` reports the local agent version, service and node credential on
+  an Agent server.
 - Ops configures scoped service grants for Magnus, Studio and Cindertrace on approved Agent servers.
 - The guided installer configures either Hive 4 installation kind. Agent setup shows the signed
   join fingerprint and waits for Ops approval before starting products. It offers to enroll the
