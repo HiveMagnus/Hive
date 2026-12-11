@@ -42,6 +42,15 @@ sort order.
   --allow-migrations
 ```
 
+Configure the Ops copy before rehearsing the migrations. The Ops copy retains the archived console
+origin and existing credentials. This command adds the linked service clients, checks the archived
+console certificate against the Agent's pinned Ops authority, and prepares the Ops browser edition.
+
+```sh
+./hive.sh migrate-split configure-ops --config bridge.json --ops-config ops.json \
+  --agents-config agents.json --workspace /srv/hive-lab/rehearsal --allow-migrations
+```
+
 Use the prepared workspace to rehearse the signed storage migrations and verify startup on a
 disposable Docker host. Load the images pinned in both manifests before disconnecting the host.
 This stage exercises Oathweave, Registry, Emberpath, HiveMem and HiveSkills when the bridge
@@ -56,7 +65,8 @@ the checks finish.
 After Ops approves the planned Agent link, update the private copy of the restored Emberpath,
 HiveMem, HiveSkills, ChatterMost and Emberfold configuration. Keep the rehearsal services stopped.
 The command reads the Agent server's protected link information and applies the issuer, scoped
-audiences, product origins and trusted CA to the restored files it will use.
+audiences, product origins and trusted CA to the restored files it will use. It generates the
+Agents browser runtime and the rehearsal ingress trust anchor from the same approved link.
 
 ```sh
 ./hive.sh migrate-split configure-agents --config bridge.json --ops-config ops.json --agents-config agents.json \
