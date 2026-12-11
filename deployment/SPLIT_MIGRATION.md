@@ -6,14 +6,16 @@ server has its own ID, hostname and non-overlapping directory. Review ownership 
 component before preparing any data.
 
 ```sh
-./hive.sh migrate-split plan --config bridge.json --ops-config ops.json --agents-config agents.json
+./hive.sh migrate-split plan --config bridge.json --ops-config ops.json --agents-config agents.json \
+  --allow-migrations
 ```
 
 Before stopping the existing services for the co-located split, run the host preflight. Use the
 same controller transport in all three configurations. Put the new Agent console certificate
 and key outside the Agent directory and reference them in `bootstrap`. Set `ops.caFile` to the
 public Ops trust anchor and choose an empty installation directory. The preflight checks the
-running bridge's signed release and service set, verifies the retained Ops listener configuration,
+running bridge's signed release and service set, checks the retained listeners against the active
+Compose definition and running ingress,
 and checks certificates, disk space and Agent listener availability over that transport.
 The host checks are read-only. When the split requires an approved storage transition, use
 `--allow-migrations` during preflight, preparation and rehearsal so their plan digests match.

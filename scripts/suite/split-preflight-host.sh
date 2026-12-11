@@ -54,6 +54,14 @@ if [[ -e "$bridge/transaction.json" || -L "$bridge/transaction.json" ]]; then
   canonical_file "$bridge/transaction.json" && jq -e '.phase|IN("complete","aborted")' "$bridge/transaction.json" >/dev/null ||
     refuse 'The bridge has another transaction requiring completion or recovery'
 fi
+expected_ports=$(jq -ce '
+  .console as $console |
+  [{target:8443,published:($console.httpsPort|tostring)}, ($console.nativeListeners[]? | {target:.port,published:(.port|tostring)})] |
+  map(. + {host_ip:$console.bindAddress,protocol:"tcp"}) | sort_by(.target,.published)
+' <<< "$input")
+jq -e --argjson expected "$expected_ports" '
+  (.services.ingress.ports | map({target,published:(.published|tostring),host_ip,protocol}) | sort_by(.target,.published))==$expected
+' "$bridge/compose.json" >/dev/null || refuse 'The installed bridge Compose listeners differ from the retained listener configuration'
 
 ingress=$(jq -er '.placements.ingress.configDirectory' <<< "$input")
 ops_cert="$ingress/console.crt"
@@ -73,8 +81,13 @@ openssl verify -partial_chain -trusted <(printf '%s\n' "$ops_anchor") -untrusted
 
 docker_host=(docker --host unix:///var/run/docker.sock)
 "${docker_host[@]}" info >/dev/null || refuse 'Local Docker is not reachable on the bridge host'
-running=$("${docker_host[@]}" compose -f "$bridge/compose.json" ps -q ingress) || refuse 'Could not inspect the bridge ingress'
-[[ -n "$running" ]] || refuse 'Start the bridge ingress before checking a cutover'
+bridge_ingress=$("${docker_host[@]}" compose -f "$bridge/compose.json" ps -q ingress) || refuse 'Could not inspect the bridge ingress'
+[[ "$bridge_ingress" =~ ^[a-f0-9]{12,64}$ ]] || refuse 'The bridge ingress must have one running container'
+"${docker_host[@]}" inspect -f '{{json .NetworkSettings.Ports}}' "$bridge_ingress" |
+  jq -e --argjson expected "$expected_ports" '
+    . as $actual | all($expected[]; . as $wanted |
+      any($actual[($wanted.target|tostring)+"/tcp"][]?; .HostIp==$wanted.host_ip and .HostPort==$wanted.published))
+  ' >/dev/null || refuse 'The running bridge ingress does not publish the retained listeners'
 project=$(jq -er '.splitPreflight|.installation+"-"+.host' <<< "$input")
 reserved=$("${docker_host[@]}" ps -aq --filter "label=com.docker.compose.project=$project") || refuse 'Could not check the Agent Compose project'
 [[ -z "$reserved" ]] || refuse 'An existing container already uses the Agent Compose project'

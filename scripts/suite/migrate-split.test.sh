@@ -122,7 +122,9 @@ jq --arg cert "$agent_certificate" --arg key "$agent_key" --arg ca "$ops_certifi
 ' "$temporary/agents-live.json" > "$temporary/agents-cutover.json"
 jq -n '{schema:1,installation:"fixture-ops",host:"control",uuid:"fixture-uuid"}' > "$live/installation.json"
 jq -n --arg digest "$(jq -r '.bridge.manifestDigest' "$temporary/plan.json")" '{version:"3.90.0",$digest}' > "$live/receipt.json"
-jq '{services:(.components|map_values({}))}' "$temporary/bridge-live.json" > "$live/compose.json"
+jq '{services:(.components|map_values({}))} |
+  .services.ingress.ports=[{target:8443,published:"8443",host_ip:"127.0.0.1",protocol:"tcp"}]' \
+  "$temporary/bridge-live.json" > "$live/compose.json"
 cat > "$temporary/preflight-bin/docker" <<'DOCKER'
 #!/usr/bin/env bash
 set -Eeuo pipefail
@@ -132,8 +134,10 @@ case "$1 ${2:-}" in
   'info ') ;;
   'compose -f') [[ "$4 $5 $6" == 'ps -q ingress' ]]; printf 'a%.0s' {1..12}; echo;;
   'ps -aq') [[ "$3" == --filter ]]; if [[ ${FIXTURE_AGENT_PROJECT:-} == occupied ]]; then printf 'b%.0s' {1..12}; echo; fi;;
-  'ps -q') printf 'a%.0s' {1..12}; echo;;
-  'inspect -f') printf '%s\n' "$FIXTURE_PUBLISHED_PORTS";;
+  'ps -q') printf 'a%.0s' {1..12}; echo; printf 'c%.0s' {1..12}; echo;;
+  'inspect -f')
+    printf '%s\n' "$FIXTURE_BRIDGE_PORTS"
+    if (($#==5)); then printf '%s\n' "$FIXTURE_PUBLISHED_PORTS"; fi;;
   *) exit 16;;
 esac
 DOCKER
@@ -146,7 +150,7 @@ SS
 chmod 700 "$temporary/preflight-bin/docker" "$temporary/preflight-bin/ss"
 preflight() {
   PATH="$temporary/preflight-bin:$PATH" FIXTURE_LISTENER="${fixtureListener:-}" \
-    FIXTURE_PUBLISHED_PORTS="${fixturePublished:-$bridgePublished}" \
+    FIXTURE_BRIDGE_PORTS="${fixtureBridgePorts:-$bridgePublished}" FIXTURE_PUBLISHED_PORTS="${fixturePublished:-$noPublished}" \
     FIXTURE_AGENT_PROJECT="${fixtureAgentProject:-}" \
     "$controller/hive.sh" migrate-split preflight --release 3.90.0 --config "$temporary/bridge-live.json" \
       --ops-config "$temporary/ops-live.json" --agents-config "$1" --non-interactive
@@ -156,6 +160,7 @@ refuse_preflight() {
   grep -Fq "$2" "$temporary/preflight-refusal" || { cat "$temporary/preflight-refusal" >&2; fail 'Cutover preflight refused for another reason'; }
 }
 bridgePublished='{"8443/tcp":[{"HostIp":"127.0.0.1","HostPort":"8443"}]}'
+noPublished='{}'
 preflight "$temporary/agents-cutover.json" | jq -e '.stage=="preflight-passed" and .bridge.version=="3.90.0"' >/dev/null
 [[ ! -e "$destination" && ! -e "$live/controller.lock" ]] || fail 'Preflight mutated the host'
 fixtureListener=192.0.2.8 preflight "$temporary/agents-cutover.json" >/dev/null
@@ -163,6 +168,11 @@ fixtureListener=0.0.0.0 refuse_preflight "$temporary/agents-cutover.json" 'confl
 fixturePublished='{"443/tcp":[{"HostIp":"127.0.0.1","HostPort":"9443"}]}' \
   refuse_preflight "$temporary/agents-cutover.json" 'conflicts with a published container port'
 fixtureAgentProject=occupied refuse_preflight "$temporary/agents-cutover.json" 'already uses the Agent Compose project'
+fixtureBridgePorts="$noPublished" refuse_preflight "$temporary/agents-cutover.json" 'does not publish the retained listeners'
+cp "$live/compose.json" "$temporary/verified-live-compose.json"
+jq '.services.ingress.ports[0].published="8444"' "$temporary/verified-live-compose.json" > "$live/compose.json"
+refuse_preflight "$temporary/agents-cutover.json" 'installed bridge Compose listeners differ'
+cp "$temporary/verified-live-compose.json" "$live/compose.json"
 cp "$live/receipt.json" "$temporary/verified-live-receipt.json"
 jq '.digest="fixture-wrong-release"' "$temporary/verified-live-receipt.json" > "$live/receipt.json"
 refuse_preflight "$temporary/agents-cutover.json" 'active bridge ownership, release or service set differs'
