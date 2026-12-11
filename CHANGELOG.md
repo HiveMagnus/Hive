@@ -6,6 +6,9 @@ All notable changes to this project are documented in this file. The format is b
 
 ## [Unreleased]
 
+- Run split storage rehearsals with Docker Compose versions that read every environment file
+  when loading the project, while leaving Agent ingress deferred until the link is configured.
+
 ## [4.0.0] - 2026-12-11
 
 - Hive 4 has separate signed Ops and Agent server installations and matching HiveXUI editions.

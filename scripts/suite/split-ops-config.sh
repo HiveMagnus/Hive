@@ -17,8 +17,9 @@ hive_split_configure_ops() (
   spec="$workspace/ops/compose.rehearsal.json"
   hive_split_render_candidate "$verified/ops.json" "$workspace" > "$verified/ops.compose"
   cmp -s "$spec" "$verified/ops.compose" || hive_die 'Ops Compose differs from the verified rehearsal candidate'
-  local running
-  running=$(docker --host unix:///var/run/docker.sock compose -f "$spec" ps -q) || hive_die 'Could not inspect the Ops rehearsal project'
+  local project running
+  project=$(hive_split_rehearsal_project "$verified/ops.compose") || hive_die 'Invalid Ops rehearsal project'
+  running=$(hive_split_running_rehearsal "$project") || hive_die 'Could not inspect the Ops rehearsal project'
   [[ -z "$running" ]] || hive_die 'Stop the restored Ops services before configuring the link'
 
   placements=$(jq -ce '.config.components | select(.oathweave!=null and .ingress!=null and .hivexui!=null)' "$verified/ops.json") ||

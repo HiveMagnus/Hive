@@ -168,7 +168,11 @@ if [[ "$split" == true ]]; then
     die 'The restored copy differs from the preflight bridge or target plans'
   "$new/hive.sh" migrate-split configure-ops "${split_args[@]}" --workspace "$workspace" > "$output/split-ops-configured.json"
   for site in ops agents; do
-    docker compose -f "$workspace/$site/compose.rehearsal.json" pull
+    # Prefetch the rendered image pins without resolving the deferred Agent ingress environment.
+    images=$(jq -er '
+      [.services[].image] | select(length>0 and all(.[]; test("^[^[:space:]]+@sha256:[a-f0-9]{64}$"))) | unique[]
+    ' "$workspace/$site/compose.rehearsal.json") || die "The $site rehearsal did not render pinned images"
+    while IFS= read -r image; do docker pull "$image"; done <<< "$images"
   done
   step 'Run signed migrations and verify the restored stores and identity records'
   "$new/hive.sh" migrate-split rehearse "${split_args[@]}" --workspace "$workspace" \

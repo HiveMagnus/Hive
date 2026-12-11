@@ -30,12 +30,23 @@ hive_split_rehearse_stores() (
   cat "$workspace/storage-rehearsal.json"
 )
 
+hive_split_check_rehearsal_dependencies() { # VERIFIED_COMPOSE SERVICE...
+  local spec=$1
+  shift
+  jq -e --args '
+    $ARGS.positional as $selected | .services as $services |
+    all($selected[]; $services[.] as $service | $service != null and
+      all(($service.depends_on // {} | if type=="array" then . else keys end)[];
+        . as $dependency | $selected|index($dependency)!=null))
+  ' "$@" < "$spec" >/dev/null
+}
+
 hive_split_rehearse_kind() (
   set -Eeuo pipefail
   umask 077
   local kind=$1 workspace=$2 verified=$3 site spec manifest formats candidates migration_names service owner path
   site="$workspace/$kind"
-  spec="$site/compose.rehearsal.json"
+  spec="$verified/$kind.compose"
   manifest="$verified/$kind.manifest"
   formats="$workspace/bridge-records/data-formats.json"
   [[ -f "$formats" && ! -L "$formats" ]] || hive_die 'The bridge archive has no recorded product storage formats'
@@ -43,8 +54,7 @@ hive_split_rehearse_kind() (
     ops) candidates='["hive-registry","oathweave-redis","oathweave"]';;
     agents) candidates='["emberpath","hivemem-qdrant","hivemem","hiveskills"]';;
   esac
-  local -a names=() migrations=() checked=() arguments=() stores=()
-  local -a compose=(docker --host unix:///var/run/docker.sock compose -f "$spec")
+  local -a names=() migrations=() checked=() arguments=() stores=() startup=()
   mapfile -t names < <(jq -r --argjson selected "$candidates" --slurpfile p "$verified/prepared.json" '
     .services as $services | $selected[] | . as $name |
     select($services[$name]!=null and $p[0].placements[$name]!=null)
@@ -60,16 +70,16 @@ hive_split_rehearse_kind() (
     ]
   ' "$spec") || hive_die 'The archived storage formats cannot be used to select signed migrations'
   mapfile -t migrations < <(jq -r '.[]' <<< "$migration_names")
-  jq -e --argjson selected "$(printf '%s\n' "${names[@]}" | jq -Rsc 'split("\n")|map(select(length>0))')" '
-    all(.services|to_entries[]|select(.key as $name|$selected|index($name)!=null);
-      all((.value.depends_on // {} | if type=="array" then . else keys end)[]; . as $name | $selected|index($name)!=null))
-  ' "$spec" >/dev/null || hive_die 'A restored service needs a dependency outside the rehearsal selection'
+  hive_split_check_rehearsal_dependencies "$spec" "${names[@]}" ||
+    hive_die 'A restored service needs a dependency outside the rehearsal selection'
   if (( ${#names[@]} + ${#migrations[@]} == 0 )); then jq -nc '{services:[],migrations:[]}'; return; fi
-  local running
-  running=$("${compose[@]}" ps -q) || hive_die 'The local rehearsal project could not be inspected'
+  local project running
+  project=$(hive_split_rehearsal_project "$spec") || hive_die 'Invalid split rehearsal project'
+  running=$(hive_split_running_rehearsal "$project") || hive_die 'The local rehearsal project could not be inspected'
   [[ -z "$running" ]] || hive_die 'The rehearsal project already has running services'
   local storage_from studio_agent_server=''
   checked=("${names[@]}" "${migrations[@]}")
+  startup=("${names[@]}")
   for service in "${migrations[@]}"; do
     storage_from=$(jq -er --arg service "$service" '.[$service] // "unversioned"' "$formats")
     [[ "${HIVE_ALLOW_MIGRATIONS:-false}" == true ]] || hive_die 'The signed rehearsal needs --allow-migrations for restored stores'
@@ -84,7 +94,10 @@ hive_split_rehearse_kind() (
     mapfile -t stores < <(jq -r --arg service "$service" '
       .components as $components | ($components[$service].requiresLocal // [])[] | select($components[.].kind=="datastore")
     ' "$manifest")
+    hive_split_check_rehearsal_dependencies "$spec" "${stores[@]}" ||
+      hive_die "A migration datastore for $service needs a dependency outside the migration selection"
     checked+=("${stores[@]}")
+    startup+=("${stores[@]}")
   done
   mapfile -t checked < <(printf '%s\n' "${checked[@]}" | sort -u)
   for service in "${checked[@]}"; do
@@ -104,6 +117,19 @@ hive_split_rehearse_kind() (
       .services[$service].volumes[]? | select(.target=="/data" or .target=="/config") | .source
     ' "$spec")
   done
+  # Compose can read every service's env_file before it selects which services to run.
+  # The full candidate is verified above. Use just the checked services to execute the
+  # rehearsal. Standalone migrations already run with --no-deps.
+  local runtime_spec="$verified/$kind.runtime.compose" auto_start
+  auto_start=$(jq -cn --args '$ARGS.positional' "${startup[@]}")
+  jq -e --argjson autoStart "$auto_start" --args '
+    $ARGS.positional as $checked |
+    .services |= with_entries(.key as $name |
+      select($checked|index($name)!=null) |
+      if ($autoStart|index($name))==null then del(.value.depends_on) else . end)
+  ' "${checked[@]}" < "$spec" > "$runtime_spec"
+  local -a compose=(docker --host unix:///var/run/docker.sock compose --project-name "$project"
+    --project-directory "$site" -f "$runtime_spec")
   local log="$site/storage-rehearsal.log"
   [[ ! -L "$log" ]] || hive_die 'Unsafe split rehearsal log'
   : > "$log"

@@ -57,8 +57,10 @@ make_release() {
   ' > "$output"
   hive_test_catalog "$output"
   if jq -e '.kind=="ops"' "$output" >/dev/null; then
-    jq '.components.oathweave += {storageFormat:"fixture-2",migration:{from:"fixture-1",command:["migrate","--fixture"]}} |
-      .components.ardentstudio += {storageFormat:"ardentstudio-schema-18",migration:{from:"studio-17",command:["migrate","--fixture-studio"]}}' \
+    jq '.components.oathweave += {storageFormat:"fixture-2",requiresLocal:["oathweave-redis"],migration:{from:"fixture-1",command:["migrate","--fixture"]}} |
+      .components.oathweave.service.depends_on={"oathweave-redis":{condition:"service_healthy"}} |
+      .components.ardentstudio += {storageFormat:"ardentstudio-schema-18",migration:{from:"studio-17",command:["migrate","--fixture-studio"]}} |
+      .components.ardentstudio.service.depends_on=["magnus"]' \
       "$output" > "$output.tmp"; mv "$output.tmp" "$output"
   fi
   if jq -e '.kind=="agents"' "$output" >/dev/null; then
@@ -312,9 +314,40 @@ if [[ "$1" == run ]]; then
   cat "$FIXTURE_APPROVED_LINK"
   exit
 fi
-[[ "$1" == --host && "$2" == unix:///var/run/docker.sock && "$3" == compose && "$4" == -f ]]
-printf '%s\n' "${*:6}" >> "$FIXTURE_DOCKER_LOG"
-case "$6" in up|ps|run|down) ;; *) exit 16;; esac
+[[ "$1" == --host && "$2" == unix:///var/run/docker.sock ]]
+shift 2
+if [[ "$1" == ps ]]; then
+  [[ "$2" == -q && "$3" == --filter && "$4" =~ ^label=com.docker.compose.project=split-[a-f0-9]{12}-(ops|agents)$ ]]
+  printf '%s\n' "$*" >> "$FIXTURE_DOCKER_LOG"
+  if [[ "$4" == "label=com.docker.compose.project=${FIXTURE_RUNNING_PROJECT:-}" ]]; then printf 'fixture-container\n'; fi
+  exit
+fi
+[[ "$1" == compose ]]
+shift
+project=''
+if [[ "$1" == --project-name ]]; then
+  project=$2
+  [[ "$3" == --project-directory && -d "$4" ]]
+  shift 4
+fi
+[[ "$1" == -f ]]
+spec=$2
+shift 2
+# Compose v2.38 reads every service env_file before it selects services for a command.
+env_files=$(jq -r '.services[].env_file[]?' "$spec")
+while IFS= read -r path; do
+  if [[ -n "$path" && ! -f "$path" ]]; then printf 'env file %s not found\n' "$path" >&2; exit 17; fi
+done <<< "$env_files"
+[[ "$project" == "$(jq -er .name "$spec")" ]]
+jq -e '
+  .services as $services |
+  all($services[]; all((.depends_on // {}|if type=="array" then . else keys end)[]; $services[.]!=null)) and
+  (if $services.ardentstudio then $services.ardentstudio.depends_on==null else true end) and
+  (if $services.oathweave then $services.oathweave.depends_on["oathweave-redis"].condition=="service_healthy" else true end) and
+  ($services.ingress==null and $services.hivexui==null and $services.magnus==null)
+' "$spec" >/dev/null
+printf '%s\n' "$*" >> "$FIXTURE_DOCKER_LOG"
+case "$1" in up|run|down) ;; *) exit 16;; esac
 DOCKER
 cat > "$temporary/bin/chown" <<'CHOWN'
 #!/usr/bin/env bash
@@ -343,11 +376,25 @@ if runtime="$temporary/unapproved-runtime" rehearse > "$temporary/unapproved-mig
 fi
 grep -Fq 'needs --allow-migrations' "$temporary/unapproved-migrations.log"
 if grep -q '^run ' "$temporary/docker.log"; then fail 'An unapproved storage migration ran'; fi
+agent_spec="$runtime/agents/compose.rehearsal.json"
+deferred_env=$(jq -er '.services.ingress.env_file[]' "$agent_spec")
+[[ ! -e "$deferred_env" ]]
+if FIXTURE_DOCKER_LOG="$temporary/docker.log" "$temporary/bin/docker" --host unix:///var/run/docker.sock \
+    compose -f "$agent_spec" ps -q > "$temporary/eager-env.log" 2>&1; then
+  fail 'The full pre-link candidate did not reproduce eager Compose env loading'
+fi
+grep -Fq "env file $deferred_env not found" "$temporary/eager-env.log"
+if FIXTURE_RUNNING_PROJECT=$(jq -er .name "$agent_spec") rehearse --allow-migrations > "$temporary/running.log" 2>&1; then
+  fail 'Storage rehearsal ignored a running container in the Agent project'
+fi
+grep -Fq 'The rehearsal project already has running services' "$temporary/running.log"
 rehearse --allow-migrations | jq -e '.stage=="stores-verified" and .ops.migrations==["oathweave","ardentstudio"] and
   (.ops.services|index("ardentstudio")==null) and
   .identity.accounts==1 and .identity.passkeys==1 and (.agents.services|index("hivemem")!=null)' >/dev/null
 grep -Fxq 'run --pull never --no-deps --rm -T oathweave migrate --fixture' "$temporary/docker.log"
 grep -Fxq 'run --pull never --no-deps --rm -T ardentstudio migrate --fixture-studio --hivemem-agent-server fixture-agents' "$temporary/docker.log"
+grep -Fxq 'up -d --pull never --wait --wait-timeout 150 oathweave-redis' "$temporary/docker.log"
+[[ ! -e "$deferred_env" ]] || fail 'Storage rehearsal wrote the deferred Agent ingress environment'
 linked_root="$temporary/joined-agents"
 linked_workspace="$temporary/linked-rehearsal"
 mkdir -p "$linked_root/config/agent-link"
@@ -423,6 +470,10 @@ configure_ops() {
       --agents-config "$temporary/agents.json" --workspace "$ops_stage" --non-interactive --allow-migrations
 }
 ops_config="$ops_stage/ops/config"
+if FIXTURE_RUNNING_PROJECT=$(jq -er .name "$ops_stage/ops/compose.rehearsal.json") configure_ops > "$temporary/rejected" 2>&1; then
+  fail 'Ops link configuration ignored a running container in the rehearsal project'
+fi
+grep -Fq 'Stop the restored Ops services' "$temporary/rejected"
 cp "$temporary/ops-fixture.pem" "$temporary/staged-ops-anchor.pem"
 if configure_ops > "$temporary/rejected" 2>&1; then fail 'A different authority configured the archived Ops origin'; fi
 grep -Fq 'archived Ops certificate does not verify' "$temporary/rejected"
@@ -509,6 +560,12 @@ fi
 grep -Fq 'Agent console certificate does not verify against its approved authority' "$temporary/rejected"
 [[ ! -e "$console_workspace/agents/config/ingress" && ! -e "$console_workspace/agents/config/runtime.json" ]]
 jq --rawfile anchor "$agent_certificate" '.agentCa=$anchor' "$temporary/approved.json" > "$temporary/console-approved.json"
+if FIXTURE_RUNNING_PROJECT=$(jq -er .name "$console_workspace/agents/compose.rehearsal.json") \
+    configure_agents "$temporary/console-approved.json" "$temporary/agents-console.json" "$console_workspace" > "$temporary/rejected" 2>&1; then
+  fail 'Agent link configuration ignored a running container in the rehearsal project'
+fi
+grep -Fq 'Stop the restored Agent services' "$temporary/rejected"
+[[ ! -e "$console_workspace/agents/config/ingress.env" ]]
 configure_agents "$temporary/console-approved.json" "$temporary/agents-console.json" "$console_workspace" >/dev/null
 console_dir="$console_workspace/agents/config"
 HIVE_ROOT="$controller" HIVE_CONFIG="$temporary/agents-console.json" hive_ingress_template | base64 -d > "$temporary/expected-agent-caddyfile"
