@@ -15,7 +15,7 @@ FROM ${NODE_RUNTIME_IMAGE}
 USER root
 ENV NODE_ENV=production
 WORKDIR /app
-COPY --from=builder /build/package.json /app/package.json
+COPY --from=builder --chmod=0644 /build/package.json /app/package.json
 COPY --from=builder /build/node_modules /app/node_modules
 COPY --from=builder /build/dist /app/dist
 RUN mkdir -p /data && chown 1000:1000 /data

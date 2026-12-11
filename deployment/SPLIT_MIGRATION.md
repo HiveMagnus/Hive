@@ -10,9 +10,13 @@ component before preparing any data.
 ```
 
 Use a protected local copy of the verified backup and a new private workspace outside either
-installation. The backup directory contains the receipt and archive from the same backup. The
-preparation command verifies their identity and checksums, restores the files, divides them by
-ownership and emits internal-network candidate definitions without published ports.
+installation. The backup directory contains the receipt and archive from the same backup. For a separately
+signed lab candidate, pass the original bridge files with `--manifest`, `--signature` and
+`--trust-key`. The two targets use the publisher key in the lab controller bundle. The
+preparation command verifies the archive identity and checksums, restores the files, divides them by
+ownership and emits internal-network candidate definitions without published ports. Use the
+backup host's `LC_COLLATE` for this command. Legacy receipts record filenames in that locale's
+sort order.
 
 ```sh
 ./hive.sh migrate-split prepare-rehearsal --config bridge.json --ops-config ops.json \

@@ -406,13 +406,17 @@ compact_verifier_pins='
   .products.cindertrace.version="0.13.1" |
   .products.chattermost.version="0.13.2" |
   .products.emberfold.version="0.8.1"'
-for versions in '1.9.1 2.4.0 hiveskills-managed-format-3 oathweave-v1' '1.10.0 2.4.0 hiveskills-managed-format-5 oathweave-v1' '1.11.1 2.5.0 hiveskills-managed-format-5 oathweave-managed-format-2' '1.11.1 2.6.0 hiveskills-managed-format-5 oathweave-managed-format-2' '1.12.0 2.6.0 hiveskills-managed-format-6 oathweave-managed-format-2' '2.0.0 2.6.0 hiveskills-managed-format-6 oathweave-managed-format-2' \
-  '1.12.1 2.9.3 hiveskills-managed-format-6 oathweave-managed-format-2' '1.12.2 2.10.0 hiveskills-managed-format-6 oathweave-managed-format-3' '1.13.1 2.11.4 hiveskills-managed-format-6 oathweave-managed-format-3' '1.13.2 3.0.0 hiveskills-managed-format-6 oathweave-managed-format-3'; do
+for versions in '1.9.1 2.4.0 hiveskills-managed-format-3 oathweave-v1' '1.10.0 2.4.0 hiveskills-managed-format-5 oathweave-v1' '1.11.1 2.5.0 hiveskills-managed-format-5 oathweave-managed-format-2' '1.11.1 2.6.0 hiveskills-managed-format-5 oathweave-managed-format-2' '1.12.0 2.6.0 hiveskills-managed-format-6 oathweave-managed-format-2' '1.13.0 2.6.0 hiveskills-managed-format-6 oathweave-managed-format-2' '2.0.0 2.6.0 hiveskills-managed-format-7 oathweave-managed-format-2' \
+  '1.12.1 2.9.3 hiveskills-managed-format-6 oathweave-managed-format-2' '1.12.2 2.10.0 hiveskills-managed-format-6 oathweave-managed-format-3' '1.13.1 2.11.4 hiveskills-managed-format-6 oathweave-managed-format-4' '1.13.2 3.0.0 hiveskills-managed-format-6 oathweave-managed-format-4' '1.14.0 2.11.0 hiveskills-managed-format-7 oathweave-managed-format-4'; do
   read -r skills identity skills_format identity_format <<< "$versions"
-  case "$skills_format" in hiveskills-managed-format-5) skills_from=hiveskills-managed-format-3;; hiveskills-managed-format-6) skills_from=hiveskills-managed-format-5;; *) skills_from=hiveskills-v1;; esac
-  identity_from=oathweave-v1; [[ "$identity_format" != oathweave-managed-format-3 ]] || identity_from=oathweave-managed-format-2
+  case "$skills_format" in hiveskills-managed-format-5) skills_from=hiveskills-managed-format-3;; hiveskills-managed-format-6) skills_from=hiveskills-managed-format-5;; hiveskills-managed-format-7) skills_from=hiveskills-managed-format-6;; *) skills_from=hiveskills-v1;; esac
+  case "$identity_format" in
+    oathweave-managed-format-3) identity_from=oathweave-managed-format-2;;
+    oathweave-managed-format-4) identity_from=oathweave-managed-format-3;;
+    *) identity_from=oathweave-v1;;
+  esac
   format_inputs='.products.emberpath.version="2.6.0"'
-  if [[ "$identity" == 2.11.4 || "$identity" == 3.0.0 ]]; then format_inputs=$compact_verifier_pins; fi
+  if [[ "$identity" == 2.11.0 || "$identity" == 2.11.4 || "$identity" == 3.0.0 ]]; then format_inputs=$compact_verifier_pins; fi
   jq --arg skills "$skills" --arg identity "$identity" "$format_inputs"' | .products.hiveskills.version=$skills | .products.oathweave.version=$identity' "$temporary/inputs.json" > "$temporary/format-inputs.json"
   node "$root/scripts/release/build-suite-manifest.mjs" --version 9.9.9 --inputs "$temporary/format-inputs.json" --pinned "$temporary/pinned.json" --output "$temporary/format.json" >/dev/null
   jq -e --arg skills "$skills_format" --arg skills_from "$skills_from" --arg identity "$identity_format" --arg identity_from "$identity_from" '
@@ -425,15 +429,21 @@ for versions in '1.9.1 2.4.0 hiveskills-managed-format-3 oathweave-v1' '1.10.0 2
   cp "$temporary/format.json" "$temporary/format-$skills.json"
 done
 # Oathweave 2.9.3 and older refuse a database that has the key store migration: a code-only rollback
-# from a release pinning 2.10.0 to one pinning 2.9.3 crosses it, and one between two releases on
-# managed-format-3 does not. The upgrade the other way is the declared migration.
+# from a release pinning 2.10.0 to one pinning 2.9.3 crosses it. Linked installations add a second
+# boundary in 2.11.0 and later.
 [[ $(bash "$repository/scripts/release/rollback-crossing.sh" "$temporary/format-1.12.1.json" "$temporary/format-1.12.2.json") == oathweave ]] || { echo 'A rollback across Oathweave managed-format-3 is not refused' >&2; exit 1; }
-[[ -z $(bash "$repository/scripts/release/rollback-crossing.sh" "$temporary/format-1.12.2.json" "$temporary/format-1.13.1.json") ]] || { echo 'A rollback within Oathweave managed-format-3 is refused' >&2; exit 1; }
+[[ $(bash "$repository/scripts/release/rollback-crossing.sh" "$temporary/format-1.12.2.json" "$temporary/format-1.13.1.json") == oathweave ]] || { echo 'A rollback across Oathweave managed-format-4 is not refused' >&2; exit 1; }
+[[ -z $(bash "$repository/scripts/release/rollback-crossing.sh" "$temporary/format-1.13.1.json" "$temporary/format-1.13.2.json") ]] || { echo 'A rollback within Oathweave managed-format-4 is refused' >&2; exit 1; }
+jq '.products["hive-registry"].version="1.9.0"' "$temporary/inputs.json" > "$temporary/registry-link-format-inputs.json"
+node "$root/scripts/release/build-suite-manifest.mjs" --version 9.9.9 --inputs "$temporary/registry-link-format-inputs.json" --pinned "$temporary/pinned.json" --output "$temporary/registry-link-format.json" >/dev/null
+jq -e '.components["hive-registry"] | .storageFormat=="hive-registry-v2" and .readableFormats==["hive-registry-v2"] and
+  .migration=={from:"hive-registry-v1",command:["node","/app/dist/cli.js","migrate"]}' "$temporary/registry-link-format.json" >/dev/null
 jq -e '.components.oathweave.migration.from=="oathweave-managed-format-2"' "$temporary/format-1.12.2.json" >/dev/null || { echo 'Oathweave managed-format-3 does not migrate from managed-format-2' >&2; exit 1; }
 # HiveSkills 1.12.0 refuses a downgrade across managed-format-6: a code-only rollback to a release
 # pinning 1.11.1 crosses it, and one between two releases on format-6 does not.
 [[ $(bash "$repository/scripts/release/rollback-crossing.sh" "$temporary/format-1.11.1.json" "$temporary/format-1.12.0.json") == hiveskills ]] || { echo 'A rollback across HiveSkills managed-format-6 is not refused' >&2; exit 1; }
-[[ -z $(bash "$repository/scripts/release/rollback-crossing.sh" "$temporary/format-1.12.0.json" "$temporary/format-2.0.0.json") ]] || { echo 'A rollback within HiveSkills managed-format-6 is refused' >&2; exit 1; }
+[[ -z $(bash "$repository/scripts/release/rollback-crossing.sh" "$temporary/format-1.12.0.json" "$temporary/format-1.13.0.json") ]] || { echo 'A rollback within HiveSkills managed-format-6 is refused' >&2; exit 1; }
+[[ $(bash "$repository/scripts/release/rollback-crossing.sh" "$temporary/format-1.13.2.json" "$temporary/format-1.14.0.json") == hiveskills ]] || { echo 'A rollback across HiveSkills managed-format-7 is not refused' >&2; exit 1; }
 jq 'del(.products.oathweave.version)' "$temporary/inputs.json" > "$temporary/bad-inputs.json"
 if node "$root/scripts/release/build-suite-manifest.mjs" --version 9.9.9 --inputs "$temporary/bad-inputs.json" --pinned "$temporary/pinned.json" --output "$temporary/bad.json" >/dev/null 2>&1; then echo 'An Oathweave pin without an exact version skipped its data format review' >&2; exit 1; fi
 jq 'del(.products.emberpath.version)' "$temporary/inputs.json" > "$temporary/bad-inputs.json"

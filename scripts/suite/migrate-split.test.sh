@@ -57,6 +57,15 @@ plan() {
   "$controller/hive.sh" migrate-split plan --release 3.90.0 --config "$temporary/bridge.json" --ops-config "$1" --agents-config "$2" --non-interactive
 }
 plan "$temporary/ops.json" "$temporary/agents.json" > "$temporary/plan.json"
+# A rehearsal can consume the production bridge with the original publisher while its
+# disposable targets are signed by the isolated lab publisher.
+openssl genpkey -algorithm ED25519 -out "$temporary/bridge.key" >/dev/null 2>&1
+openssl pkey -in "$temporary/bridge.key" -pubout -out "$temporary/bridge.pub" >/dev/null 2>&1
+openssl pkeyutl -sign -inkey "$temporary/bridge.key" -rawin -in "$controller/releases/3.90.0.json" -out "$temporary/bridge.sig"
+"$controller/hive.sh" migrate-split plan --config "$temporary/bridge.json" --ops-config "$temporary/ops.json" \
+  --agents-config "$temporary/agents.json" --manifest "$controller/releases/3.90.0.json" \
+  --signature "$temporary/bridge.sig" --trust-key "$temporary/bridge.pub" --non-interactive > "$temporary/cross-publisher-plan.json"
+cmp "$temporary/plan.json" "$temporary/cross-publisher-plan.json"
 jq -e '
   .stage=="plan" and .bridge.release=="3.90.0" and .release.version=="4.0.0" and
   .ops.origin=="https://ops.example.com" and .agents.origin=="https://agents.example.com" and
@@ -157,6 +166,15 @@ done
    $(stat -c %a "$work") == 700 && $(sha256sum "$backup/state.tar.gz") == "$source_sum" ]] ||
   fail 'Archive preparation does not preserve isolation and source bytes'
 if prepare "$work" > "$temporary/rejected" 2>&1; then fail 'Existing rehearsal workspace was reused'; fi
+if locale -a | grep -iqEx 'en_US\.(utf8|utf-8)'; then
+  (
+    export LC_ALL=en_US.UTF-8
+    printf 'fixture uppercase\n' > "$restored/data/hivemem/Z-record"
+    printf 'fixture lowercase\n' > "$restored/data/hivemem/a-record"
+    write_fixture_backup
+    prepare "$temporary/locale-rehearsal" | jq -e '.stage=="prepared"' >/dev/null
+  )
+fi
 printf x >> "$backup/state.tar.gz"
 if prepare "$temporary/damaged" > "$temporary/rejected" 2>&1; then fail 'Corrupt archive was accepted'; fi
 grep -Fq 'Backup archive checksum differs' "$temporary/rejected"
