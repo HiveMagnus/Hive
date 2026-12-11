@@ -34,6 +34,12 @@ holds its transaction for recovery, as described in
 delete transaction or runtime receipts to force another attempt. See also
 [the upgrade procedure](deployment/QUICKSTART.md#8-upgrade).
 
+## Suite 4.0.6: refreshed UI
+
+Only the HiveXUI pin changes, to 0.24.0 on Ops and Agent servers. An upgrade from 4.0.5 has no
+migration and needs no flag, and a rollback to 4.0.5 is a binary rollback. A split from Suite
+3.25.9 follows the 4.0.5 notes below. Reload the browser after the upgrade to get the new UI.
+
 ## Suite 4.0.5: Magnus and Agent access
 
 An Ops upgrade from `magnus-v1` to a release that declares `magnus-v2` needs
