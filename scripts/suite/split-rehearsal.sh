@@ -78,6 +78,7 @@ hive_split_rehearse_kind() (
   running=$(hive_split_running_rehearsal "$project") || hive_die 'The local rehearsal project could not be inspected'
   [[ -z "$running" ]] || hive_die 'The rehearsal project already has running services'
   local storage_from studio_agent_server=''
+  local -a magnus_verifier=()
   checked=("${names[@]}" "${migrations[@]}")
   startup=("${names[@]}")
   for service in "${migrations[@]}"; do
@@ -86,6 +87,16 @@ hive_split_rehearse_kind() (
     jq -e --arg service "$service" --arg from "$storage_from" '
       .components[$service].migration | .from==$from and (.command|type=="array" and length>0 and all(.[];type=="string"))
     ' "$manifest" >/dev/null || hive_die "No signed migration from the archived format of $service"
+    if [[ "$service" == magnus ]]; then
+      # Magnus stays stopped in the rehearsal. Verify the exact signed product schema
+      # on its private datastores before the promotion can record the new format.
+      jq -e '.components.magnus |
+        .initialization.image==.image and .initialization.command==.migration.command and
+        .initialization.entrypoint==null and .initialization.workingDirectory==null and
+        .initialization.verificationCommand==["verify-initialization"]
+      ' "$manifest" >/dev/null || hive_die 'The restored Magnus migration needs its signed schema verifier'
+      mapfile -t magnus_verifier < <(jq -r '.components.magnus.initialization.verificationCommand[]' "$manifest")
+    fi
     if [[ "$service" == ardentstudio ]] && jq -e '.components.ardentstudio.storageFormat=="ardentstudio-schema-18"' "$manifest" >/dev/null; then
       studio_agent_server=$(jq -er 'select(.config.components.hivemem!=null) |
         .config.ops.agentServerId // .config.installation' "$verified/agents.json") ||
@@ -145,6 +156,10 @@ hive_split_rehearse_kind() (
     if (("${#stores[@]}")); then "${compose[@]}" up -d --pull never --wait --wait-timeout 150 "${stores[@]}" >> "$log" 2>&1; fi
     "${compose[@]}" run --pull never --no-deps --rm -T "$service" "${arguments[@]}" < /dev/null >> "$log" 2>&1 ||
       hive_die "Migration of restored $service failed; the protected workspace holds its log"
+    if [[ "$service" == magnus ]]; then
+      "${compose[@]}" run --pull never --no-deps --rm -T "$service" "${magnus_verifier[@]}" < /dev/null >> "$log" 2>&1 ||
+        hive_die 'The restored Magnus schema did not pass its signed verifier; the protected workspace holds its log'
+    fi
   done
   if (("${#names[@]}" > 0)); then
     "${compose[@]}" up -d --pull never --wait --wait-timeout 180 "${names[@]}" >> "$log" 2>&1 ||

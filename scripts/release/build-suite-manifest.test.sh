@@ -582,6 +582,29 @@ jq -e --slurpfile agents "$agents" '
   ($a.components.hivexui.image|startswith("ghcr.io/hivemagnus/hivexui-agents@")) and
   all((.components,$a.components)[]; .catalog!=null and (.image|test("@sha256:[a-f0-9]{64}$")))
 ' "$ops" >/dev/null || { echo 'The two manifests of a release miss a reviewed contract' >&2; exit 1; }
+# The product version boundary changes only the Ops storage contract in correcting releases.
+for pin in 4.0.3:4.6.0 4.0.4:4.5.5 4.0.4:4.6.0; do
+  suite=${pin%:*}; magnus_version=${pin#*:}
+  mkdir -p "$temporary/magnus-$magnus_version"
+  jq --arg suite "$suite" --arg magnus "$magnus_version" '
+    .version=$suite | .products.magnus |= (.version=$magnus | .image=("ghcr.io/example/magnus-server:"+$magnus)) |
+    .magnusAgent.version=$magnus
+  ' "$temporary/kinds-inputs.json" > "$temporary/magnus-$suite-$magnus_version.inputs.json"
+  build --version "$suite" --inputs "$temporary/magnus-$suite-$magnus_version.inputs.json" --pinned "$temporary/kinds-pinned.json" \
+    --output "$temporary/magnus-$magnus_version/$suite.json" >/dev/null
+done
+for legacy in "$temporary/magnus-4.6.0/4.0.3.json" "$temporary/magnus-4.5.5/4.0.4.json"; do
+  jq -e '.components.magnus | .storageFormat=="magnus-v1" and .migration==null' "$legacy" >/dev/null
+done
+magnus_fixed="$temporary/magnus-4.6.0/4.0.4.json"
+jq -e --slurpfile agents "$temporary/magnus-4.6.0/agents/4.0.4.json" '
+  .kind=="ops" and $agents[0].components.magnus==null and
+  (.components.magnus | .storageFormat=="magnus-v2" and .readableFormats==[.storageFormat] and
+    .requiresLocal==["magnus-postgres","magnus-redis"] and .migration=={from:"magnus-v1",command:["migrate"]} and
+    .initialization=={image:.image,command:["migrate"],verificationCommand:["verify-initialization"]})
+' "$magnus_fixed" >/dev/null
+[[ $(bash "$repository/scripts/release/rollback-crossing.sh" "$temporary/magnus-4.6.0/4.0.3.json" "$magnus_fixed") == magnus ]] ||
+  { echo 'Magnus schema rollback must restore the pre-migration data' >&2; exit 1; }
 # Every component keeps the contract it has in a release of one manifest, and none is left out.
 jq --arg integrity "$integrity" '.version="4.0.0" | .products.hivexui.version="1.2.3" |
   .magnusAgent={name:"@hivemagnus/magnus-agent",version:.products.magnus.version,integrity:$integrity}' "$temporary/inputs.json" > "$temporary/whole-inputs.json"

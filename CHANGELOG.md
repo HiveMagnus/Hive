@@ -6,6 +6,10 @@ All notable changes to this project are documented in this file. The format is b
 
 ## [Unreleased]
 
+- Record the Magnus 4.6.0 Agent server schema as a storage transition. Split rehearsals apply
+  and verify the signed Magnus migration before promotion. An upgrade across the transition
+  needs migration approval, and rollback across it uses the verified pre-migration archive.
+
 ## [4.0.3] - 2026-12-11
 
 - During a split, apply the signed service owners to restored Ops and Agent data and configuration

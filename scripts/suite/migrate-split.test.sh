@@ -27,7 +27,8 @@ jq '
   reduce ("chattermost", "emberfold", "magnus", "cindertrace", "ardentstudio") as $name
     (. ; .components[$name]={host:"control",envFile:("/opt/fixture-ops/config/"+$name+".env"),
       configDirectory:("/opt/fixture-ops/config/"+$name)}) |
-  .components["chattermost-postgres"]={host:"control",configDirectory:"/opt/fixture-ops/config/chattermost-postgres"}
+  reduce ("chattermost-postgres", "magnus-postgres", "magnus-redis") as $name
+    (. ; .components[$name]={host:"control",configDirectory:("/opt/fixture-ops/config/"+$name)})
 ' "$ROOT/examples/installation.json" > "$temporary/bridge.json"
 jq '
   .kind="ops" | .tenant="fixture" | .release="4.0.0" |
@@ -40,7 +41,7 @@ jq --arg ca "$temporary/staged-ops-anchor.pem" '
   .hosts.control.directory="/opt/fixture-agents" |
   walk(if type=="string" and startswith("/opt/fixture-ops/") then "/opt/fixture-agents/"+ltrimstr("/opt/fixture-ops/") else . end) |
   del(.components.oathweave,.components["oathweave-redis"],.components["hive-registry"],
-    .components.magnus,.components.cindertrace,.components.ardentstudio)
+    .components.magnus,.components["magnus-postgres"],.components["magnus-redis"],.components.cindertrace,.components.ardentstudio)
 ' "$temporary/bridge.json" > "$temporary/agents.json"
 
 make_release() {
@@ -60,7 +61,11 @@ make_release() {
     jq '.components.oathweave += {storageFormat:"fixture-2",requiresLocal:["oathweave-redis"],migration:{from:"fixture-1",command:["migrate","--fixture"]}} |
       .components.oathweave.service.depends_on={"oathweave-redis":{condition:"service_healthy"}} |
       .components.ardentstudio += {storageFormat:"ardentstudio-schema-18",migration:{from:"studio-17",command:["migrate","--fixture-studio"]}} |
-      .components.ardentstudio.service.depends_on=["magnus"]' \
+      .components.ardentstudio.service.depends_on=["magnus"] |
+      .components.magnus |= .+{storageFormat:"magnus-v2",readableFormats:["magnus-v2"],requiresLocal:["magnus-postgres","magnus-redis"],
+        migration:{from:"magnus-v1",command:["migrate"]},
+        initialization:{image:.image,command:["migrate"],verificationCommand:["verify-initialization"]}} |
+      .components.magnus.service.depends_on={"magnus-postgres":{condition:"service_healthy"},"magnus-redis":{condition:"service_healthy"}}' \
       "$output" > "$output.tmp"; mv "$output.tmp" "$output"
   fi
   if jq -e '.kind=="agents"' "$output" >/dev/null; then
@@ -215,7 +220,7 @@ while IFS= read -r component; do
     printf 'FIXTURE_VALUE=archive\n' > "$restored/config/$component.env"
   fi
 done < <(jq -r '.components|keys[]' "$temporary/bridge.json")
-printf '{"oathweave":"fixture-1","hive-registry":"hive-registry-v1","ardentstudio":"studio-17"}\n' > "$restored/data-formats.json"
+printf '{"oathweave":"fixture-1","hive-registry":"hive-registry-v1","ardentstudio":"studio-17","magnus":"magnus-v1"}\n' > "$restored/data-formats.json"
 python3 - "$restored/data/oathweave/iam/iam.db" <<'PY'
 import sqlite3
 import sys
@@ -345,10 +350,18 @@ jq -e '
   all($services[]; all((.depends_on // {}|if type=="array" then . else keys end)[]; $services[.]!=null)) and
   (if $services.ardentstudio then $services.ardentstudio.depends_on==null else true end) and
   (if $services.oathweave then $services.oathweave.depends_on["oathweave-redis"].condition=="service_healthy" else true end) and
-  ($services.ingress==null and $services.hivexui==null and $services.magnus==null)
+  (if $services.magnus then
+    $services.magnus.depends_on==null and $services["magnus-postgres"]!=null and $services["magnus-redis"]!=null
+    else true end) and
+  ($services.ingress==null and $services.hivexui==null)
 ' "$spec" >/dev/null
 printf '%s\n' "$*" >> "$FIXTURE_DOCKER_LOG"
-case "$1" in up|run|down) ;; *) exit 16;; esac
+case "$1" in
+  up) [[ " $* " != *" magnus "* ]];;
+  run) [[ "$*" != 'run --pull never --no-deps --rm -T magnus verify-initialization' || "${FIXTURE_BAD_MAGNUS_SCHEMA:-}" != true ]];;
+  down) ;;
+  *) exit 16;;
+esac
 DOCKER
 cat > "$temporary/bin/chown" <<'CHOWN'
 #!/usr/bin/env bash
@@ -394,12 +407,22 @@ if FIXTURE_RUNNING_PROJECT=$(jq -er .name "$agent_spec") rehearse --allow-migrat
   fail 'Storage rehearsal ignored a running container in the Agent project'
 fi
 grep -Fq 'The rehearsal project already has running services' "$temporary/running.log"
-rehearse --allow-migrations | jq -e '.stage=="stores-verified" and .ops.migrations==["oathweave","ardentstudio"] and
-  (.ops.services|index("ardentstudio")==null) and
+if FIXTURE_BAD_MAGNUS_SCHEMA=true rehearse --allow-migrations > "$temporary/magnus-verifier.log" 2>&1; then
+  fail 'An unverified Magnus schema qualified for promotion'
+fi
+grep -Fq 'The restored Magnus schema did not pass its signed verifier' "$temporary/magnus-verifier.log"
+[[ ! -e "$runtime/storage-rehearsal.json" ]] || fail 'A failed Magnus verifier wrote a completed storage receipt'
+: > "$temporary/docker.log"
+rehearse --allow-migrations | jq -e '.stage=="stores-verified" and .ops.migrations==["oathweave","ardentstudio","magnus"] and
+  (.ops.services|index("ardentstudio")==null and index("magnus")==null) and
   .identity.accounts==1 and .identity.passkeys==1 and (.agents.services|index("hivemem")!=null)' >/dev/null
 grep -Fxq 'run --pull never --no-deps --rm -T oathweave migrate --fixture' "$temporary/docker.log"
 grep -Fxq 'run --pull never --no-deps --rm -T ardentstudio migrate --fixture-studio --hivemem-agent-server fixture-agents' "$temporary/docker.log"
 grep -Fxq 'up -d --pull never --wait --wait-timeout 150 oathweave-redis' "$temporary/docker.log"
+grep -A2 -Fx 'up -d --pull never --wait --wait-timeout 150 magnus-postgres magnus-redis' "$temporary/docker.log" | cmp - <(printf '%s\n' \
+  'up -d --pull never --wait --wait-timeout 150 magnus-postgres magnus-redis' \
+  'run --pull never --no-deps --rm -T magnus migrate' \
+  'run --pull never --no-deps --rm -T magnus verify-initialization')
 [[ ! -e "$deferred_env" ]] || fail 'Storage rehearsal wrote the deferred Agent ingress environment'
 package_promotion() (
   local kind=$1 workspace=$2 agents_config=$3 output=$4 verified="$temporary/promotion-$1"
@@ -422,6 +445,8 @@ package_promotion() (
 )
 ops_payload="$temporary/ops-payload"
 package_promotion ops "$runtime" "$temporary/agents.json" "$ops_payload"
+tar -xOzf "$ops_payload/stores.tar.gz" data-formats.json | jq -e '.magnus=="magnus-v2"' >/dev/null
+jq -e '.magnus=="magnus-v1"' "$runtime/bridge-records/data-formats.json" >/dev/null
 for member in data/ingress data/magnus data/cindertrace config/ingress config/magnus config/cindertrace; do
   grep -Fxq "$runtime/ops/$member" "$temporary/promotion-chown.log" ||
     fail "The Ops promotion did not normalize $member"
