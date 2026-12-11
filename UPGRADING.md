@@ -47,6 +47,10 @@ the same three configurations to roll back the held cutover. After verifying tha
 is active, follow the [split migration procedure](deployment/SPLIT_MIGRATION.md) with a fresh
 rehearsal for the corrected release. Keep the original stopped archive and transaction evidence.
 
+Legacy split verification accepts the original digest under the current filename collation,
+bytewise order or an installed en_US.UTF-8 locale. If an archive from another locale still
+reports a checksum mismatch, run verification with its capture locale. Keep the existing hashes.
+
 ## Suite 4.0.2: Activate reviewed Agent data
 
 Hive 4.0.2 adds first activation of reviewed Emberpath, HiveMem and Qdrant stores after an

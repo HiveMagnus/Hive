@@ -64,8 +64,8 @@ split_bridge_reviewed_archive() {
 }
 
 split_bridge_assert_unchanged() {
-  [[ $(tree_digest "$directory/data") == "$(jq -er .dataSHA256 "$backup/receipt.json")" &&
-     $(tree_digest "$directory/config") == "$(jq -er .configSHA256 "$backup/receipt.json")" ]] ||
+  tree_digest_matches "$directory/data" "$(jq -er .dataSHA256 "$backup/receipt.json")" &&
+    tree_digest_matches "$directory/config" "$(jq -er .configSHA256 "$backup/receipt.json")" ||
     die "$1"
 }
 
@@ -137,9 +137,9 @@ split_bridge_stage_promotion() (
     [[ -f "$record" && ! -L "$record" && -d "$stage/config" && ! -L "$stage/config" && -d "$stage/data" && ! -L "$stage/data" &&
        -f "$stage/compose.json" && ! -L "$stage/compose.json" && -f "$stage/data-formats.json" && ! -L "$stage/data-formats.json" ]] &&
       jq -e --argjson promotion "$promotion" '.promotion==$promotion' "$record" >/dev/null &&
-      [[ $(tree_digest "$stage/config") == "$(jq -er .configSHA256 "$record")" &&
-         $(tree_digest "$stage/data") == "$(jq -er .dataSHA256 "$record")" &&
-         $(digest "$stage/compose.json") == "$(jq -er .composeSHA256 <<< "$promotion")" &&
+      tree_digest_matches "$stage/config" "$(jq -er .configSHA256 "$record")" &&
+      tree_digest_matches "$stage/data" "$(jq -er .dataSHA256 "$record")" &&
+      [[ $(digest "$stage/compose.json") == "$(jq -er .composeSHA256 <<< "$promotion")" &&
          $(digest "$stage/data-formats.json") == "$(jq -er .formatsSHA256 "$record")" ]] ||
       die 'A different staged promotion payload already exists'
   else
@@ -187,45 +187,54 @@ split_bridge_layout_digest() {
   fi
 }
 
+split_bridge_layout_matches() {
+  local path=$1 expected=$2
+  [[ ! -L "$path" && "$expected" =~ ^[a-f0-9]{64}$ ]] || return 1
+  if [[ -d "$path" ]]; then tree_digest_matches "$path" "$expected"
+  elif [[ -f "$path" ]]; then [[ $(digest "$path") == "$expected" ]]
+  else return 1
+  fi
+}
+
 # Both moves take place in the installation filesystem. The expected hashes identify
 # each tree if the process stops between the two moves.
 split_bridge_move_layout() {
   local incoming=$1 active=$2 retained=$3 incoming_sha=$4 original_sha=$5
   [[ ! -L "$incoming" && ! -L "$active" && ! -L "$retained" ]] || die 'Unsafe path in the Ops directory switch'
   if [[ ! -e "$retained" ]]; then
-    [[ $(split_bridge_layout_digest "$active") == "$original_sha" &&
-       $(split_bridge_layout_digest "$incoming") == "$incoming_sha" ]] ||
+    split_bridge_layout_matches "$active" "$original_sha" &&
+      split_bridge_layout_matches "$incoming" "$incoming_sha" ||
       die 'The active or staged Ops files changed before the directory switch'
     mv --no-copy -T -- "$active" "$retained"
     sync -f "$(dirname -- "$active")"
   fi
-  [[ $(split_bridge_layout_digest "$retained") == "$original_sha" ]] || die 'The retained bridge files differ'
+  split_bridge_layout_matches "$retained" "$original_sha" || die 'The retained bridge files differ'
   if [[ -e "$incoming" ]]; then
-    [[ ! -e "$active" && $(split_bridge_layout_digest "$incoming") == "$incoming_sha" ]] ||
+    [[ ! -e "$active" ]] && split_bridge_layout_matches "$incoming" "$incoming_sha" ||
       die 'The interrupted Ops directory switch differs'
     mv --no-copy -T -- "$incoming" "$active"
     sync -f "$(dirname -- "$active")"
   fi
-  [[ $(split_bridge_layout_digest "$active") == "$incoming_sha" ]] || die 'The active Ops files differ'
+  split_bridge_layout_matches "$active" "$incoming_sha" || die 'The active Ops files differ'
 }
 
 split_bridge_restore_layout() {
   local original=$1 active=$2 staged=$3 original_sha=$4 staged_sha=$5
   [[ ! -L "$original" && ! -L "$active" && ! -L "$staged" ]] || die 'Unsafe path in the bridge directory recovery'
   if [[ -e "$original" ]]; then
-    [[ $(split_bridge_layout_digest "$original") == "$original_sha" ]] || die 'The retained bridge files differ'
+    split_bridge_layout_matches "$original" "$original_sha" || die 'The retained bridge files differ'
     if [[ -e "$active" ]]; then
-      [[ ! -e "$staged" && $(split_bridge_layout_digest "$active") == "$staged_sha" ]] ||
+      [[ ! -e "$staged" ]] && split_bridge_layout_matches "$active" "$staged_sha" ||
         die 'Ops files changed during promotion; reconcile them before restoring the bridge'
       mv --no-copy -T -- "$active" "$staged"
       sync -f "$(dirname -- "$active")"
     fi
-    [[ $(split_bridge_layout_digest "$staged") == "$staged_sha" ]] || die 'The staged Ops files differ'
+    split_bridge_layout_matches "$staged" "$staged_sha" || die 'The staged Ops files differ'
     mv --no-copy -T -- "$original" "$active"
     sync -f "$(dirname -- "$active")"
   fi
-  [[ $(split_bridge_layout_digest "$active") == "$original_sha" &&
-     $(split_bridge_layout_digest "$staged") == "$staged_sha" ]] || die 'The recovered bridge or staged Ops files differ'
+  split_bridge_layout_matches "$active" "$original_sha" &&
+    split_bridge_layout_matches "$staged" "$staged_sha" || die 'The recovered bridge or staged Ops files differ'
 }
 
 split_bridge_stage_agent_layout() (
@@ -277,7 +286,7 @@ split_bridge_stage_agent_layout() (
         *) field=formatsSHA256;;
       esac
       hash=$(jq -er --arg field "$field" '.[$field]' "$record")
-      [[ $(split_bridge_layout_digest "$pending/$path") == "$hash" ]] || die 'The copied Agent files differ from the staged payload'
+      split_bridge_layout_matches "$pending/$path" "$hash" || die 'The copied Agent files differ from the staged payload'
     done
     sync -f "$pending"
     jq '.split.agentFilesPreparing=true' "$transaction" | atomic_json "$transaction"

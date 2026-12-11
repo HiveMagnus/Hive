@@ -721,11 +721,27 @@ done
 if prepare "$work" > "$temporary/rejected" 2>&1; then fail 'Existing rehearsal workspace was reused'; fi
 if locale -a | grep -iqEx 'en_US\.(utf8|utf-8)'; then
   (
-    export LC_ALL=en_US.UTF-8
-    printf 'fixture uppercase\n' > "$restored/data/hivemem/Z-record"
-    printf 'fixture lowercase\n' > "$restored/data/hivemem/a-record"
-    write_fixture_backup
-    prepare "$temporary/locale-rehearsal" | jq -e '.stage=="prepared"' >/dev/null
+    for root in data config; do
+      for file in Z-record a-record a_b a-b; do
+        printf '%s\n' "$file" > "$restored/$root/hivemem/$file"
+      done
+    done
+    LC_ALL=en_US.UTF-8 write_fixture_backup
+    [[ $(LC_ALL=C.UTF-8 test_tree_digest "$restored/data") != "$(jq -er .dataSHA256 "$backup/receipt.json")" ]] ||
+      fail 'The legacy archive fixture does not distinguish file collation'
+    local_archive=$(sha256sum "$backup/state.tar.gz" "$backup/receipt.json")
+    LC_ALL=C.UTF-8 prepare "$temporary/locale-rehearsal" | jq -e '.stage=="prepared"' >/dev/null
+    [[ "$(sha256sum "$backup/state.tar.gz" "$backup/receipt.json")" == "$local_archive" ]] ||
+      fail 'Cross-locale preparation changed the source evidence'
+    cp "$backup/receipt.json" "$temporary/legacy-receipt.json"
+    printf 'different file contents\n' > "$restored/data/hivemem/Z-record"
+    tar -czf "$backup/state.tar.gz" -C "$restored" data config releases native-profiles compose.json receipt.json installation.json data-formats.json
+    jq --arg sha "$(sha256sum "$backup/state.tar.gz" | cut -d ' ' -f1)" '.sha256=$sha' \
+      "$temporary/legacy-receipt.json" > "$backup/receipt.json"
+    if LC_ALL=C.UTF-8 prepare "$temporary/locale-damaged" > "$temporary/rejected" 2>&1; then
+      fail 'A different backup tree was accepted by legacy collation verification'
+    fi
+    grep -Fq 'Restored trees do not match the backup receipt' "$temporary/rejected"
   )
 fi
 printf x >> "$backup/state.tar.gz"
