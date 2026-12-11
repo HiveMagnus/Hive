@@ -237,7 +237,15 @@ exec 8>"$state/controller.lock"
 flock -n 8 || die 'Another initializer holds this installation'
 atomic_receipt() { local pending; pending=$(mktemp "$state/receipt.XXXXXX"); cat > "$pending"; chmod 600 "$pending"; sync -f "$pending"; mv -T -- "$pending" "$receipt"; sync -f "$state"; }
 if [[ ! -f "$receipt" ]]; then
-  jq -n --arg id "$installation" --arg host "$host" --arg sha "$input_sha" '{schema:1,installation:$id,host:$host,inputsSHA256:$sha,phase:"preparing",files:{}}' | atomic_receipt
+  fresh_release='{}'
+  if [[ "$installation_kind" == agents ]]; then
+    fresh_release=$(jq -ce '{version,manifestSHA256:.digest,controllerSourceSHA256} |
+      select((.version|type)=="string" and all(.manifestSHA256,.controllerSourceSHA256;
+        type=="string" and test("^[a-f0-9]{64}$")))' <<< "$input") ||
+      die 'Fresh Agent initialization needs verified release evidence'
+  fi
+  jq -n --arg id "$installation" --arg host "$host" --arg sha "$input_sha" --argjson release "$fresh_release" \
+    '{schema:1,installation:$id,host:$host,inputsSHA256:$sha,phase:"preparing",files:{}}+$release' | atomic_receipt
 fi
 record_file() {
   local path=$1 sha

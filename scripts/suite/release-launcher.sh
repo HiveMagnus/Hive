@@ -261,7 +261,7 @@ hive_release_launch() {
     option=${arguments[index]}
     case "$option" in
       --help|-h) return 0;;
-      --release|--kind|--config|--manifest|--signature|--trust-key|--archive|--reconciliation|--ops-config|--native-recovery|--sources|--file|--host|--ssh-config|--sudo-password-file|--node-id|--port|--fingerprint|--previous|--approved-by|--approval-ref|--join-token-file|--agent-ca-file)
+      --release|--kind|--config|--manifest|--signature|--trust-key|--archive|--reconciliation|--ops-config|--native-recovery|--agent-adoption|--sources|--file|--host|--ssh-config|--sudo-password-file|--node-id|--port|--fingerprint|--previous|--approved-by|--approval-ref|--join-token-file|--agent-ca-file)
         ((index+1 < ${#arguments[@]})) && [[ -n ${arguments[index+1]} && ${arguments[index+1]} != --* ]] || return 0
         if [[ $option == --release ]]; then
           [[ $release_index == -1 ]] || hive_die 'Pass --release only once'

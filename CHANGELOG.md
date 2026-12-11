@@ -6,6 +6,9 @@ All notable changes to this project are documented in this file. The format is b
 
 ## [Unreleased]
 
+- Support first activation of an approved Agent with independently reviewed recovered product
+  stores, without running fresh product initialization.
+
 ## [4.0.1] - 2026-12-11
 
 - Hive 4.0.1 is the first public Hive 4 release. It has separate signed Ops and Agent server
