@@ -19,7 +19,9 @@ native_backup_guard() { :; }
 native_backup_free_kib() { if [[ -e "$temporary/no-space" ]]; then printf '1\n'; else printf '1000000\n'; fi; }
 native_backup_discover() {
   local present=true; [[ ! -e "$temporary/no-profiles" ]] || present=false
-  jq -nc --arg root "$temporary/agent" --argjson present "$present" '{available:true,present:$present,root:$root,nodeId:"node-one",nodeFqdn:"node-1.example.com"}'
+  jq -nc --arg root "$temporary/agent" --argjson present "$present" --argjson context "$input" '
+    {available:true,present:$present,root:$root,nodeId:"node-one",nodeFqdn:"node-1.example.com"} +
+    ($context.linkedNative|{agentServerId}|with_entries(select(.value!=null)))'
 }
 native_backup_coordinator() {
   local action=$1 meta=$2 session
@@ -31,7 +33,9 @@ native_backup_coordinator() {
     verify|release) [[ -e "$temporary/fence" && $(cat "$temporary/fence") == "$session" ]] || return 1;;
   esac
   [[ "$action" != release ]] || rm "$temporary/fence"
-  jq -nc --arg action "$action" --arg session "$session" '{schema:1,action:$action,session:$session,verified:true,closed:($action!="release"),nodeId:"node-one",nodeFqdn:"node-1.example.com"}'
+  jq -c --arg action "$action" --arg session "$session" '
+    {schema:1,action:$action,session:$session,verified:true,closed:($action!="release"),nodeId,nodeFqdn} +
+    (if .agentServerId then {agentServerId} else {} end)' <<< "$meta"
 }
 native_backup_product() {
   local action=$1 request=$2 root=$3 state destination phase sha manifest session active=false previous history journal_sha
@@ -248,6 +252,27 @@ printf '%s' "$first_session" > "$temporary/fence" # Suite DB restore reinstates 
 native_backup_finish
 [[ ! -e "$temporary/fence" ]] || fail 'Restored exact fence was not released'
 [[ ! -e "$NATIVE_BACKUP_SESSION/restore-source/bundle/files" && -f "$NATIVE_BACKUP_SESSION/restore-source/bundle/manifest.json" ]] || fail 'Restored temporary payload was not compacted with manifest retained'
+
+old_plan=$plan
+plan=$(printf 'e%.0s' {1..64})
+input=$(jq '.linkedNative={agentServerId:"fixture-agents"}' <<< "$input")
+native_backup_begin
+linked_session=$(jq -er .session "$NATIVE_BACKUP_META")
+jq -nc --argjson ack "$ack" '{hosts:{control:{nativeProfiles:$ack}}}' > "$directory/reconciliation.$plan.json"
+touch "$temporary/api-down"
+before=$(grep -c '^product:restore$' "$temporary/calls" || true)
+if restore_in_fresh_context "$directory" > "$temporary/refused" 2>&1; then fail 'Linked restore promoted without fresh Ops fence verification'; fi
+[[ $(grep -c '^product:restore$' "$temporary/calls" || true) == "$before" ]] || fail 'Linked fence refusal occurred after promotion'
+rm "$temporary/api-down"
+restore_in_fresh_context "$directory"
+[[ $(jq -er .fenceSession "$NATIVE_BACKUP_META") == "$linked_session" ]] || fail 'Linked restore changed the live Ops fence to the archived session'
+[[ $(jq -er .archiveSession "$NATIVE_BACKUP_META") == "$first_session" ]] || fail 'Linked restore lost the archive session'
+native_backup_finish
+[[ ! -e "$temporary/fence" ]] || fail 'Linked restore did not release its own fence'
+[[ ! -e "$NATIVE_BACKUP_SESSION/restore-source/bundle/files" && -f "$NATIVE_BACKUP_SESSION/restore-source/bundle/manifest.json" ]] || fail 'Linked restore retained an expendable copy or removed its archive manifest'
+[[ ! -e "$NATIVE_BACKUP_SESSION/cleanup-required.json" ]] || fail 'Linked restore unexpectedly needs cleanup'
+plan=$old_plan; input=$(jq 'del(.linkedNative)' <<< "$input")
+
 archive=foreign; input=$(jq '.operation="backup"' <<< "$input"); native_backup_begin
 printf 'another-session' > "$temporary/fence"
 before=$(grep -c '^product:resume$' "$temporary/calls")

@@ -320,6 +320,10 @@ bash "$TEST_ROOT/hive.sh" admin-access setup 2> "$temporary/error" || { cat "$te
 
 jq -e '.args==["admin-access","setup"]' "$TEST_RESULT" >/dev/null || fail 'The recorded controller did not receive the command unchanged'
 grep -Fq "installation hive runs release 2.1.0; using the controller that installed it ($recorded/hive.sh)" "$temporary/error" || fail 'The hand-off was not explained'
+bash "$TEST_ROOT/hive.sh" restore --ops-config ops.json --archive fixture --prepare-reconciliation 2> "$temporary/error" ||
+  { cat "$temporary/error" >&2; fail 'Linked native restore did not use the recorded controller'; }
+jq -e '.args==["restore","--ops-config","ops.json","--archive","fixture","--prepare-reconciliation"]' "$TEST_RESULT" >/dev/null ||
+  fail 'The recorded controller did not receive the linked native restore options unchanged'
 for command in install plan; do
   bash "$TEST_ROOT/hive.sh" "$command" 2>/dev/null
   [[ $(cat "$TEST_RESULT") == local ]] || fail "$command was handed to the recorded controller"

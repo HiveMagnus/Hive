@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 
 hive_action() {
-  local host=$1 file script=''
+  local host=$1 file script='' linked_native=false
   local HIVE_HOST_LOCAL_SUDO=${HIVE_HOST_LOCAL_SUDO:-false}
   local HIVE_HOST_REMOTE_SUDO=${HIVE_HOST_REMOTE_SUDO:-false}
   # Native discovery and recovery read root-private product state. Use the same
@@ -12,7 +12,12 @@ hive_action() {
     backup|upgrade|rollback|restore|rehearse)
       case "$2" in
         snapshot|native-backup-begin|backup|rehearse|restore-check|restore-preview-check|restore-preview|restore|resume-current|complete|abort|native-backup-recover|restore-recovery-check|restore-recovery-apply|restore-recovery-resume)
-          if [[ $(id -u) != 0 ]] && jq -e --arg host "$host" '.hosts[$host].target=="local" and .components.magnus.host==$host' "$HIVE_CONFIG" >/dev/null; then
+          if [[ -n "${HIVE_LINKED_NATIVE_CONTEXT:-}" ]]; then
+            linked_native=true
+            if jq -e --arg host "$host" '.hosts[$host].target=="local"' "$HIVE_CONFIG" >/dev/null; then
+              if [[ $(id -u) != 0 ]]; then HIVE_HOST_LOCAL_SUDO=true; fi
+            else HIVE_HOST_REMOTE_SUDO=true; fi
+          elif [[ $(id -u) != 0 ]] && jq -e --arg host "$host" '.hosts[$host].target=="local" and .components.magnus.host==$host' "$HIVE_CONFIG" >/dev/null; then
             HIVE_HOST_LOCAL_SUDO=true
           fi
           ;;
@@ -30,7 +35,9 @@ hive_action() {
   # The host script travels as one command-line argument, which the kernel bounds at 128 KiB.
   # The online backup ships only the definitions it runs, compressed; it is the same code.
   if [[ "$2" == snapshot || ${#script} -gt 100000 ]]; then script="eval \"\$(printf '%s' '$(printf '%s' "$script" | gzip -9n | base64 -w0)' | base64 -d | gunzip)\""; fi
-  HIVE_HOST_ACTION=$2 hive_host "$host" "$script"
+  if [[ "$linked_native" == true ]]; then
+    HIVE_HOST_ACTION=$2 hive_linked_native_host "$host" "$script"
+  else HIVE_HOST_ACTION=$2 hive_host "$host" "$script"; fi
 }
 
 # The pre-change archive the open transaction of this plan already took (on the first host), if any.

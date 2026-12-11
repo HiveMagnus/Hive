@@ -11,6 +11,9 @@ plan=$(jq -er .plan <<< "$input")
 version=$(jq -er .version <<< "$input")
 archive=$(jq -r '.archive // empty' <<< "$input")
 die() { printf 'Hive host: %s\n' "$*" >&2; exit 1; }
+if jq -e '.linkedNative!=null' <<< "$input" >/dev/null; then
+  exec {native_fence_read}<&0 {native_fence_write}>&1
+fi
 # As root on an installation an ordinary account owns, leave what this action wrote to it.
 trap 'if declare -F restore_installation_owner >/dev/null; then restore_installation_owner; fi' EXIT
 digest() { sha256sum -- "$1" | cut -d ' ' -f1; }

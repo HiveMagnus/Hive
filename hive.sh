@@ -13,6 +13,7 @@ hive_release_launch "$@"
 hive_setup_continue
 source "$HIVE_ROOT/scripts/suite/guided-v4.sh"
 source "$HIVE_ROOT/scripts/suite/lifecycle.sh"
+source "$HIVE_ROOT/scripts/suite/linked-native-backup.sh"
 source "$HIVE_ROOT/scripts/suite/adapters.sh"
 source "$HIVE_ROOT/scripts/suite/skills-integration.sh"
 source "$HIVE_ROOT/scripts/suite/skills-executor.sh"

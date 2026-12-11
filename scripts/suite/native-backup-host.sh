@@ -88,17 +88,27 @@ native_backup_refusal_clause() {
   printf ' (the Magnus agent refused: %s)' "$reason"
 }
 native_backup_binding() {
-  local root=$1 console_name fqdn port url identity
-  jq -e '.placements.magnus!=null and .console!=null' <<< "$input" >/dev/null || native_backup_error 'Owned profiles need their local suite Magnus coordinator' || return 1
-  console_name=$(jq -er '.origin|capture("^https://(?<host>[A-Za-z0-9.-]+)(:[0-9]+)?$").host' <<< "$input") || return 1
+  local root=$1 console_name fqdn port url identity expected linked=''
   fqdn=$(native_backup_env "$root/.env" HOST_FQDN)
   [[ "$fqdn" =~ ^[A-Za-z0-9][A-Za-z0-9.-]{0,252}$ ]] || return 1
-  port=$(jq -er '[.console.nativeListeners[]?|select(.component=="magnus")|.port]|select(length==1)|.[0]' <<< "$input") || return 1
+  if jq -e '.kind=="agents" and .linkedNative!=null' <<< "$input" >/dev/null; then
+    expected=$(jq -er .linkedNative.controlURL <<< "$input") || return 1
+    linked=$(jq -er .linkedNative.agentServerId <<< "$input") || return 1
+    [[ "${fqdn,,}" == "$(jq -er .linkedNative.nodeFqdn <<< "$input")" ]] ||
+      native_backup_error 'Native node does not match the linked Agent console' || return 1
+    fqdn=${fqdn,,}
+  else
+    jq -e '.placements.magnus!=null and .console!=null' <<< "$input" >/dev/null || native_backup_error 'Owned profiles need their local suite Magnus coordinator' || return 1
+    console_name=$(jq -er '.origin|capture("^https://(?<host>[A-Za-z0-9.-]+)(:[0-9]+)?$").host' <<< "$input") || return 1
+    port=$(jq -er '[.console.nativeListeners[]?|select(.component=="magnus")|.port]|select(length==1)|.[0]' <<< "$input") || return 1
+    expected="https://$console_name:$port"
+  fi
   url=$(native_backup_env "$root/.env" CONTROL_API_URL)
-  [[ "${url%/}" == "https://$console_name:$port" ]] || native_backup_error 'Native node belongs to another Magnus endpoint' || return 1
+  [[ "${url%/}" == "$expected" ]] || native_backup_error 'Native node belongs to another Magnus endpoint' || return 1
   identity=$(native_backup_cli "$root" identity show --json) || return 1
   jq -e '.state=="bound" and (.nodeId|type=="string" and test("^[A-Za-z0-9_-]{1,128}$"))' <<< "$identity" >/dev/null || return 1
-  jq -nc --arg node "$(jq -er .nodeId <<< "$identity")" --arg fqdn "$fqdn" '{nodeId:$node,nodeFqdn:$fqdn}'
+  jq -nc --arg node "$(jq -er .nodeId <<< "$identity")" --arg fqdn "$fqdn" --arg linked "$linked" '
+    {nodeId:$node,nodeFqdn:$fqdn} + (if $linked!="" then {agentServerId:$linked} else {} end)'
 }
 # Discover only the installer-owned local native account and the node already bound to this
 # suite's canonical Magnus listener. Never enumerate unrelated homes or remote fleet nodes.
@@ -108,7 +118,16 @@ native_backup_binding() {
 # installer-owned root that fails its checks, or a native-snapshot CLI that fails, still fails.
 native_backup_discover() {
   local required=${1:-false} root reported load owner uid home profile_root install_root present=false binding marker file path agent_version capability=0
-  if ! jq -e '.placements.magnus!=null' <<< "$input" >/dev/null 2>&1; then
+  if jq -e '.kind=="agents" and .linkedNative==null' <<< "$input" >/dev/null; then
+    if [[ "$required" == true ]] || {
+      jq -e '.operation=="restore"' <<< "$input" >/dev/null &&
+        [[ -e /opt/magnus-agent.native-owner.json || -L /opt/magnus-agent.native-owner.json ]];
+    }; then
+      native_backup_error 'Linked native profile recovery needs --ops-config for the owning Ops installation'; return 1
+    fi
+    printf '{"available":false,"present":false,"included":false,"reason":"linked-ops-config-required"}\n'; return
+  fi
+  if ! jq -e '.placements.magnus!=null or (.kind=="agents" and .linkedNative!=null)' <<< "$input" >/dev/null 2>&1; then
     [[ "$required" != true ]] || native_backup_error 'This archive holds native profiles, but this host runs no Magnus component of the installation' || return 1
     printf '{"available":false,"present":false,"included":false,"reason":"no-magnus-component"}\n'; return
   fi
@@ -142,6 +161,10 @@ native_backup_discover() {
   [[ "$owner" =~ ^[a-z_][a-z0-9_-]{0,31}$ ]] || return 1
   uid=$(id -u "$owner") || return 1; home=$(getent passwd "$owner" | cut -d: -f6)
   jq -e --arg owner "$owner" --argjson uid "$uid" '.schema==1 and .phase=="complete" and .username==$owner and .uid==$uid and .uid>0' "$marker" >/dev/null || native_backup_error "Native ownership record $marker differs from the installed account" || return 1
+  if jq -e '.kind=="agents"' <<< "$input" >/dev/null; then
+    jq -e --arg installation "$installation" '.installation==$installation' "$marker" >/dev/null ||
+      native_backup_error 'The native account belongs to another installation' || return 1
+  fi
   native_backup_plain_path "$home" && [[ -d "$home" ]] || return 1
   profile_root=$(native_backup_env "$root/.env" ARDENT_HOME); profile_root=${profile_root:-$home/.ardent}
   install_root=$(native_backup_env "$root/.env" ARDENT_INSTALL_DIR); install_root=${install_root:-$home/.local/share/ardent}
@@ -183,6 +206,7 @@ native_backup_coverage() {
 # Say plainly when native profiles are left out, so an operator never assumes they are covered.
 native_backup_notice() {
   case $(jq -r '.reason // ""' <<< "$1") in
+    linked-ops-config-required) printf 'Hive native backup: use --ops-config for a backup that includes the linked native profiles. This archive covers the suite stores.\n' >&2;;
     no-magnus-component) printf 'Hive native backup: native profiles not included: this host runs no Magnus component of the installation. Agents installed outside the Hive installer are not part of Hive backups.\n' >&2;;
     no-native-snapshot) printf 'Hive native backup: native profiles not included: the installed Magnus agent %s has no native-snapshot; upgrade Magnus to include agent profiles in backups.\n' "$(jq -r .agentVersion <<< "$1")" >&2;;
     agent-removed) printf 'Hive native backup: native profiles not included: the Magnus agent at %s was removed; its ownership record %s.native-owner.json remains for the %s account. Install the agent again (magnus-agent install) to include its profiles, or remove what is left (deployment/README.md#uninstalling).\n' "$(jq -r .root <<< "$1")" "$(jq -r .root <<< "$1")" "$(jq -r '.owner // "native"' <<< "$1")" >&2;;
@@ -225,19 +249,35 @@ native_backup_space_kib() {
 }
 native_backup_free_kib() { df -Pk -- "$1" | awk 'NR==2 {print $4}'; }
 native_backup_coordinator() {
-  local action=$1 meta=$2 code request result
-  code=$(jq -er .nativeBackupTool <<< "$input" | base64 -d) || return 1
-  request=$(jq -c --arg action "$action" '{action:$action,nodeId,nodeFqdn,session:(.fenceSession // .session)}' <<< "$meta") || return 1
-  result=$(printf '%s\n' "$request" | docker compose -f "$directory/compose.json" exec -T magnus node --input-type=module -e "$code" -- --hive-native-backup) || return 1
-  jq -e --argjson request "$request" --arg action "$action" '.schema==1 and .verified==true and .nodeId==$request.nodeId and .nodeFqdn==$request.nodeFqdn and .session==$request.session and .action==$action and .closed==($action!="release")' <<< "$result" >/dev/null || return 1
+  local action=$1 meta=$2 code request result nonce
+  request=$(jq -c --arg action "$action" '
+    {action:$action,nodeId,nodeFqdn,session:(.fenceSession // .session)} +
+    (if .agentServerId then {agentServerId} else {} end)' <<< "$meta") || return 1
+  if jq -e '.agentServerId!=null' <<< "$meta" >/dev/null; then
+    nonce=$(jq -er '.linkedNative.nonce|select(test("^[a-f0-9]{32}$"))' <<< "$input") || return 1
+    printf 'HIVE_NATIVE_FENCE_%s %s\n' "$nonce" "$request" >&"$native_fence_write" || return 1
+    IFS= read -r result <&"$native_fence_read" || return 1
+  else
+    code=$(jq -er .nativeBackupTool <<< "$input" | base64 -d) || return 1
+    result=$(printf '%s\n' "$request" | docker compose -f "$directory/compose.json" exec -T magnus node --input-type=module -e "$code" -- --hive-native-backup) || return 1
+  fi
+  jq -e --argjson request "$request" --arg action "$action" '
+    .schema==1 and .verified==true and .nodeId==$request.nodeId and .nodeFqdn==$request.nodeFqdn and
+    .agentServerId==$request.agentServerId and .session==$request.session and .action==$action and .closed==($action!="release")
+  ' <<< "$result" >/dev/null || return 1
   printf '%s\n' "$result"
 }
 native_backup_load() {
+  local linked_server
   native_backup_context || return 1
+  linked_server=$(jq -r '.linkedNative.agentServerId // ""' <<< "$input") || return 1
   [[ -f "$NATIVE_BACKUP_META" && ! -L "$NATIVE_BACKUP_META" && $(stat -c %u "$NATIVE_BACKUP_META") == "$(id -u)" && $(stat -c %a "$NATIVE_BACKUP_META") == 600 ]] || return 1
-  jq -e --arg installation "$installation" --arg host "$host" --arg plan "$plan" --arg operation "$NATIVE_BACKUP_OPERATION" --arg archive "${archive:-}" '
+  jq -e --arg installation "$installation" --arg host "$host" --arg plan "$plan" --arg operation "$NATIVE_BACKUP_OPERATION" --arg archive "${archive:-}" \
+    --arg linked "$linked_server" '
     .schema==1 and .installation==$installation and .host==$host and .plan==$plan and .operation==$operation and .archive==$archive and
+    (.agentServerId // "")==$linked and
     (.session|test("^[a-f0-9-]{36}$")) and (.fenceSession|test("^[a-f0-9-]{36}$")) and
+    (.archiveSession==null or (.archiveSession|test("^[a-f0-9-]{36}$"))) and
     (.nodeId|test("^[A-Za-z0-9_-]{1,128}$")) and (.nodeFqdn|test("^[A-Za-z0-9.-]+$"))' "$NATIVE_BACKUP_META" >/dev/null || return 1
   cat -- "$NATIVE_BACKUP_META"
 }
@@ -306,7 +346,8 @@ native_backup_begin() {
   session=$(cat /proc/sys/kernel/random/uuid)
   summary=$(jq -c '{targetSha256,inventorySha256}' <<< "$inventory") || return 1
   meta=$(jq -nc --arg installation "$installation" --arg host "$host" --arg plan "$plan" --arg operation "$NATIVE_BACKUP_OPERATION" --arg archive "${archive:-}" --arg session "$session" --argjson found "$found" --argjson inventory "$summary" \
-    '{schema:1,installation:$installation,host:$host,plan:$plan,operation:$operation,archive:$archive,session:$session,fenceSession:$session,nodeId:$found.nodeId,nodeFqdn:$found.nodeFqdn,root:$found.root,targetSha256:$inventory.targetSha256,inventorySHA256:$inventory.inventorySha256,phase:"created"}')
+    '{schema:1,installation:$installation,host:$host,plan:$plan,operation:$operation,archive:$archive,session:$session,fenceSession:$session,nodeId:$found.nodeId,nodeFqdn:$found.nodeFqdn,root:$found.root,targetSha256:$inventory.targetSha256,inventorySHA256:$inventory.inventorySha256,phase:"created"} +
+      ($found|{agentServerId}|with_entries(select(.value!=null)))')
   native_backup_write "$NATIVE_BACKUP_META" "$meta" || return 1
   native_backup_coordinator reserve "$meta" > "$NATIVE_BACKUP_SESSION/reserve.json" || native_backup_error "Native admission remains held; inspect $NATIVE_BACKUP_SESSION" || return 1
   meta=$(jq '.phase="reserved"' <<< "$meta"); native_backup_write "$NATIVE_BACKUP_META" "$meta" || return 1
@@ -395,6 +436,12 @@ native_backup_restore() {
   # The suite API is deliberately stopped after restore preparation. Its exact
   # durable fence record and product reservation, not a new API call, own this phase.
   native_backup_stopped_inventory "$meta" >/dev/null || return 1
+  # Linked recovery leaves Ops running, including across write-reconciliation
+  # prompts. Recheck that live authority before replacing any native files.
+  if jq -e '.agentServerId!=null' <<< "$meta" >/dev/null; then
+    native_backup_coordinator verify "$meta" > "$NATIVE_BACKUP_SESSION/restore-fence.json" ||
+      native_backup_error 'The linked Ops restore fence is not proven' || return 1
+  fi
   restore_source="$NATIVE_BACKUP_SESSION/restore-source"
   [[ ! -e "$restore_source" && ! -L "$restore_source" ]] || native_backup_error 'A prior native restore source needs inspection' || return 1
   native_backup_private_dir "$restore_source" && cp -a -- "$source/bundle" "$restore_source/bundle" || return 1
@@ -403,7 +450,11 @@ native_backup_restore() {
   result=$(native_backup_product restore "$(jq -nc --arg state "$NATIVE_BACKUP_SESSION/state" --arg source "$restore_source/bundle" --arg expected "$expected" '{state:$state,source:$source,expectedCurrent:$expected}')" "$(jq -er .root <<< "$meta")") || return 1
   jq -e --arg sha "$(jq -er .manifestSHA256 <<< "$verified")" '.restored==true and .manifestSHA256==$sha' <<< "$result" >/dev/null || return 1
   archived=$(jq -er .session <<< "$verified")
-  meta=$(jq --arg archived "$archived" --arg sha "$(jq -er .manifestSHA256 <<< "$verified")" '.phase="restored"|.fenceSession=$archived|.manifestSHA256=$sha' <<< "$meta")
+  # Only a local Magnus is restored with the suite data. The remote Ops database
+  # keeps the fence it reserved for this restore, rather than the archived one.
+  meta=$(jq --arg archived "$archived" --arg sha "$(jq -er .manifestSHA256 <<< "$verified")" '
+    .phase="restored" | .archiveSession=$archived |
+    .fenceSession=(if .agentServerId then .session else $archived end) | .manifestSHA256=$sha' <<< "$meta")
   native_backup_write "$NATIVE_BACKUP_META" "$meta"
 }
 native_backup_reconciliation() {
@@ -432,7 +483,7 @@ native_backup_compact() {
     native_backup_plain_path "$path" && [[ -d "$path" && $(stat -c %u "$path") == "$(id -u)" && $(stat -c %a "$path") == 700 ]] || return 1
   fi
   jq -e --argjson meta "$meta" '.session==$meta.session and .targetSha256==$meta.targetSha256 and .phase=="resumed"' "$journal" >/dev/null || return 1
-  jq -e --argjson meta "$meta" '.schema==1 and .verified==true and .action=="release" and .closed==false and .session==$meta.fenceSession and .nodeId==$meta.nodeId and .nodeFqdn==$meta.nodeFqdn' "$release" >/dev/null || return 1
+  jq -e --argjson meta "$meta" '.schema==1 and .verified==true and .action=="release" and .closed==false and .session==$meta.fenceSession and .nodeId==$meta.nodeId and .nodeFqdn==$meta.nodeFqdn and .agentServerId==$meta.agentServerId' "$release" >/dev/null || return 1
   # Validate both inert storage copies before deleting either. Product promotion
   # checkpoints and all journals/receipts are outside these exact payload paths.
   for label in bundle restore-source/bundle; do
@@ -442,7 +493,10 @@ native_backup_compact() {
     manifest="$path/manifest.json"
     [[ -f "$manifest" && ! -L "$manifest" && $(stat -c %h "$manifest") == 1 ]] || return 1
     [[ $(sha256sum -- "$manifest" | cut -d ' ' -f1) == "$(jq -er .manifestSHA256 <<< "$meta")" ]] || return 1
-    jq -e --argjson meta "$meta" '.session==$meta.fenceSession and .targetSha256==$meta.targetSha256' "$manifest" >/dev/null || return 1
+    jq -e --arg label "$label" --argjson meta "$meta" '
+      .session==(if $label=="restore-source/bundle" then ($meta.archiveSession // $meta.fenceSession) else $meta.session end) and
+      .targetSha256==$meta.targetSha256
+    ' "$manifest" >/dev/null || return 1
     [[ -z $(find "$path" \( \( ! -type f ! -type d \) -o \( -type f -links +1 \) \) -print -quit) ]] || return 1
     if [[ -e "$path/files" ]]; then
       [[ -d "$path/files" ]] || return 1

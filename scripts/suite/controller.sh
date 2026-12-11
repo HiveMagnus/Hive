@@ -150,7 +150,7 @@ hive_cleanup() {
 # Keep this a literal printf list: the launcher parses it without executing downloaded code.
 hive_runtime_files() {
   printf '%s\n' LICENSE hive.sh deployment/Caddyfile deployment/Caddyfile.agents-identity deployment/Caddyfile.ops-access \
-    scripts/suite/controller.sh scripts/suite/host-request.jq scripts/suite/entry-point.sh scripts/suite/hive-entry.sh scripts/suite/release-launcher.sh scripts/suite/lifecycle.sh scripts/suite/host-runtime.sh scripts/suite/firewall-host.sh \
+    scripts/suite/controller.sh scripts/suite/host-request.jq scripts/suite/entry-point.sh scripts/suite/hive-entry.sh scripts/suite/release-launcher.sh scripts/suite/lifecycle.sh scripts/suite/linked-native-backup.sh scripts/suite/linked-native-fence-host.sh scripts/suite/host-runtime.sh scripts/suite/firewall-host.sh \
     scripts/suite/guided-setup.sh scripts/suite/guided-v4.sh scripts/suite/console-certificate-service.sh scripts/install-prerequisites.sh scripts/console-certificate.sh scripts/prepare-terminal.sh \
     scripts/suite/skills-integration.sh scripts/suite/skills-integration-host.sh scripts/suite/skills-preparation-host.sh scripts/suite/skills-executor.sh scripts/suite/skills-executor-host.sh \
     scripts/suite/adapters.sh scripts/suite/native-initialization-host.sh scripts/suite/adapters-host.sh scripts/suite/inference-registration.sh \
@@ -263,7 +263,7 @@ Usage: hive.sh [init|plan|install|join|leave|link|status|doctor|logs|support-bun
   --kind KIND            fresh Hive 4 install: choose ops or agents
   --agent-ca-file PATH    join only: the Agent server's public CA file on its host
   --operator-token-file FILE  agent-servers: recent Ops access token in a private file or - for stdin
-  --ops-config FILE      migrate-split: proposed configuration for the retained Ops server
+  --ops-config FILE      Ops configuration for a split or linked native backup lifecycle
   --agents-config FILE   migrate-split: proposed configuration for the Agent server
   --backup-directory DIR  migrate-split prepare-rehearsal: protected local backup directory
   --workspace DIR        migrate-split: private local directory for restored copies
@@ -1018,6 +1018,12 @@ hive_manifest() {
       # verified target pair still pins this controller before any state is staged.
       [[ -z "$installation_kind" && "$HIVE_OPERATION" == migrate-split ]] || hive_die 'Historical validation is restricted to the suite 3 split source'
       HIVE_CONTROLLER_DIGEST=$(jq -er '.controllerSHA256|select(test("^[a-f0-9]{64}$"))' "$HIVE_MANIFEST")
+    elif [[ "$historical" == linked-ops-backup ]]; then
+      # This validates the running Ops release selected by the other installation.
+      # The host action checks its receipt without activating an Ops deployment.
+      [[ "$installation_kind" == ops && "$HIVE_OPERATION" =~ ^(backup|restore|rehearse)$ ]] ||
+        hive_die 'Linked native backup requires a signed Ops peer'
+      HIVE_CONTROLLER_DIGEST=$(jq -er '.controllerSHA256|select(test("^[a-f0-9]{64}$"))' "$HIVE_MANIFEST")
     else
       [[ $(jq -er .controllerSHA256 "$HIVE_MANIFEST") == "$HIVE_CONTROLLER_DIGEST" ]] || hive_die 'Signed release requires different controller source; use its original verified installer bundle'
     fi
@@ -1125,6 +1131,9 @@ hive_host() {
     --argjson uninstall "${HIVE_UNINSTALL_INPUT:-null}" \
     --arg abortStep "${HIVE_ABORT_STEP:-}" \
     --rawfile nativeBackupTool <(printf '%s' "${HIVE_NATIVE_BACKUP_TOOL:-}") \
+    --argjson linkedNative "${HIVE_LINKED_NATIVE_FRAME:-null}" \
+    --argjson nativeFence "${HIVE_LINKED_NATIVE_FENCE:-null}" \
+    --arg nativeFenceImage "${HIVE_LINKED_NATIVE_FENCE_IMAGE:-}" \
     --argjson nativeRecovery "${HIVE_NATIVE_RECOVERY_INPUT:-null}" \
     --arg recoveryConfig "${HIVE_NATIVE_RECOVERY_CONFIGURATION_SHA:-}" \
     --arg recoverySemantic "${HIVE_NATIVE_RECOVERY_MANIFEST_SEMANTIC_SHA:-}" \
@@ -1151,26 +1160,38 @@ source <(printf "%s\n" "$hive_program")'
   encoded=$(printf '%s' "$script" | base64 -w0)
   # HIVE_HOST_STDIN_FILE: bytes the host program reads after its JSON input, such as an archive.
   hive_host_frame() { printf '%s\n%s\n' "$encoded" "$payload"; [[ -z "${HIVE_HOST_STDIN_FILE:-}" ]] || cat -- "$HIVE_HOST_STDIN_FILE"; }
+  hive_host_sudo_frame() { hive_sudo_password "$sudo_file" && hive_host_frame; }
+  hive_host_dispatch() {
+    local frame=$1; shift
+    if [[ "${HIVE_LINKED_NATIVE_FRAME:-null}" == null ]]; then
+      "$frame" | "$@"
+    else
+      # A linked backup may request an Ops fence after reading the JSON input. A
+      # process substitution lets the transport exit even while the feeder is
+      # waiting for the controller's next response.
+      "$@" < <("$frame" && cat)
+    fi
+  }
   if [[ "$target" == local && "${HIVE_HOST_LOCAL_SUDO:-false}" == true ]]; then
     # Root on this host, as the sudo password prompt allows; the payload follows on stdin.
     if [[ -n "$sudo_file" ]]; then
-      { hive_sudo_password "$sudo_file"; hive_host_frame; } | sudo -k -S -p '' bash -c "$launcher"
+      hive_host_dispatch hive_host_sudo_frame sudo -k -S -p '' bash -c "$launcher"
     else
       sudo -v || hive_die 'This step needs root through sudo; use --sudo-password-file for unattended agent commands'
-      hive_host_frame | sudo -n bash -c "$launcher"
+      hive_host_dispatch hive_host_frame sudo -n bash -c "$launcher"
     fi
   elif [[ "$target" == local ]]; then
     hive_local_docker_group
-    hive_host_frame | bash -c "$launcher"
+    hive_host_dispatch hive_host_frame bash -c "$launcher"
   else
     # The remote command is fixed; the program and JSON travel only on stdin.
     if [[ -n "$sudo_file" ]]; then
       # sudo reads exactly its password line from standard input; the payload follows it.
-      { hive_sudo_password "$sudo_file"; hive_host_frame; } | ssh "${ssh_options[@]}" -- "$target" "sudo -k -S -p '' bash -c '$launcher'"
+      hive_host_dispatch hive_host_sudo_frame ssh "${ssh_options[@]}" -- "$target" "sudo -k -S -p '' bash -c '$launcher'"
     elif [[ "${HIVE_HOST_REMOTE_SUDO:-false}" == true ]]; then
-      hive_host_frame | ssh "${ssh_options[@]}" -- "$target" "sudo -n bash -c '$launcher'"
+      hive_host_dispatch hive_host_frame ssh "${ssh_options[@]}" -- "$target" "sudo -n bash -c '$launcher'"
     else
-      hive_host_frame | ssh "${ssh_options[@]}" -- "$target" "bash -c '$launcher'"
+      hive_host_dispatch hive_host_frame ssh "${ssh_options[@]}" -- "$target" "bash -c '$launcher'"
     fi
   fi
 }
@@ -1426,6 +1447,7 @@ hive_main() {
   HIVE_ARDENT_PROFILE=assistant HIVE_ARDENT_MODEL_URL='' HIVE_ARDENT_MODEL='' HIVE_ARDENT_RETRY_INSTALL=false HIVE_SKILLS_EXECUTOR_REGISTRY='' HIVE_SKILLS_EXECUTOR_TARGET=''
   HIVE_RETENTION_KEEP='' HIVE_RETENTION_KEEP_DAYS='' HIVE_RETENTION_KEEP_FULL='' HIVE_RETENTION_APPLY=false HIVE_RETENTION_AT='' HIVE_RETENTION_CONTROLLER='' HIVE_RETENTION_TRIGGER='' HIVE_OPERATOR_CONFIG=''
   HIVE_ARCHIVE='' HIVE_RECONCILIATION='' HIVE_NATIVE_RECOVERY_FILE='' HIVE_NATIVE_RECOVERY_INPUT=null HIVE_NATIVE_RECOVERY_CONFIGURATION_SHA='' HIVE_NATIVE_RECOVERY_MANIFEST_SEMANTIC_SHA='' HIVE_NATIVE_BACKUP_TOOL='' HIVE_ALLOW_MIGRATIONS=false HIVE_RELAX_AUTH_LIMITS=false HIVE_BACKUP_STOPPED=false HIVE_PREPARE_RECONCILIATION=false
+  HIVE_LINKED_NATIVE_OPS_CONFIG='' HIVE_LINKED_NATIVE_CONTEXT='' HIVE_LINKED_NATIVE_FRAME=null HIVE_LINKED_NATIVE_FENCE=null
   HIVE_CONFIG='' HIVE_VERSION='' HIVE_MANIFEST='' HIVE_SIGNATURE='' HIVE_TRUST_KEY='' HIVE_CINDERTRACE_SOURCES='' HIVE_CINDERTRACE_RUN=false HIVE_AGENT_TARGET='' HIVE_AGENT_SSH_CONFIG='' HIVE_AGENT_SUDO_FILE='' HIVE_AGENT_INSTALL_NODE=false HIVE_AGENT_TRUST=false
   HIVE_CONTROLLER_DIGEST='' HIVE_CONTROLLER_ARCHIVE_DIGEST=''
   HIVE_RELEASE_SUMMARY='' HIVE_REGISTRY_FILE='' HIVE_REGISTRY_ORIGINAL_CONFIG='' HIVE_REGISTRY_TEMPORARY='' HIVE_OPERATION='' HIVE_CHECKLIST=''
@@ -1501,6 +1523,10 @@ hive_main() {
         (($#>=2)) && [[ -n $2 && $2 != --* ]] || hive_die "Missing value: $1"
         HIVE_OPS_OPERATOR_TOKEN_FILE=$2; shift 2;;
       --ops-config|--agents-config|--backup-directory|--workspace)
+        if [[ "$1" == --ops-config && "$command" =~ ^(backup|restore|rehearse)$ ]]; then
+          (($#>=2)) && [[ -n $2 && $2 != --* ]] || hive_die "Missing value: $1"
+          HIVE_LINKED_NATIVE_OPS_CONFIG=$2; shift 2; continue
+        fi
         [[ "$command" == migrate-split ]] || hive_die "$1 applies only to migrate-split"
         (($#>=2)) && [[ -n $2 && $2 != --* ]] || hive_die "Missing value: $1"
         case $1 in
@@ -1705,6 +1731,7 @@ hive_main() {
     uninstall) HIVE_CONFIRMED=$confirmed HIVE_UNINSTALL_INTERACTIVE=$interactive hive_uninstall; return;;
   esac
   hive_need openssl; hive_need sha256sum; hive_manifest
+  if [[ -n "${HIVE_LINKED_NATIVE_OPS_CONFIG:-}" ]]; then hive_linked_native_prepare; fi
   # Before the plan is confirmed and before anything changes: a Magnus 2.x that the pinned Magnus 3
   # would refuse to start on stops the upgrade here, and a Magnus or an environment that the pinned
   # Magnus 4 cannot start from (its upgrade contract) stops an upgrade or a rollback into it.

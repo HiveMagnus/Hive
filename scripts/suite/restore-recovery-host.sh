@@ -146,7 +146,10 @@ restore_recovery_resume() {
   meta=$(native_backup_load) || return 1; journal="$NATIVE_BACKUP_SESSION/state/journal.json"
   restore_recovery_file "$NATIVE_BACKUP_META" && restore_recovery_file "$journal" || return 1
   archive_session=$(tar -xOzf "$backup/state.tar.gz" native-profiles/coordinator.json | jq -er .session) || return 1
-  jq -e --arg session "$(jq -er .session <<< "$receipt")" --arg archived "$archive_session" '.phase=="restored" and .session==$session and .fenceSession==$archived' <<< "$meta" >/dev/null || return 1
+  jq -e --arg session "$(jq -er .session <<< "$receipt")" --arg archived "$archive_session" '
+    .phase=="restored" and .session==$session and
+    (if .agentServerId then .fenceSession==$session and .archiveSession==$archived else .fenceSession==$archived end)
+  ' <<< "$meta" >/dev/null || return 1
   tar -xOzf "$backup/state.tar.gz" native-profiles/coordinator.json | jq -e --argjson meta "$meta" '.nodeId==$meta.nodeId and .nodeFqdn==$meta.nodeFqdn and .manifestSHA256==$meta.manifestSHA256' >/dev/null || return 1
   jq -e --argjson meta "$meta" '.phase=="restored" and .session==$meta.session and .targetSha256==$meta.targetSha256 and .manifestSHA256==$meta.manifestSHA256 and (.restoredInventorySha256|test("^[a-f0-9]{64}$")) and (.promotions|length)>0 and all(.promotions[];.phase=="promoted")' "$journal" >/dev/null || return 1
   current=$(restore_recovery_native_stopped "$meta") || return 1
