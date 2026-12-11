@@ -2,14 +2,28 @@
 
 Read the bridge version from the matching signed Ops and Agents manifests. The Ops
 configuration retains the original installation ID, origin and directory. The proposed Agent
-server has its own ID, origin and non-overlapping directory. Review ownership for every source
+server has its own ID, hostname and non-overlapping directory. Review ownership for every source
 component before preparing any data.
 
 ```sh
 ./hive.sh migrate-split plan --config bridge.json --ops-config ops.json --agents-config agents.json
 ```
 
-Use a protected local copy of the verified backup and a new private workspace outside either
+Before stopping the existing services for the co-located split, run the host preflight. Use the
+same controller transport in all three configurations. Put the new Agent console certificate
+and key outside the Agent directory and reference them in `bootstrap`. Set `ops.caFile` to the
+public Ops trust anchor and choose an empty installation directory. The preflight checks the
+running bridge's signed release and service set, verifies the retained Ops listener configuration,
+and checks certificates, disk space and Agent listener availability over that transport.
+The host checks are read-only. When the split requires an approved storage transition, use
+`--allow-migrations` during preflight, preparation and rehearsal so their plan digests match.
+
+```sh
+./hive.sh migrate-split preflight --config bridge.json --ops-config ops.json --agents-config agents.json \
+  --allow-migrations
+```
+
+Use a protected local copy of the verified stopped backup and a new private workspace outside either
 installation. The backup directory contains the receipt and archive from the same backup. For a separately
 signed lab candidate, pass the original bridge files with `--manifest`, `--signature` and
 `--trust-key`. The two targets use the publisher key in the lab controller bundle. The
@@ -20,12 +34,12 @@ sort order.
 
 ```sh
 ./hive.sh migrate-split prepare-rehearsal --config bridge.json --ops-config ops.json \
-  --agents-config agents.json --backup-directory /srv/hive-lab/backup --workspace /srv/hive-lab/rehearsal
+  --agents-config agents.json --backup-directory /srv/hive-lab/backup --workspace /srv/hive-lab/rehearsal \
+  --allow-migrations
 ```
 
 Use the prepared workspace to rehearse the signed storage migrations and verify startup on a
 disposable Docker host. Load the images pinned in both manifests before disconnecting the host.
-Pass `--allow-migrations` during preparation and rehearsal for an approved storage transition.
 This stage exercises Oathweave, Registry, Emberpath, HiveMem and HiveSkills when the bridge
 archive includes them. The launcher uses private Compose networks and stops the stores when
 the checks finish.
@@ -51,7 +65,7 @@ passkey public keys. Its output contains counts and release evidence only.
 
 ```sh
 ./hive.sh migrate-split verify-identity --config bridge.json --ops-config ops.json \
-  --agents-config agents.json --workspace /srv/hive-lab/rehearsal
+  --agents-config agents.json --workspace /srv/hive-lab/rehearsal --allow-migrations
 ```
 
 Use browser sign-in with the existing Ops origin to verify credential usability. Keep the original

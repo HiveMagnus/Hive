@@ -96,6 +96,87 @@ jq '.hosts.control.directory="/opt/fixture-ops/copy" | .console.runtimeFile="/op
 reject_plan "$temporary/ops.json" "$temporary/overlap.json" 'non-overlapping installation directory'
 jq '.ops.installation="wrong-ops"' "$temporary/agents.json" > "$temporary/other-ops.json"
 reject_plan "$temporary/ops.json" "$temporary/other-ops.json" 'an Ops link to the retained installation'
+jq '.origin="https://OPS.example.com:9443"' "$temporary/agents.json" > "$temporary/shared-hostname.json"
+reject_plan "$temporary/ops.json" "$temporary/shared-hostname.json" 'must use distinct hostnames'
+
+live="$temporary/live-bridge"
+destination="$temporary/agent-target"
+mkdir -p "$live/config/ingress" "$temporary/preflight-bin"
+for entry in "bridge:$live" "ops:$live" "agents:$destination"; do
+  kind=${entry%%:*} path=${entry#*:}
+  jq --arg path "$path" '
+    .hosts.control.directory as $old | .hosts.control.minimumFreeMiB=1 |
+    walk(if type=="string" and (.==$old or startswith($old+"/")) then $path+ltrimstr($old) else . end)
+  ' "$temporary/$kind.json" > "$temporary/$kind-live.json"
+done
+ops_certificate="$live/config/ingress/console.crt"
+agent_certificate="$temporary/agent.crt"
+agent_key="$temporary/agent.key"
+openssl req -x509 -newkey ed25519 -nodes -subj /CN=ops.example.com -days 3 \
+  -keyout "$live/config/ingress/console.key" -out "$ops_certificate" >/dev/null 2>&1
+openssl req -x509 -newkey ed25519 -nodes -subj /CN=agents.example.com -days 3 \
+  -keyout "$agent_key" -out "$agent_certificate" >/dev/null 2>&1
+jq --arg cert "$agent_certificate" --arg key "$agent_key" --arg ca "$ops_certificate" '
+  .console.httpsPort=9443 | .bootstrap={adminUsername:"admin",adminEmail:"admin@example.com",certificateFile:$cert,privateKeyFile:$key} |
+  .ops.caFile=$ca
+' "$temporary/agents-live.json" > "$temporary/agents-cutover.json"
+jq -n '{schema:1,installation:"fixture-ops",host:"control",uuid:"fixture-uuid"}' > "$live/installation.json"
+jq -n --arg digest "$(jq -r '.bridge.manifestDigest' "$temporary/plan.json")" '{version:"3.90.0",$digest}' > "$live/receipt.json"
+jq '{services:(.components|map_values({}))}' "$temporary/bridge-live.json" > "$live/compose.json"
+cat > "$temporary/preflight-bin/docker" <<'DOCKER'
+#!/usr/bin/env bash
+set -Eeuo pipefail
+[[ "$1 $2" == '--host unix:///var/run/docker.sock' ]]
+shift 2
+case "$1 ${2:-}" in
+  'info ') ;;
+  'compose -f') [[ "$4 $5 $6" == 'ps -q ingress' ]]; printf 'a%.0s' {1..12}; echo;;
+  'ps -aq') [[ "$3" == --filter ]]; if [[ ${FIXTURE_AGENT_PROJECT:-} == occupied ]]; then printf 'b%.0s' {1..12}; echo; fi;;
+  'ps -q') printf 'a%.0s' {1..12}; echo;;
+  'inspect -f') printf '%s\n' "$FIXTURE_PUBLISHED_PORTS";;
+  *) exit 16;;
+esac
+DOCKER
+cat > "$temporary/preflight-bin/ss" <<'SS'
+#!/usr/bin/env bash
+set -Eeuo pipefail
+[[ "$1 $2 $3" == '-H -ltn sport = :9443' ]]
+if [[ -n ${FIXTURE_LISTENER:-} ]]; then printf 'LISTEN 0 128 %s:9443 0.0.0.0:*\n' "$FIXTURE_LISTENER"; fi
+SS
+chmod 700 "$temporary/preflight-bin/docker" "$temporary/preflight-bin/ss"
+preflight() {
+  PATH="$temporary/preflight-bin:$PATH" FIXTURE_LISTENER="${fixtureListener:-}" \
+    FIXTURE_PUBLISHED_PORTS="${fixturePublished:-$bridgePublished}" \
+    FIXTURE_AGENT_PROJECT="${fixtureAgentProject:-}" \
+    "$controller/hive.sh" migrate-split preflight --release 3.90.0 --config "$temporary/bridge-live.json" \
+      --ops-config "$temporary/ops-live.json" --agents-config "$1" --non-interactive
+}
+refuse_preflight() {
+  if preflight "$1" > "$temporary/preflight-refusal" 2>&1; then fail "Preflight accepted $2"; fi
+  grep -Fq "$2" "$temporary/preflight-refusal" || { cat "$temporary/preflight-refusal" >&2; fail 'Cutover preflight refused for another reason'; }
+}
+bridgePublished='{"8443/tcp":[{"HostIp":"127.0.0.1","HostPort":"8443"}]}'
+preflight "$temporary/agents-cutover.json" | jq -e '.stage=="preflight-passed" and .bridge.version=="3.90.0"' >/dev/null
+[[ ! -e "$destination" && ! -e "$live/controller.lock" ]] || fail 'Preflight mutated the host'
+fixtureListener=192.0.2.8 preflight "$temporary/agents-cutover.json" >/dev/null
+fixtureListener=0.0.0.0 refuse_preflight "$temporary/agents-cutover.json" 'conflicts with a host listener'
+fixturePublished='{"443/tcp":[{"HostIp":"127.0.0.1","HostPort":"9443"}]}' \
+  refuse_preflight "$temporary/agents-cutover.json" 'conflicts with a published container port'
+fixtureAgentProject=occupied refuse_preflight "$temporary/agents-cutover.json" 'already uses the Agent Compose project'
+cp "$live/receipt.json" "$temporary/verified-live-receipt.json"
+jq '.digest="fixture-wrong-release"' "$temporary/verified-live-receipt.json" > "$live/receipt.json"
+refuse_preflight "$temporary/agents-cutover.json" 'active bridge ownership, release or service set differs'
+cp "$temporary/verified-live-receipt.json" "$live/receipt.json"
+jq --arg ca "$agent_certificate" '.ops.caFile=$ca' "$temporary/agents-cutover.json" > "$temporary/agents-wrong-ca.json"
+refuse_preflight "$temporary/agents-wrong-ca.json" 'does not chain to the configured link CA'
+jq '.hosts.control.target="deploy@agents.example.com"' "$temporary/agents-cutover.json" > "$temporary/agents-remote.json"
+refuse_preflight "$temporary/agents-remote.json" 'same host transport'
+printf '{"phase":"recovery-required"}\n' > "$live/transaction.json"
+refuse_preflight "$temporary/agents-cutover.json" 'another transaction requiring completion or recovery'
+unlink "$live/transaction.json"
+mkdir -p "$destination"; touch "$destination/existing"
+refuse_preflight "$temporary/agents-cutover.json" 'already contains files'
+[[ -f "$destination/existing" ]]
 
 backup="$temporary/backup"; restored="$temporary/fixture"; work="$temporary/rehearsal"
 mkdir -p "$backup" "$restored"/{data/{hivemem,oathweave},config/hivemem,native-profiles,releases}
@@ -148,6 +229,13 @@ prepare() {
 }
 write_fixture_backup
 source_sum=$(sha256sum "$backup/state.tar.gz")
+jq '.mode="online"' "$backup/receipt.json" > "$backup/online.json"
+mv -T "$backup/receipt.json" "$backup/stopped.json"
+mv -T "$backup/online.json" "$backup/receipt.json"
+if prepare "$temporary/online-rehearsal" > "$temporary/online-refusal" 2>&1; then fail 'A verified online snapshot was accepted for cutover'; fi
+grep -Fq 'requires a stopped bridge backup' "$temporary/online-refusal"
+[[ ! -e "$temporary/online-rehearsal" ]] || fail 'Refusing an online backup created a rehearsal workspace'
+mv -T "$backup/stopped.json" "$backup/receipt.json"
 prepare "$work" | jq -e '.stage=="prepared" and .productsStarted==false and .placements.hivemem=="transfer-to-agents" and
   .oathweaveBaseline.accounts==1 and .oathweaveBaseline.passkeys==1 and
   (.oathweaveBaseline.identitySHA256|test("^[a-f0-9]{64}$"))' >/dev/null

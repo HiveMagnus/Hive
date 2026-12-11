@@ -124,34 +124,47 @@ run "$old" status --release "$from" > /dev/null
 if [[ "$split" == true ]]; then
   ops="$output/ops.json" agents="$output/agents.json"
   workspace="$output/split-rehearsal"
+  agent_port=$(python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1",0)); print(s.getsockname()[1])')
+  agent_name="$id-agents.localhost"
+  agent_certificate="$output/tls/agents.crt" agent_key="$output/tls/agents.key"
+  openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 7 -subj "/CN=$agent_name" \
+    -addext "subjectAltName=DNS:$agent_name" -keyout "$agent_key" -out "$agent_certificate" >/dev/null 2>&1
+  chmod 600 "$agent_key"
   jq --arg release "$to" --slurpfile signed "$new/releases/$to.json" '
     .kind="ops" | .tenant=.installation | .release=$release | .profile="custom" | del(.bootstrap) |
     .components |= with_entries(select(.key as $name | $signed[0].components[$name]!=null))
   ' "$config" > "$ops"
   jq --arg id "$id-agents" --arg release "$to" --arg base "$output/agent-installation" \
-    --arg origin "https://$id-agents.localhost:$port" --slurpfile signed "$new/releases/agents/$to.json" '
-    {url:.origin,installation:.installation,linkProtocol:$signed[0].link.protocol} as $link |
+    --arg origin "https://$agent_name:$agent_port" --argjson port "$agent_port" --arg certificate "$agent_certificate" \
+    --arg key "$agent_key" --slurpfile signed "$new/releases/agents/$to.json" '
+    {url:.origin,installation:.installation,linkProtocol:$signed[0].link.protocol,caFile:.bootstrap.certificateFile} as $link |
     .kind="agents" | .tenant=.installation | .installation=$id | .release=$release |
-    .profile="custom" | .origin=$origin | .ops=$link | del(.bootstrap) |
+    .profile="custom" | .origin=$origin | .ops=$link |
+    .bootstrap.certificateFile=$certificate | .bootstrap.privateKeyFile=$key |
     .hosts.control.directory as $source | .hosts.control.directory=$base |
-    .console.runtimeFile=$base+"/config/runtime.json" |
+    .console.runtimeFile=$base+"/config/runtime.json" | .console.httpsPort=$port |
     .components |= with_entries(select(.key as $name | $signed[0].components[$name]!=null) |
       .value |= with_entries(if (.key=="envFile" or .key=="configDirectory")
         then .value |= ($base+ ltrimstr($source)) else . end))
   ' "$config" > "$agents"
-  run "$old" backup --release "$from" --archive before-split --stopped --yes
   # Use the original publisher for the bridge, including during a separately signed lab run.
-  split_args=(--config "$config" --ops-config "$ops" --agents-config "$agents" --non-interactive
+  split_args=(--config "$config" --ops-config "$ops" --agents-config "$agents" --non-interactive --allow-migrations
     --manifest "$old/releases/$from.json" --signature "$old/releases/$from.json.sig" --trust-key "$old/trust/publisher.pub")
+  step 'Verify the live signed bridge and the co-located Agent listener before backup'
+  "$new/hive.sh" migrate-split preflight "${split_args[@]}" > "$output/split-preflight.json"
+  run "$old" backup --release "$from" --archive before-split --stopped --yes
   step 'Verify the two signed targets and prepare isolated copies of the stopped backup'
   "$new/hive.sh" migrate-split plan "${split_args[@]}" > "$output/split-plan.json"
-  "$new/hive.sh" migrate-split prepare-rehearsal "${split_args[@]}" --allow-migrations \
+  "$new/hive.sh" migrate-split prepare-rehearsal "${split_args[@]}" \
     --backup-directory "$installation/backups/before-split" --workspace "$workspace" > "$output/split-prepared.json"
+  jq -e --slurpfile preflight "$output/split-preflight.json" \
+    '.planDigests==($preflight[0].planDigests|del(.bridge))' "$output/split-prepared.json" >/dev/null ||
+    die 'The restored copy differs from the preflight target plans'
   for site in ops agents; do
     docker compose -f "$workspace/$site/compose.rehearsal.json" pull
   done
   step 'Run signed migrations and verify the restored stores and identity records'
-  "$new/hive.sh" migrate-split rehearse "${split_args[@]}" --workspace "$workspace" --allow-migrations \
+  "$new/hive.sh" migrate-split rehearse "${split_args[@]}" --workspace "$workspace" \
     > "$output/split-storage-rehearsal.json"
   run "$old" rehearse --release "$from" --archive before-split --yes
   run "$old" doctor --release "$from"

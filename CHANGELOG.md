@@ -6,6 +6,8 @@ All notable changes to this project are documented in this file. The format is b
 
 ## [Unreleased]
 
+- `hive.sh migrate-split preflight` checks the live bridge and the proposed Agent directory,
+  listeners and TLS material before a co-located cutover.
 - `hive.sh migrate-split configure-agents` applies an approved Ops link to restored Agent product
   configuration in the private rehearsal workspace.
 - Updates the ingress Zstandard dependency to `github.com/klauspost/compress` 1.20.2.
