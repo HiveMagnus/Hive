@@ -22,6 +22,8 @@
 # from a release that pins Magnus 4.5.0 (MAGNUS_CONTROL_HOST_NODES) and nothing else.
 # --to-checkout runs TO from that checkout (a release candidate whose releases/TO.json is signed but
 # not yet tagged) instead of the tag; the release workflow never uses it.
+# A Suite 3 to Ops pair uses the core profile and rehearses the stopped bridge backup with both
+# signed split manifests. It also tests the original archive with the bridge's own restore verifier.
 set -Eeuo pipefail
 umask 077
 ROOT=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd)
@@ -62,6 +64,14 @@ old=$(checkout "$from")
 if [[ -n "$to_checkout" ]]; then
   new=$(realpath -e -- "$to_checkout") && [[ -f "$new/releases/$to.json" && -f "$new/releases/$to.json.sig" ]] || die "--to-checkout has no signed releases/$to.json"
 else new=$(checkout "$to"); fi
+split=false
+if jq -e '(.kind // "suite")=="suite"' "$old/releases/$from.json" >/dev/null &&
+   jq -e '.kind=="ops"' "$new/releases/$to.json" >/dev/null; then
+  split=true
+  [[ "$profile" == core && "$rollback" == true ]] || die 'The split round trip requires the core profile and bridge recovery check'
+  jq -e --arg from "$from" '.upgrade.minSuiteFrom==$from' "$new/releases/$to.json" >/dev/null ||
+    die "The Ops manifest does not name $from as its Suite 3 bridge"
+fi
 
 # A core (or full) installation on this machine, as unattended setup takes it.
 installation="$output/installation"
@@ -110,6 +120,44 @@ run "$old" init --release "$from" --yes
 run "$old" install --release "$from" --yes
 run "$old" doctor --release "$from"
 run "$old" status --release "$from" > /dev/null
+
+if [[ "$split" == true ]]; then
+  ops="$output/ops.json" agents="$output/agents.json"
+  workspace="$output/split-rehearsal"
+  jq --arg release "$to" --slurpfile signed "$new/releases/$to.json" '
+    .kind="ops" | .tenant=.installation | .release=$release | .profile="custom" | del(.bootstrap) |
+    .components |= with_entries(select(.key as $name | $signed[0].components[$name]!=null))
+  ' "$config" > "$ops"
+  jq --arg id "$id-agents" --arg release "$to" --arg base "$output/agent-installation" \
+    --arg origin "https://$id-agents.localhost:$port" --slurpfile signed "$new/releases/agents/$to.json" '
+    {url:.origin,installation:.installation,linkProtocol:$signed[0].link.protocol} as $link |
+    .kind="agents" | .tenant=.installation | .installation=$id | .release=$release |
+    .profile="custom" | .origin=$origin | .ops=$link | del(.bootstrap) |
+    .hosts.control.directory as $source | .hosts.control.directory=$base |
+    .console.runtimeFile=$base+"/config/runtime.json" |
+    .components |= with_entries(select(.key as $name | $signed[0].components[$name]!=null) |
+      .value |= with_entries(if (.key=="envFile" or .key=="configDirectory")
+        then .value |= ($base+ ltrimstr($source)) else . end))
+  ' "$config" > "$agents"
+  run "$old" backup --release "$from" --archive before-split --stopped --yes
+  # Use the original publisher for the bridge, including during a separately signed lab run.
+  split_args=(--config "$config" --ops-config "$ops" --agents-config "$agents" --non-interactive
+    --manifest "$old/releases/$from.json" --signature "$old/releases/$from.json.sig" --trust-key "$old/trust/publisher.pub")
+  step 'Verify the two signed targets and prepare isolated copies of the stopped backup'
+  "$new/hive.sh" migrate-split plan "${split_args[@]}" > "$output/split-plan.json"
+  "$new/hive.sh" migrate-split prepare-rehearsal "${split_args[@]}" --allow-migrations \
+    --backup-directory "$installation/backups/before-split" --workspace "$workspace" > "$output/split-prepared.json"
+  for site in ops agents; do
+    docker compose -f "$workspace/$site/compose.rehearsal.json" pull
+  done
+  step 'Run signed migrations and verify the restored stores and identity records'
+  "$new/hive.sh" migrate-split rehearse "${split_args[@]}" --workspace "$workspace" --allow-migrations \
+    > "$output/split-storage-rehearsal.json"
+  run "$old" rehearse --release "$from" --archive before-split --yes
+  run "$old" doctor --release "$from"
+  exit 0
+fi
+
 # The embermend profile: the operator grant narrowed by hand, double-quoted and escaped, first in the
 # file. Every other grant and line stays as setup wrote it.
 grant_lines() { local name; for name in embermend embermend-worker; do grep -n '^EMBERMEND_IDENTITY_GRANTS=' "$installation/config/$name.env"; done | sha256sum | cut -d ' ' -f1; }
