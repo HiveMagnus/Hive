@@ -159,14 +159,17 @@ if [[ "$split" == true ]]; then
   "$new/hive.sh" migrate-split prepare-rehearsal "${split_args[@]}" \
     --backup-directory "$installation/backups/before-split" --workspace "$workspace" > "$output/split-prepared.json"
   jq -e --slurpfile preflight "$output/split-preflight.json" \
-    '.planDigests==($preflight[0].planDigests|del(.bridge))' "$output/split-prepared.json" >/dev/null ||
-    die 'The restored copy differs from the preflight target plans'
+    '.sourceBridge==$preflight[0].sourceBridge and .planDigests==($preflight[0].planDigests|del(.bridge))' "$output/split-prepared.json" >/dev/null ||
+    die 'The restored copy differs from the preflight bridge or target plans'
   for site in ops agents; do
     docker compose -f "$workspace/$site/compose.rehearsal.json" pull
   done
   step 'Run signed migrations and verify the restored stores and identity records'
   "$new/hive.sh" migrate-split rehearse "${split_args[@]}" --workspace "$workspace" \
     > "$output/split-storage-rehearsal.json"
+  jq -e --slurpfile prepared "$output/split-prepared.json" '
+    .stage=="stores-verified" and .sourceBridge==$prepared[0].sourceBridge and .archiveSHA256==$prepared[0].archiveSHA256
+  ' "$output/split-storage-rehearsal.json" >/dev/null || die 'The storage rehearsal differs from the prepared bridge archive'
   run "$old" rehearse --release "$from" --archive before-split --yes
   run "$old" doctor --release "$from"
   exit 0

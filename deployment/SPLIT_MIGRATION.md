@@ -19,6 +19,8 @@ Compose definition and running ingress,
 and checks certificates, disk space and Agent listener availability over that transport.
 The host checks are read-only. When the split requires an approved storage transition, use
 `--allow-migrations` during preflight, preparation and rehearsal so their plan digests match.
+The preflight records the active bridge's installation UUID, signed release digest and installed
+plan digest. The release round trip compares them with the stopped archive used for rehearsal.
 
 ```sh
 ./hive.sh migrate-split preflight --config bridge.json --ops-config ops.json --agents-config agents.json \

@@ -112,6 +112,18 @@ def plan_digests(plan):
     return {site: plan[site]["planDigest"] for site in ("ops", "agents")}
 
 
+def source_bridge(plan, owner, release):
+    bridge = plan["bridge"]
+    uuid, installed_plan = owner.get("uuid"), release.get("plan")
+    if (owner.get("schema") != 1
+            or any(owner.get(key) != plan["ops"][key] for key in ("installation", "host"))
+            or not isinstance(uuid, str) or not uuid
+            or release.get("version") != bridge["release"] or release.get("digest") != bridge["manifestDigest"]
+            or not isinstance(installed_plan, str) or not re.fullmatch(r"[a-f0-9]{64}", installed_plan)):
+        raise ValueError("Recorded bridge ownership or installed plan differs from the signed split source")
+    return {"installationUUID": uuid, "manifestDigest": release["digest"], "installedPlanDigest": installed_plan}
+
+
 def verified_preparation(plan, workspace):
     workspace = isolated_workspace(plan, workspace)
     metadata = workspace.stat()
@@ -128,6 +140,18 @@ def verified_preparation(plan, workspace):
     if (not isinstance(prepared.get("archiveSHA256"), str)
             or not re.fullmatch(r"[a-f0-9]{64}", prepared["archiveSHA256"])):
         raise ValueError("Rehearsal receipt has no valid archive digest")
+    records = workspace / "bridge-records"
+    record_metadata = records.lstat()
+    if (not stat.S_ISDIR(record_metadata.st_mode) or record_metadata.st_mode & 0o077
+            or record_metadata.st_uid != os.geteuid()):
+        raise ValueError("Rehearsal bridge records must be a private workspace directory")
+    owner, release = records / "installation.json", records / "receipt.json"
+    private_file(owner)
+    private_file(release)
+    bridge = source_bridge(plan, read_json(owner), read_json(release))
+    if prepared.get("sourceBridge", bridge) != bridge:
+        raise ValueError("Rehearsal source differs from the prepared bridge receipt")
+    prepared["sourceBridge"] = bridge
     return workspace, prepared
 
 
@@ -202,10 +226,12 @@ def prepare(plan, backup, workspace):
                 or tree_digest(ops / "config") != receipt["configSHA256"]):
             raise ValueError("Restored trees do not match the backup receipt")
         archived_owner = read_json(ops / "installation.json")
+        archived_release = read_json(ops / "receipt.json")
         if (any(archived_owner.get(key) != value for key, value in expected_owner.items())
                 or archived_owner.get("uuid") != receipt["uuid"]
-                or read_json(ops / "receipt.json") != receipt["release"]):
+                or archived_release != receipt["release"]):
             raise ValueError("Archived installation identity or release does not match the backup receipt")
+        provenance = source_bridge(plan, archived_owner, archived_release)
 
         placements = {entry["component"]: entry["action"] for entry in plan["placements"]}
         data = ops / "data"
@@ -235,7 +261,7 @@ def prepare(plan, backup, workspace):
     result = {"schema": 1, "stage": "prepared", "archiveSHA256": receipt["sha256"],
               "sourceRelease": expected_release["release"], "targetRelease": plan["release"]["version"],
               "planDigests": plan_digests(plan),
-              "productsStarted": False, "placements": placements, "oathweaveBaseline": identity}
+              "sourceBridge": provenance, "productsStarted": False, "placements": placements, "oathweaveBaseline": identity}
     staging = workspace / ".prepared.pending"
     with staging.open("x", encoding="utf-8") as handle:
         json.dump(result, handle)
