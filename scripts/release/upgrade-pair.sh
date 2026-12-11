@@ -4,8 +4,9 @@
 # TO defaults to the newest eligible release. The first split release uses its declared
 # Suite 3 bridge. Later releases select their newest eligible same-kind predecessor.
 # Eligible: a signed manifest in releases/ with its tag, that the newest manifest does not
-# withdraw and that was published (3.2.1 and 3.12.8 were tagged but never published). A release
-# named with --to or --from must be signed and tagged. HIVE_PAIR_ROOT points at another tree.
+# withdraw and that was published. The list below records tags whose release jobs never
+# published them. A release named with --to or --from must be signed and tagged.
+# HIVE_PAIR_ROOT points at another tree.
 set -euo pipefail
 root=${HIVE_PAIR_ROOT:-$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd)}
 to='' from=''
@@ -24,7 +25,7 @@ mapfile -t all < <(find "$root/releases" -maxdepth 1 -name '[0-9]*.[0-9]*.[0-9]*
 ((${#all[@]})) || die 'No signed release in releases/'
 tagged() { git -C "$root" rev-parse -q --verify "refs/tags/v$1^{commit}" >/dev/null; }
 signed() { [[ -f "$root/releases/$1.json" ]]; }
-skip=$( { jq -r '(.withdrawn // [])[].version' "$root/releases/${all[-1]}.json" 2>/dev/null || true; printf '3.2.1\n3.12.8\n'; } | sort -u)
+skip=$( { jq -r '(.withdrawn // [])[].version' "$root/releases/${all[-1]}.json" 2>/dev/null || true; printf '%s\n' 3.2.1 3.12.8 4.0.0; } | sort -u)
 eligible=()
 for release in "${all[@]}"; do
   grep -qxF -- "$release" <<< "$skip" && continue

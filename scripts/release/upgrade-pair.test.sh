@@ -28,12 +28,17 @@ if pair --to 3.15.0 2>/dev/null; then fail 'An untagged release was accepted'; f
 if pair --to 9.9.9 2>/dev/null; then fail 'An unsigned release was accepted'; fi
 if pair --from 3.14.1 --to 3.13.0 2>/dev/null; then fail 'A FROM newer than TO was accepted'; fi
 if pair --to 'latest' 2>/dev/null; then fail 'An invalid version was accepted'; fi
-for release in 4.0.0 4.0.1; do
-  printf '%s\n' '{"kind":"ops","upgrade":{"minSuiteFrom":"3.13.0"}}' > "$temporary/releases/$release.json"
-  git -C "$temporary" tag "v$release"
+for release in 4.0.0 4.0.1 4.0.2; do
+  jq -c '{kind:"ops", upgrade:{minSuiteFrom:"3.13.0"}, withdrawn}' \
+    "$temporary/releases/3.14.1.json" > "$temporary/releases/$release.json"
 done
+git -C "$temporary" tag v4.0.0
+[[ $(pair) == '3.13.0 3.14.1' ]] || fail 'The unpublished split became the default target'
 [[ $(pair --to 4.0.0) == '3.13.0 4.0.0' ]] || fail 'The split did not select the exact declared bridge'
-[[ $(pair --to 4.0.1) == '4.0.0 4.0.1' ]] || fail 'A same-kind upgrade did not select its predecessor'
+git -C "$temporary" tag v4.0.1
+[[ $(pair --to 4.0.1) == '3.13.0 4.0.1' ]] || fail 'The unpublished split skipped the declared Suite bridge'
+git -C "$temporary" tag v4.0.2
+[[ $(pair) == '4.0.1 4.0.2' ]] || fail 'A same-kind upgrade did not select its predecessor'
 if pair --from 3.14.1 --to 4.0.0 2>/dev/null; then fail 'A different Suite 3 source was accepted for the split'; fi
 jq '.upgrade.minSuiteFrom="3.15.0"' "$temporary/releases/4.0.0.json" > "$temporary/releases/edit.json"
 mv "$temporary/releases/edit.json" "$temporary/releases/4.0.0.json"
