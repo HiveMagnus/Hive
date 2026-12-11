@@ -530,8 +530,15 @@ if node "$root/scripts/release/build-suite-manifest.mjs" --version 9.9.9 --input
 # inputs and pinned digests. The Agents manifest is in agents/ beside the Ops manifest.
 build() { node "$root/scripts/release/build-suite-manifest.mjs" "$@"; }
 mkdir "$temporary/kinds"
-jq '.version="4.0.0" | .link={protocol:1,accepts:[1]} | .upgrade={minSuiteFrom:"3.26.0"}' "$temporary/inputs.json" > "$temporary/kinds-inputs.json"
-build --version 4.0.0 --inputs "$temporary/kinds-inputs.json" --pinned "$temporary/pinned.json" --output "$temporary/kinds/4.0.0.json" > "$temporary/kinds.log"
+jq --arg integrity "$integrity" '.version="4.0.0" | .link={protocol:1,accepts:[1]} | .upgrade={minSuiteFrom:"3.26.0"} |
+  .magnusAgent={name:"@hivemagnus/magnus-agent",version:.products.magnus.version,integrity:$integrity} |
+  .products.hivexui={image:"ghcr.io/hivemagnus/hivexui-ops:1.2.3",version:"1.2.3",platforms:["linux/amd64","linux/arm64"]} |
+  .products["hivexui-agents"]=(.products.hivexui|.image="ghcr.io/hivemagnus/hivexui-agents:1.2.3")' \
+  "$temporary/inputs.json" > "$temporary/kinds-inputs.json"
+jq --arg ops "$(digest 4)" --arg agents "$(digest 5)" '
+  .hivexui="ghcr.io/hivemagnus/hivexui-ops@"+$ops | .["hivexui-agents"]="ghcr.io/hivemagnus/hivexui-agents@"+$agents
+' "$temporary/pinned.json" > "$temporary/kinds-pinned.json"
+build --version 4.0.0 --inputs "$temporary/kinds-inputs.json" --pinned "$temporary/kinds-pinned.json" --output "$temporary/kinds/4.0.0.json" > "$temporary/kinds.log"
 ops=$temporary/kinds/4.0.0.json agents=$temporary/kinds/agents/4.0.0.json
 [[ -f "$ops" && -f "$agents" ]] || { echo 'A release of two kinds did not write both manifests' >&2; exit 1; }
 grep -q 'sign both' "$temporary/kinds.log" || { echo 'The second manifest to sign was not named' >&2; exit 1; }
@@ -541,23 +548,29 @@ jq -e --slurpfile agents "$agents" '
   .schema==1 and $a.schema==1 and .version=="4.0.0" and $a.version=="4.0.0" and .kind=="ops" and $a.kind=="agents" and
   (.controllerSHA256|test("^[a-f0-9]{64}$")) and .controllerSHA256==$a.controllerSHA256 and
   .link=={protocol:1,accepts:[1],toolImage:.components["hive-registry"].image} and $a.link==.link and .upgrade=={minSuiteFrom:"3.26.0"} and $a.upgrade==.upgrade and
+  ($a.agentPackage!=null and $a.agentPackage==.components.magnus.agentPackage) and
   (.components|keys)==["cindertrace","cindertrace-collector","cindertrace-postgres","cindertrace-redis","hive-registry","hivexui","ingress","magnus","magnus-gateway","magnus-postgres","magnus-redis","oathweave","oathweave-redis"] and
   .profiles.core==["hive-registry","hivexui","ingress","magnus","magnus-postgres","magnus-redis","oathweave","oathweave-redis"] and .profiles.full==.profiles.core and
   (.networks|keys)==["cindertrace-data","identity-data","magnus-data"] and
   ($a.components|keys)==["chattermost","chattermost-postgres","emberfold","emberpath","hivemem","hivemem-qdrant","hiveskills","hivexui","ingress"] and
   $a.profiles.core==["emberpath","hivemem","hivemem-qdrant","hiveskills","hivexui","ingress"] and $a.profiles.full==($a.components|keys) and
   ($a.networks|keys)==["chattermost-data","memory-data"] and
-  .components.ingress==$a.components.ingress and .components.hivexui==$a.components.hivexui and
+  .components.ingress==$a.components.ingress and
+  (.components.hivexui|del(.image))==($a.components.hivexui|del(.image)) and
+  (.components.hivexui.image|startswith("ghcr.io/hivemagnus/hivexui-ops@")) and
+  ($a.components.hivexui.image|startswith("ghcr.io/hivemagnus/hivexui-agents@")) and
   all((.components,$a.components)[]; .catalog!=null and (.image|test("@sha256:[a-f0-9]{64}$")))
 ' "$ops" >/dev/null || { echo 'The two manifests of a release miss a reviewed contract' >&2; exit 1; }
 # Every component keeps the contract it has in a release of one manifest, and none is left out.
-jq 'del(.link, .upgrade)' "$temporary/kinds-inputs.json" > "$temporary/whole-inputs.json"
+jq --arg integrity "$integrity" '.version="4.0.0" | .products.hivexui.version="1.2.3" |
+  .magnusAgent={name:"@hivemagnus/magnus-agent",version:.products.magnus.version,integrity:$integrity}' "$temporary/inputs.json" > "$temporary/whole-inputs.json"
 build --version 4.0.0 --inputs "$temporary/whole-inputs.json" --pinned "$temporary/pinned.json" --output "$temporary/whole.json" >/dev/null
 [[ ! -e "$temporary/agents" ]] || { echo 'Inputs without a link wrote an Agents manifest' >&2; exit 1; }
 jq -e --slurpfile ops "$ops" --slurpfile agents "$agents" '
   . as $whole | (has("kind") or has("link") or has("upgrade")|not) and .controllerSHA256==$ops[0].controllerSHA256 and
   (($ops[0].components + $agents[0].components)|keys)==(.components|keys) and
-  all(($ops[0].components,$agents[0].components)|to_entries[]; .value==$whole.components[.key])
+  all(($ops[0].components,$agents[0].components)|to_entries[];
+    if .key=="hivexui" then (.value|del(.image))==($whole.components[.key]|del(.image)) else .value==$whole.components[.key] end)
 ' "$temporary/whole.json" >/dev/null || { echo 'A kind changed a component contract or left a component out' >&2; exit 1; }
 # --check rebuilds both and refuses a change to either, or a missing Agents manifest.
 build --version 4.0.0 --check --inputs "$temporary/kinds-inputs.json" --output "$ops" > "$temporary/kinds.log"
@@ -580,9 +593,10 @@ mv "$temporary/agents.hidden" "$agents"
 build --version 4.0.0 --check --inputs "$temporary/kinds-inputs.json" --output "$ops" >/dev/null
 # The link and the upgrade floor come together, well formed, and only from suite 4.0.0.
 for change in 'del(.upgrade)' 'del(.link)' '.link.protocol=0' '.link.accepts=[]' '.link.accepts=[2]' '.link.accepts=[1,1]' '.link.accepts=[2,1]' '.link.extra=true' '.link="1"' \
+  'del(.products["hivexui-agents"])' '.products["hivexui-agents"].version="1.2.4"' '.products["hivexui-agents"].platforms=["linux/amd64"]' \
   '.upgrade.minSuiteFrom="3.26"' '.upgrade.minSuiteFrom="4.0.0"' '.upgrade.minSuiteFrom="4.0.1"' '.upgrade.extra=true'; do
   jq "$change" "$temporary/kinds-inputs.json" > "$temporary/bad-inputs.json"
-  if build --version 4.0.0 --inputs "$temporary/bad-inputs.json" --pinned "$temporary/pinned.json" --output "$temporary/bad.json" >/dev/null 2>&1; then echo "Invalid inputs for a release of two kinds passed: $change" >&2; exit 1; fi
+  if build --version 4.0.0 --inputs "$temporary/bad-inputs.json" --pinned "$temporary/kinds-pinned.json" --output "$temporary/bad.json" >/dev/null 2>&1; then echo "Invalid inputs for a release of two kinds passed: $change" >&2; exit 1; fi
 done
 jq '.version="3.99.0"' "$temporary/kinds-inputs.json" > "$temporary/bad-inputs.json"
 if build --version 3.99.0 --inputs "$temporary/bad-inputs.json" --pinned "$temporary/pinned.json" --output "$temporary/bad.json" >/dev/null 2>&1; then echo 'A suite 3 release was built as two kinds' >&2; exit 1; fi
@@ -590,8 +604,11 @@ if build --version 3.99.0 --inputs "$temporary/bad-inputs.json" --pinned "$tempo
 # The optional Ops products are offered when the inputs name them, in the Ops manifest only.
 jq '.products.ardentstudio={image:"ghcr.io/example/ardent-studio:0.12.0",version:"0.12.0",platforms:["linux/amd64","linux/arm64"]} |
   .products.embermend={image:"ghcr.io/example/embermend:1.0.0",version:"1.0.0",platforms:["linux/amd64","linux/arm64"]} |
-  .products.magnus.version="2.5.0" | .products.magnus.embermendProtocol=1' "$temporary/kinds-inputs.json" > "$temporary/kinds-optional-inputs.json"
-jq --arg digest "$(digest 7)" '.products|map_values(.image|sub(":[0-9.]+$";"@"+$digest))' "$temporary/kinds-optional-inputs.json" > "$temporary/kinds-optional-pinned.json"
+  .products.magnus.version="2.5.0" | .magnusAgent.version="2.5.0" | .products.magnus.embermendProtocol=1' "$temporary/kinds-inputs.json" > "$temporary/kinds-optional-inputs.json"
+jq --arg digest "$(digest 7)" --arg agents "$(digest 5)" '
+  .products|map_values(.image|sub(":[0-9.]+$";"@"+$digest)) |
+  .["hivexui-agents"]="ghcr.io/hivemagnus/hivexui-agents@"+$agents
+' "$temporary/kinds-optional-inputs.json" > "$temporary/kinds-optional-pinned.json"
 mkdir "$temporary/kinds-optional"
 build --version 4.0.0 --inputs "$temporary/kinds-optional-inputs.json" --pinned "$temporary/kinds-optional-pinned.json" --output "$temporary/kinds-optional/4.0.0.json" >/dev/null
 jq -e --slurpfile agents "$temporary/kinds-optional/agents/4.0.0.json" --slurpfile plain "$ops" '
@@ -620,11 +637,11 @@ kinds_check >/dev/null || { echo 'The restored release of two kinds was refused'
 # Simulate a builder emitting invalid Agents-only metadata so the signature and reproducibility
 # checks pass. Both signed fixtures must reach the controller's integration validators.
 cp "$root/scripts/release/build-suite-manifest.mjs" "$temporary/builder.original"
-sed -i "s/serialize(kindRelease(manifest, 'agents', { link, upgrade }))/serialize({ ...kindRelease(manifest, 'agents', { link, upgrade }), ...JSON.parse(process.env.FIXTURE_AGENT_METADATA ?? '{}') })/" \
+sed -i "s/serialize(kindRelease(manifest, 'agents', { link, upgrade, consoleImage: pinned\['hivexui-agents'\] }))/serialize({ ...kindRelease(manifest, 'agents', { link, upgrade, consoleImage: pinned['hivexui-agents'] }), ...JSON.parse(process.env.FIXTURE_AGENT_METADATA ?? '{}') })/" \
   "$root/scripts/release/build-suite-manifest.mjs"
 refuse_agent_metadata() {
   local metadata=$1 diagnostic=$2
-  FIXTURE_AGENT_METADATA=$metadata build --version 4.0.0 --inputs "$temporary/kinds-inputs.json" --pinned "$temporary/pinned.json" --output "$ops" >/dev/null
+  FIXTURE_AGENT_METADATA=$metadata build --version 4.0.0 --inputs "$temporary/kinds-inputs.json" --pinned "$temporary/kinds-pinned.json" --output "$ops" >/dev/null
   sign "$ops"; sign "$agents"
   if FIXTURE_AGENT_METADATA=$metadata kinds_check > "$temporary/kinds-check.log" 2>&1; then
     echo "The signed Agents manifest skipped a controller check: $diagnostic" >&2; exit 1

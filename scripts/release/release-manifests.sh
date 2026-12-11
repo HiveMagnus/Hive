@@ -8,7 +8,8 @@
 # Usage: scripts/release/release-manifests.sh COMMAND MANIFEST [ARGUMENT]
 #   list MANIFEST             the manifest paths, one per line, the given one first
 #   image MANIFEST PRODUCT    the image a product of the release inputs is pinned to ("null" when
-#                             no manifest has it); chat-migrator is ChatterMost's initialization image
+#                             no manifest has it); hivexui-agents is the Agents console and
+#                             chat-migrator is ChatterMost's initialization image
 #   notes MANIFEST            the release notes lines about the controller, the reviewed-extension
 #                             list and the component table (Markdown)
 #   assets MANIFEST DIRECTORY the files to attach to the GitHub release, one per line. Asset names
@@ -26,9 +27,14 @@ case "$kind" in
   ops)
     [[ -f "$agents" ]] || { echo "Missing $agents" >&2; exit 1; }
     jq -e --slurpfile ops "$manifest" '.kind=="agents" and .version==$ops[0].version' "$agents" >/dev/null || { echo "$agents is not the Agents manifest of $manifest" >&2; exit 1; }
+    jq -e --slurpfile ops "$manifest" '
+      .agentPackage==$ops[0].components.magnus.agentPackage and
+      .reviewedExtensions==$ops[0].components.magnus.reviewedExtensions
+    ' "$agents" >/dev/null || { echo 'The Agents manifest differs from the Ops native agent pins' >&2; exit 1; }
     shared_mismatch=$(jq -r --slurpfile ops "$manifest" '
       $ops[0].components as $shared | .components | to_entries[] |
-      select($shared[.key]!=null and $shared[.key]!=.value) | .key
+      select($shared[.key]!=null and
+        (if .key=="hivexui" then ($shared[.key]|del(.image))!=(.value|del(.image)) else $shared[.key]!=.value end)) | .key
     ' "$agents")
     [[ -z "$shared_mismatch" ]] || { printf 'Shared components differ between the Ops and Agents manifests:\n%s\n' "$shared_mismatch" >&2; exit 1; }
     manifests+=("$agents");;
@@ -38,8 +44,10 @@ case "$command" in
   list) printf '%s\n' "${manifests[@]}";;
   image)
     product=${3:?$usage}
-    jq -rs --arg name "$product" '(map(.components)|add) as $components |
-      if $name=="chat-migrator" then $components.chattermost.initialization.image else $components[$name].image end' "${manifests[@]}";;
+    jq -rs --arg name "$product" '(.[1].components // {}) as $agents | (.[0].components // {}) as $ops |
+      if $name=="hivexui-agents" then $agents.hivexui.image
+      elif $name=="chat-migrator" then ($agents.chattermost // $ops.chattermost).initialization.image
+      else ($ops[$name] // $agents[$name]).image end' "${manifests[@]}";;
   notes)
     printf -- '- Controller source SHA-256: `%s`\n' "$(jq -r .controllerSHA256 "$manifest")"
     jq -rs '(map(.components)|add).magnus.reviewedExtensions // empty|"- Signed reviewed-extension list: version \(.version), SHA-256 `\(.sha256)` (attached with its signature)"' "${manifests[@]}"
@@ -52,7 +60,7 @@ case "$command" in
       printf -- '- Two signed manifests: the Ops manifest `%s` and the Agents manifest, attached as `agents-%s` (`releases/agents/%s` in the tagged tree), each with its signature\n' "$name" "$name" "$name"
       printf '\n| Component | Server | Version | Image |\n|---|---|---|---|\n'
       jq -rs '[.[]|.kind as $kind|.components|to_entries[]|{name:.key,kind:$kind,version:.value.version,image:.value.image,migrator:(.value.initialization.image // null)}]|
-        group_by(.name)[]|(map(.kind)|join(", ")) as $kinds|.[0]|
+        group_by(.name,.image)[]|(map(.kind)|join(", ")) as $kinds|.[0]|
         "| \(.name) | \($kinds) | \(.version) | `\(.image)` |", (select(.migrator!=null)|"| \(.name)-migrator | \($kinds) | | `\(.migrator)` |")' "${manifests[@]}"
     fi;;
   assets)
