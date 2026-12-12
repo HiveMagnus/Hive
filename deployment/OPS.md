@@ -19,6 +19,23 @@ Agent server operator through a protected channel. When the request appears, com
 fingerprint with the fingerprint printed on the Agent host and then approve it. In **Access**,
 assign each person the role they should have on that server.
 
+### Administrator product access
+
+After creating a personal administrator account in Oathweave, run these commands on
+the Ops controller with the Ops configuration. Replace `USERNAME` with the exact account
+name. Review the proposed grants before confirming. Setup uses sudo on the product hosts.
+
+```sh
+./hive.sh admin-access list --config installation.json
+./hive.sh admin-access setup USERNAME --config installation.json
+./hive.sh admin-access status USERNAME --config installation.json
+```
+
+For access to a linked Agent server, open **Access** in Hive:Magnus Ops and assign
+the account a role on that server.
+
+### Reconcile the directory
+
 If a link operation succeeded in Oathweave while the Registry was unavailable, reconcile it
 from the Ops controller using a private file containing the recent operator token.
 
