@@ -488,6 +488,14 @@
       "when": "splitting from Suite 3.25.9.",
       "note": "Upgrade linked Agent servers in place after Ops. Product pins are the same as 4.0.6.",
       "upgrading": "suite-407-linked-agent-upgrades"
+    },
+    {
+      "to": "4.0.8",
+      "from": "4.0.7 Ops and Agents, or 3.25.9",
+      "flag": "when",
+      "when": "splitting from Suite 3.25.9.",
+      "note": "Upgrade Ops first, then each linked Agent. See the management origins procedure for the optional second hostname.",
+      "upgrading": "suite-408-separate-ops-and-agent-management-origins"
     }
   ]
 }

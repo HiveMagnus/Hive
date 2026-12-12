@@ -6,6 +6,9 @@ All notable changes to this project are documented in this file. The format is b
 
 ## [Unreleased]
 
+## [4.0.8] - 2026-12-12
+
+- Pin Oathweave 2.12.0 and HiveXUI 0.25.1.
 - Serve an optional separate Ops management origin with its own operator source policy. Linked
   Agent consoles can keep their issuer while using that origin for browser authorization.
 - During a guided Tailscale installation, use a verified public root as the Agent link trust anchor.

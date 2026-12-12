@@ -1,0 +1,1120 @@
+{
+  "schema": 1,
+  "version": "4.0.8",
+  "kind": "ops",
+  "profiles": {
+    "core": [
+      "hive-registry",
+      "hivexui",
+      "ingress",
+      "magnus",
+      "magnus-postgres",
+      "magnus-redis",
+      "oathweave",
+      "oathweave-redis"
+    ],
+    "full": [
+      "hive-registry",
+      "hivexui",
+      "ingress",
+      "magnus",
+      "magnus-postgres",
+      "magnus-redis",
+      "oathweave",
+      "oathweave-redis"
+    ]
+  },
+  "networks": {
+    "identity-data": {
+      "driver": "bridge",
+      "internal": true
+    },
+    "magnus-data": {
+      "driver": "bridge",
+      "internal": true
+    },
+    "cindertrace-data": {
+      "driver": "bridge",
+      "internal": true
+    },
+    "embermend-data": {
+      "driver": "bridge",
+      "internal": true
+    }
+  },
+  "components": {
+    "ardentstudio": {
+      "image": "ghcr.io/hivemagnus/ardent-studio@sha256:3ff6d8321b5d65b2a416aa6a113294ba2d7df0d56a718adcbf4e5e8682224f99",
+      "kind": "application",
+      "storageFormat": "ardentstudio-schema-18",
+      "service": {
+        "user": "1000:1000",
+        "healthcheck": {
+          "test": [
+            "CMD",
+            "node",
+            "/app/healthcheck.mjs"
+          ],
+          "interval": "2s",
+          "timeout": "5s",
+          "retries": 40,
+          "start_period": "5s"
+        }
+      },
+      "readableFormats": [
+        "ardentstudio-schema-18"
+      ],
+      "migration": {
+        "from": "ardentstudio-schema-17",
+        "command": [
+          "migrate",
+          "--backup-dir",
+          "/data/migration-backups"
+        ]
+      },
+      "version": "0.14.0",
+      "catalog": {
+        "displayName": "Ardent Project Studio",
+        "description": "Team projects for Ardent agents: team assignment, the conversation room and deliverable review.",
+        "repository": "https://github.com/HiveMagnus/ArdentStudio",
+        "documentation": "https://github.com/HiveMagnus/ArdentStudio/blob/HEAD/README.md",
+        "license": "https://github.com/HiveMagnus/ArdentStudio/blob/HEAD/LICENSE",
+        "licenseSpdx": "Apache-2.0",
+        "consoleSection": "studio",
+        "required": false,
+        "dependencies": [
+          "magnus",
+          "oathweave",
+          "hivemem"
+        ],
+        "connection": {
+          "browserPrefix": "/api/ardentstudio",
+          "consolePath": "/studio",
+          "nativeApis": {},
+          "internalEndpoints": {
+            "api": "http://ardentstudio:8097"
+          }
+        }
+      }
+    },
+    "cindertrace": {
+      "image": "ghcr.io/hivemagnus/cindertrace@sha256:77527ff19a7989bdcf8495b1f37dda625102b6708b4a3cc8c5801032f1565738",
+      "kind": "application",
+      "storageFormat": "cindertrace-v1",
+      "requiresLocal": [
+        "cindertrace-postgres",
+        "cindertrace-redis"
+      ],
+      "service": {
+        "user": "1000:1000",
+        "networks": [
+          "default",
+          "cindertrace-data"
+        ],
+        "depends_on": {
+          "cindertrace-postgres": {
+            "condition": "service_healthy"
+          },
+          "cindertrace-redis": {
+            "condition": "service_healthy"
+          }
+        },
+        "healthcheck": {
+          "test": [
+            "CMD",
+            "node",
+            "-e",
+            "fetch('https://localhost:4101/ready').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"
+          ],
+          "interval": "2s",
+          "timeout": "5s",
+          "retries": 40,
+          "start_period": "5s"
+        }
+      },
+      "initialization": {
+        "image": "ghcr.io/hivemagnus/cindertrace@sha256:77527ff19a7989bdcf8495b1f37dda625102b6708b4a3cc8c5801032f1565738",
+        "command": [
+          "node",
+          "scripts/apply-migrations.mjs"
+        ],
+        "verificationCommand": [
+          "node",
+          "scripts/apply-migrations.mjs",
+          "--verify-current"
+        ],
+        "workingDirectory": "/app/services/security-fusion"
+      },
+      "version": "0.14.0",
+      "catalog": {
+        "displayName": "Cindertrace",
+        "description": "Security collection, cases, investigations, evidence and response approvals.",
+        "repository": "https://github.com/HiveMagnus/Cindertrace",
+        "documentation": "https://github.com/HiveMagnus/Cindertrace/blob/HEAD/README.md",
+        "license": "https://github.com/HiveMagnus/Cindertrace/blob/HEAD/LICENSE",
+        "licenseSpdx": "Apache-2.0",
+        "consoleSection": "security",
+        "required": false,
+        "dependencies": [
+          "oathweave",
+          "cindertrace-postgres",
+          "cindertrace-redis"
+        ],
+        "connection": {
+          "browserPrefix": "/api/cindertrace",
+          "consolePath": "/security-fusion",
+          "nativeApis": {
+            "security": "/api/v1/security-fusion"
+          },
+          "internalEndpoints": {
+            "api": "https://cindertrace:4101"
+          }
+        },
+        "capabilities": {
+          "events.v1": {
+            "path": "/hive/events"
+          },
+          "audit.v1": {
+            "path": "/audit/export"
+          }
+        }
+      }
+    },
+    "cindertrace-collector": {
+      "image": "ghcr.io/hivemagnus/cindertrace@sha256:77527ff19a7989bdcf8495b1f37dda625102b6708b4a3cc8c5801032f1565738",
+      "kind": "application",
+      "storageFormat": "cindertrace-collector-state-v1",
+      "requiresLocal": [
+        "cindertrace"
+      ],
+      "service": {
+        "user": "1000:1000",
+        "command": [
+          "node",
+          "services/security-collector/dist/index.js"
+        ],
+        "depends_on": {
+          "cindertrace": {
+            "condition": "service_healthy"
+          }
+        },
+        "healthcheck": {
+          "test": [
+            "CMD",
+            "node",
+            "-e",
+            "const f=require('fs'),t='security-collector/'+'dist/index.js';process.exit(f.readdirSync('/proc').some((p)=>{try{return /^[0-9]+$/.test(p)&&f.readFileSync('/proc/'+p+'/cmdline','utf8').includes(t)}catch{return false}})?0:1)"
+          ],
+          "interval": "2s",
+          "timeout": "5s",
+          "retries": 40,
+          "start_period": "5s"
+        }
+      },
+      "version": "0.14.0",
+      "catalog": {
+        "displayName": "Cindertrace collector",
+        "description": "Reads security sources outside the installation, such as a logging host's Loki, and sends signed batches to Cindertrace.",
+        "repository": "https://github.com/HiveMagnus/Cindertrace",
+        "documentation": "https://github.com/HiveMagnus/Cindertrace/blob/HEAD/README.md",
+        "license": "https://github.com/HiveMagnus/Cindertrace/blob/HEAD/LICENSE",
+        "licenseSpdx": "Apache-2.0",
+        "consoleSection": null,
+        "required": false,
+        "dependencies": [
+          "cindertrace"
+        ],
+        "connection": {
+          "browserPrefix": null,
+          "consolePath": null,
+          "nativeApis": {},
+          "internalEndpoints": {}
+        }
+      }
+    },
+    "cindertrace-postgres": {
+      "image": "ghcr.io/hivemagnus/hive-postgres@sha256:7677246589004b744ec10f074c1598b53410974b643e90976e22524a6f2b1115",
+      "kind": "datastore",
+      "storageFormat": "cindertrace-postgres-18-runtime2",
+      "service": {
+        "user": "1000:1000",
+        "tmpfs": [
+          "/var/run/postgresql"
+        ],
+        "environment": {
+          "PGDATA": "/data/pgdata",
+          "POSTGRES_DB": "cindertrace",
+          "POSTGRES_USER": "cindertrace",
+          "POSTGRES_PASSWORD_FILE": "/config/password",
+          "POSTGRES_INITDB_ARGS": "--data-checksums"
+        },
+        "networks": [
+          "cindertrace-data"
+        ],
+        "healthcheck": {
+          "test": [
+            "CMD",
+            "pg_isready",
+            "-h",
+            "127.0.0.1",
+            "-U",
+            "cindertrace",
+            "-d",
+            "cindertrace"
+          ],
+          "interval": "2s",
+          "timeout": "5s",
+          "retries": 40,
+          "start_period": "5s"
+        }
+      },
+      "readableFormats": [
+        "cindertrace-postgres-18-runtime2"
+      ],
+      "migration": {
+        "from": "cindertrace-postgres-18",
+        "command": [
+          "hive-pg-reconcile"
+        ]
+      },
+      "version": "18.7",
+      "catalog": {
+        "displayName": "Cindertrace PostgreSQL",
+        "description": "Private PostgreSQL datastore for Cindertrace.",
+        "repository": "https://github.com/postgres/postgres",
+        "documentation": "https://www.postgresql.org/docs/",
+        "license": "https://www.postgresql.org/about/licence/",
+        "licenseSpdx": "PostgreSQL",
+        "consoleSection": null,
+        "required": false,
+        "dependencies": [],
+        "connection": {
+          "browserPrefix": null,
+          "consolePath": null,
+          "nativeApis": {},
+          "internalEndpoints": {}
+        }
+      }
+    },
+    "cindertrace-redis": {
+      "image": "ghcr.io/hivemagnus/hive-redis@sha256:68e9be3b371dc92b2c8da48b4f5e20ece659632e267017d08b304ff72cf962fa",
+      "kind": "datastore",
+      "storageFormat": "redis-aof-v1",
+      "service": {
+        "user": "1000:1000",
+        "command": [
+          "redis-server",
+          "/config/redis.conf"
+        ],
+        "networks": [
+          "cindertrace-data"
+        ],
+        "healthcheck": {
+          "test": [
+            "CMD-SHELL",
+            "REDISCLI_AUTH=\"$(sed -n \"s/^requirepass //p\" /config/redis.conf)\" redis-cli --no-auth-warning ping | grep -q PONG"
+          ],
+          "interval": "2s",
+          "timeout": "3s",
+          "retries": 20
+        }
+      },
+      "version": "8.2.12",
+      "catalog": {
+        "displayName": "Cindertrace Redis",
+        "description": "Private Redis datastore for Cindertrace.",
+        "repository": "https://github.com/redis/redis",
+        "documentation": "https://redis.io/docs/latest/",
+        "license": "https://github.com/redis/redis/blob/unstable/LICENSE.txt",
+        "licenseSpdx": null,
+        "consoleSection": null,
+        "required": false,
+        "dependencies": [],
+        "connection": {
+          "browserPrefix": null,
+          "consolePath": null,
+          "nativeApis": {},
+          "internalEndpoints": {}
+        }
+      }
+    },
+    "embermend": {
+      "image": "ghcr.io/hivemagnus/embermend@sha256:610b62e54e2fbc5048e01a96891fb995637b345b89507c08e5179fced2f458ef",
+      "kind": "application",
+      "storageFormat": "embermend-v1",
+      "requiresLocal": [
+        "magnus",
+        "oathweave",
+        "hivexui",
+        "embermend-postgres",
+        "embermend-worker"
+      ],
+      "service": {
+        "user": "1000:1000",
+        "networks": [
+          "default",
+          "embermend-data"
+        ],
+        "depends_on": {
+          "embermend-postgres": {
+            "condition": "service_healthy"
+          }
+        },
+        "command": [
+          "api"
+        ],
+        "healthcheck": {
+          "test": [
+            "CMD",
+            "node",
+            "/app/healthcheck.mjs"
+          ],
+          "interval": "2s",
+          "timeout": "5s",
+          "retries": 40,
+          "start_period": "5s"
+        }
+      },
+      "initialization": {
+        "image": "ghcr.io/hivemagnus/embermend@sha256:610b62e54e2fbc5048e01a96891fb995637b345b89507c08e5179fced2f458ef",
+        "command": [
+          "migrate"
+        ],
+        "verificationCommand": [
+          "verify-initialization"
+        ]
+      },
+      "version": "0.9.0",
+      "catalog": {
+        "repository": "https://github.com/HiveMagnus/Embermend",
+        "documentation": "https://github.com/HiveMagnus/Embermend/blob/HEAD/README.md",
+        "license": "https://github.com/HiveMagnus/Embermend/blob/HEAD/LICENSE",
+        "licenseSpdx": "Apache-2.0",
+        "required": false,
+        "displayName": "Embermend",
+        "description": "Assessment, recommendations, authorized remediation and independent verification through Magnus.",
+        "consoleSection": "embermend",
+        "dependencies": [
+          "magnus",
+          "oathweave",
+          "hivexui",
+          "embermend-postgres",
+          "embermend-worker"
+        ],
+        "connection": {
+          "browserPrefix": "/api/embermend",
+          "consolePath": null,
+          "nativeApis": {},
+          "internalEndpoints": {
+            "api": "http://embermend:4180"
+          }
+        },
+        "capabilities": {
+          "events.v1": {
+            "path": "/api/v1/hive/events"
+          }
+        }
+      }
+    },
+    "embermend-postgres": {
+      "image": "ghcr.io/hivemagnus/hive-postgres@sha256:7677246589004b744ec10f074c1598b53410974b643e90976e22524a6f2b1115",
+      "kind": "datastore",
+      "storageFormat": "embermend-postgres-18-runtime2",
+      "service": {
+        "user": "1000:1000",
+        "networks": [
+          "embermend-data"
+        ],
+        "tmpfs": [
+          "/var/run/postgresql"
+        ],
+        "environment": {
+          "PGDATA": "/data/pgdata",
+          "POSTGRES_DB": "embermend",
+          "POSTGRES_USER": "embermend",
+          "POSTGRES_PASSWORD_FILE": "/config/password",
+          "POSTGRES_INITDB_ARGS": "--data-checksums"
+        },
+        "healthcheck": {
+          "test": [
+            "CMD",
+            "pg_isready",
+            "-h",
+            "127.0.0.1",
+            "-U",
+            "embermend",
+            "-d",
+            "embermend"
+          ],
+          "interval": "2s",
+          "timeout": "5s",
+          "retries": 40,
+          "start_period": "5s"
+        }
+      },
+      "readableFormats": [
+        "embermend-postgres-18-runtime2"
+      ],
+      "migration": {
+        "from": "unversioned",
+        "command": [
+          "bash",
+          "-euc",
+          "[[ $(id -u) != 0 && \"$PGDATA\" == /data/pgdata && ! -L \"$PGDATA\" && ! -L \"$PGDATA/PG_VERSION\" && $(cat \"$PGDATA/PG_VERSION\") == 18 && ! -L \"$PGDATA/.hive-runtime-collation\" && $(cat \"$PGDATA/.hive-runtime-collation\") == \"$(cat /usr/share/hive/postgres-runtime-id)\" ]]; exec pg_checksums --check -D \"$PGDATA\""
+        ]
+      },
+      "version": "18.7",
+      "catalog": {
+        "displayName": "Embermend PostgreSQL",
+        "description": "Private authoritative security records and durable jobs.",
+        "repository": "https://github.com/postgres/postgres",
+        "documentation": "https://www.postgresql.org/docs/",
+        "license": "https://www.postgresql.org/about/licence/",
+        "licenseSpdx": "PostgreSQL",
+        "required": false,
+        "consoleSection": null,
+        "dependencies": [],
+        "connection": {
+          "browserPrefix": null,
+          "consolePath": null,
+          "nativeApis": {},
+          "internalEndpoints": {}
+        }
+      }
+    },
+    "embermend-worker": {
+      "image": "ghcr.io/hivemagnus/embermend@sha256:610b62e54e2fbc5048e01a96891fb995637b345b89507c08e5179fced2f458ef",
+      "kind": "application",
+      "storageFormat": "embermend-worker-stateless-v1",
+      "requiresLocal": [
+        "embermend-postgres"
+      ],
+      "service": {
+        "user": "1000:1000",
+        "networks": [
+          "default",
+          "embermend-data"
+        ],
+        "depends_on": {
+          "embermend-postgres": {
+            "condition": "service_healthy"
+          }
+        },
+        "command": [
+          "worker"
+        ],
+        "healthcheck": {
+          "test": [
+            "CMD",
+            "node",
+            "/app/healthcheck.mjs",
+            "worker"
+          ],
+          "interval": "2s",
+          "timeout": "5s",
+          "retries": 40,
+          "start_period": "5s"
+        }
+      },
+      "version": "0.9.0",
+      "catalog": {
+        "repository": "https://github.com/HiveMagnus/Embermend",
+        "documentation": "https://github.com/HiveMagnus/Embermend/blob/HEAD/README.md",
+        "license": "https://github.com/HiveMagnus/Embermend/blob/HEAD/LICENSE",
+        "licenseSpdx": "Apache-2.0",
+        "required": false,
+        "displayName": "Embermend worker",
+        "description": "Durable scheduling and orchestration. Repository code runs only in admitted Magnus workers.",
+        "consoleSection": null,
+        "dependencies": [
+          "magnus",
+          "embermend-postgres"
+        ],
+        "connection": {
+          "browserPrefix": null,
+          "consolePath": null,
+          "nativeApis": {},
+          "internalEndpoints": {}
+        }
+      }
+    },
+    "hive-registry": {
+      "image": "ghcr.io/hivemagnus/hive-registry@sha256:cae7f3e647f6c4c9f04d6de09f104829a62492c0ebd714f56d824e87395fc50a",
+      "kind": "application",
+      "version": "1.9.0",
+      "storageFormat": "hive-registry-v2",
+      "readableFormats": [
+        "hive-registry-v2"
+      ],
+      "migration": {
+        "from": "hive-registry-v1",
+        "command": [
+          "node",
+          "/app/dist/cli.js",
+          "migrate"
+        ]
+      },
+      "catalog": {
+        "displayName": "Hive Registry",
+        "description": "Install catalog and lookup API for this installation. Not the HiveSkills skills registry.",
+        "repository": "https://github.com/HiveMagnus/Hive",
+        "documentation": "https://github.com/HiveMagnus/Hive/blob/HEAD/docs/hive-registry-api.md",
+        "license": "https://github.com/HiveMagnus/Hive/blob/HEAD/LICENSE",
+        "licenseSpdx": "Apache-2.0",
+        "consoleSection": null,
+        "required": true,
+        "dependencies": [],
+        "connection": {
+          "browserPrefix": "/api/registry",
+          "consolePath": null,
+          "nativeApis": {},
+          "internalEndpoints": {
+            "api": "http://hive-registry:8095"
+          }
+        },
+        "capabilities": {
+          "inventory.v1": {
+            "path": "/v1/inventory"
+          }
+        }
+      },
+      "service": {
+        "user": "1000:1000",
+        "networks": [
+          "default"
+        ],
+        "healthcheck": {
+          "test": [
+            "CMD",
+            "node",
+            "/app/dist/cli.js",
+            "health"
+          ],
+          "interval": "2s",
+          "timeout": "4s",
+          "retries": 30,
+          "start_period": "2s"
+        }
+      }
+    },
+    "hivexui": {
+      "image": "ghcr.io/hivemagnus/hivexui-ops@sha256:cca878b98571755289c31e40e753555c81fde686593620ed7ba64ba0e60dbf18",
+      "kind": "static-ui",
+      "service": {
+        "user": "101:101",
+        "healthcheck": {
+          "test": [
+            "CMD",
+            "wget",
+            "-q",
+            "-O",
+            "/dev/null",
+            "http://127.0.0.1:8080/"
+          ],
+          "interval": "2s",
+          "timeout": "3s",
+          "retries": 20
+        }
+      },
+      "version": "0.25.1",
+      "catalog": {
+        "displayName": "HiveXUI",
+        "description": "The browser console for every installed Hive:Magnus product.",
+        "repository": "https://github.com/HiveMagnus/HiveXUI",
+        "documentation": "https://github.com/HiveMagnus/HiveXUI/blob/HEAD/README.md",
+        "license": "https://github.com/HiveMagnus/HiveXUI/blob/HEAD/LICENSE",
+        "licenseSpdx": "Apache-2.0",
+        "consoleSection": null,
+        "required": true,
+        "dependencies": [],
+        "connection": {
+          "browserPrefix": null,
+          "consolePath": "/",
+          "nativeApis": {},
+          "internalEndpoints": {
+            "ui": "http://hivexui:8080"
+          }
+        }
+      }
+    },
+    "ingress": {
+      "image": "ghcr.io/hivemagnus/hive-ingress@sha256:b3a8fe43f19929970ec91477384d72f03cfc6734817c78a90db571dfe8152972",
+      "kind": "ingress",
+      "requiresLocal": [
+        "hivexui"
+      ],
+      "service": {
+        "user": "1000:1000",
+        "command": [
+          "caddy",
+          "run",
+          "--config",
+          "/config/Caddyfile",
+          "--adapter",
+          "caddyfile"
+        ],
+        "healthcheck": {
+          "test": [
+            "CMD",
+            "wget",
+            "-q",
+            "-O",
+            "/dev/null",
+            "http://127.0.0.1:8081/ready"
+          ],
+          "interval": "2s",
+          "timeout": "3s",
+          "retries": 20
+        },
+        "depends_on": {
+          "hivexui": {
+            "condition": "service_healthy"
+          }
+        }
+      },
+      "version": "2.0.12",
+      "catalog": {
+        "displayName": "Hive Ingress",
+        "description": "HTTPS entry point with explicit browser and native path mappings.",
+        "repository": "https://github.com/HiveMagnus/Hive",
+        "documentation": "https://github.com/HiveMagnus/Hive/blob/HEAD/deployment/README.md",
+        "license": "https://github.com/HiveMagnus/Hive/blob/HEAD/LICENSE",
+        "licenseSpdx": "Apache-2.0",
+        "consoleSection": null,
+        "required": true,
+        "dependencies": [
+          "hivexui"
+        ],
+        "connection": {
+          "browserPrefix": null,
+          "consolePath": null,
+          "nativeApis": {},
+          "internalEndpoints": {}
+        }
+      }
+    },
+    "magnus": {
+      "image": "ghcr.io/hivemagnus/magnus-server@sha256:1f6993096ec8e505e07c079ce78f752fe0585d2c11de6945b624e45c256816e7",
+      "kind": "application",
+      "storageFormat": "magnus-v2",
+      "requiresLocal": [
+        "magnus-postgres",
+        "magnus-redis"
+      ],
+      "service": {
+        "user": "1000:1000",
+        "networks": [
+          "default",
+          "magnus-data"
+        ],
+        "depends_on": {
+          "magnus-postgres": {
+            "condition": "service_healthy"
+          },
+          "magnus-redis": {
+            "condition": "service_healthy"
+          }
+        },
+        "healthcheck": {
+          "test": [
+            "CMD",
+            "node",
+            "-e",
+            "fetch('https://localhost:4000/').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"
+          ],
+          "interval": "2s",
+          "timeout": "5s",
+          "retries": 40,
+          "start_period": "5s"
+        }
+      },
+      "initialization": {
+        "image": "ghcr.io/hivemagnus/magnus-server@sha256:1f6993096ec8e505e07c079ce78f752fe0585d2c11de6945b624e45c256816e7",
+        "command": [
+          "migrate"
+        ],
+        "verificationCommand": [
+          "verify-initialization"
+        ]
+      },
+      "readableFormats": [
+        "magnus-v2"
+      ],
+      "migration": {
+        "from": "magnus-v1",
+        "command": [
+          "migrate"
+        ]
+      },
+      "version": "4.6.0",
+      "embermendProtocol": 1,
+      "upgrade": {
+        "minUpgradeFrom": "4.0.0",
+        "removedEnvironment": [
+          "IAM_CORE_URL",
+          "IAM_TOKEN_ISSUER",
+          "IAM_TOKEN_AUDIENCE",
+          "HIVE_ROUTER_ADMIN_URL",
+          "HIVE_ROUTER_CA_PATH"
+        ]
+      },
+      "agentPackage": {
+        "name": "@hivemagnus/magnus-agent",
+        "version": "4.6.0",
+        "integrity": "sha512-NqWDzRpVHLWs+bHfm5rNZXET73K30kapiM4aoHYQsFk9ZLepsVqkkeoJE7T+qoKdLsDTPW/CdAlldY9YIYwApw=="
+      },
+      "catalog": {
+        "displayName": "Magnus",
+        "description": "Fleet control, authenticated jobs, privileged host operations and agent execution.",
+        "repository": "https://github.com/HiveMagnus/Magnus",
+        "documentation": "https://github.com/HiveMagnus/Magnus/blob/HEAD/README.md",
+        "license": "https://github.com/HiveMagnus/Magnus/blob/HEAD/LICENSE",
+        "licenseSpdx": "Apache-2.0",
+        "consoleSection": "fleet",
+        "required": false,
+        "dependencies": [
+          "oathweave",
+          "magnus-postgres",
+          "magnus-redis"
+        ],
+        "connection": {
+          "browserPrefix": "/api/magnus",
+          "consolePath": "/fleet",
+          "nativeApis": {},
+          "internalEndpoints": {
+            "api": "https://magnus:4000"
+          }
+        },
+        "capabilities": {
+          "events.v1": {
+            "path": "/hive/events"
+          }
+        },
+        "serviceCapabilities": [
+          {
+            "name": "ardent.recovery.v1",
+            "since": "3.3.0"
+          },
+          {
+            "name": "ardent.lineage.v1",
+            "since": "3.3.0"
+          },
+          {
+            "name": "artifact-transfer.v2",
+            "since": "3.3.0"
+          }
+        ]
+      }
+    },
+    "magnus-gateway": {
+      "image": "ghcr.io/hivemagnus/magnus-fleet-gateway@sha256:606d934f709311fb013618e366c9888e39ad0690a555ef5675df14e616b810d0",
+      "kind": "application",
+      "storageFormat": "magnus-gateway-known-hosts-v1",
+      "requiresLocal": [
+        "magnus"
+      ],
+      "service": {
+        "user": "1000:1000",
+        "depends_on": {
+          "magnus": {
+            "condition": "service_healthy"
+          }
+        },
+        "healthcheck": {
+          "test": [
+            "CMD",
+            "magnus-fleet-gateway",
+            "healthcheck"
+          ],
+          "interval": "2s",
+          "timeout": "5s",
+          "retries": 40,
+          "start_period": "5s"
+        }
+      },
+      "version": "4.6.0",
+      "catalog": {
+        "displayName": "Magnus Fleet Gateway",
+        "description": "Optional web terminal for the Magnus console. Holds the restricted SSH key. Off unless selected.",
+        "repository": "https://github.com/HiveMagnus/Magnus",
+        "documentation": "https://github.com/HiveMagnus/Magnus/blob/HEAD/services/fleet-gateway/README.md",
+        "license": "https://github.com/HiveMagnus/Magnus/blob/HEAD/LICENSE",
+        "licenseSpdx": "Apache-2.0",
+        "consoleSection": null,
+        "required": false,
+        "dependencies": [
+          "magnus"
+        ],
+        "connection": {
+          "browserPrefix": "/api/magnus/terminal",
+          "consolePath": null,
+          "nativeApis": {},
+          "internalEndpoints": {
+            "api": "https://magnus-gateway:4310"
+          }
+        }
+      }
+    },
+    "magnus-postgres": {
+      "image": "ghcr.io/hivemagnus/hive-postgres@sha256:4759c27f1f50d40a74a69d68a1e4856a86c11d5d3b354252e27b2c9909a376e8",
+      "kind": "datastore",
+      "storageFormat": "magnus-postgres-17-runtime2",
+      "service": {
+        "user": "1000:1000",
+        "tmpfs": [
+          "/var/run/postgresql"
+        ],
+        "environment": {
+          "PGDATA": "/data/pgdata",
+          "POSTGRES_DB": "magnus",
+          "POSTGRES_USER": "magnus",
+          "POSTGRES_PASSWORD_FILE": "/config/password",
+          "POSTGRES_INITDB_ARGS": "--data-checksums"
+        },
+        "networks": [
+          "magnus-data"
+        ],
+        "healthcheck": {
+          "test": [
+            "CMD",
+            "pg_isready",
+            "-h",
+            "127.0.0.1",
+            "-U",
+            "magnus",
+            "-d",
+            "magnus"
+          ],
+          "interval": "2s",
+          "timeout": "5s",
+          "retries": 40,
+          "start_period": "5s"
+        }
+      },
+      "readableFormats": [
+        "magnus-postgres-17-runtime2"
+      ],
+      "migration": {
+        "from": "magnus-postgres-17",
+        "command": [
+          "hive-pg-reconcile"
+        ]
+      },
+      "version": "17.12",
+      "catalog": {
+        "displayName": "Magnus PostgreSQL",
+        "description": "Private PostgreSQL datastore for Magnus.",
+        "repository": "https://github.com/postgres/postgres",
+        "documentation": "https://www.postgresql.org/docs/",
+        "license": "https://www.postgresql.org/about/licence/",
+        "licenseSpdx": "PostgreSQL",
+        "consoleSection": null,
+        "required": false,
+        "dependencies": [],
+        "connection": {
+          "browserPrefix": null,
+          "consolePath": null,
+          "nativeApis": {},
+          "internalEndpoints": {}
+        }
+      }
+    },
+    "magnus-redis": {
+      "image": "ghcr.io/hivemagnus/hive-redis@sha256:68e9be3b371dc92b2c8da48b4f5e20ece659632e267017d08b304ff72cf962fa",
+      "kind": "datastore",
+      "storageFormat": "redis-aof-v1",
+      "service": {
+        "user": "1000:1000",
+        "command": [
+          "redis-server",
+          "/config/redis.conf"
+        ],
+        "networks": [
+          "magnus-data"
+        ],
+        "healthcheck": {
+          "test": [
+            "CMD-SHELL",
+            "REDISCLI_AUTH=\"$(sed -n \"s/^requirepass //p\" /config/redis.conf)\" redis-cli --no-auth-warning ping | grep -q PONG"
+          ],
+          "interval": "2s",
+          "timeout": "3s",
+          "retries": 20
+        }
+      },
+      "version": "8.2.12",
+      "catalog": {
+        "displayName": "Magnus Redis",
+        "description": "Private Redis datastore for Magnus.",
+        "repository": "https://github.com/redis/redis",
+        "documentation": "https://redis.io/docs/latest/",
+        "license": "https://github.com/redis/redis/blob/unstable/LICENSE.txt",
+        "licenseSpdx": null,
+        "consoleSection": null,
+        "required": false,
+        "dependencies": [],
+        "connection": {
+          "browserPrefix": null,
+          "consolePath": null,
+          "nativeApis": {},
+          "internalEndpoints": {}
+        }
+      }
+    },
+    "oathweave": {
+      "image": "ghcr.io/hivemagnus/oathweave@sha256:572b51bcdd134569babb55877229dd1816ad9ffb1aa8878bd57eb55c9e0d3a1f",
+      "storageFormat": "oathweave-managed-format-4",
+      "kind": "application",
+      "service": {
+        "user": "1000:1000",
+        "healthcheck": {
+          "test": [
+            "CMD",
+            "node",
+            "/app/healthcheck.mjs"
+          ],
+          "interval": "2s",
+          "timeout": "4s",
+          "start_period": "2s",
+          "retries": 30
+        },
+        "networks": [
+          "default",
+          "identity-data"
+        ],
+        "depends_on": {
+          "oathweave-redis": {
+            "condition": "service_healthy"
+          }
+        }
+      },
+      "requiresLocal": [
+        "oathweave-redis"
+      ],
+      "readableFormats": [
+        "oathweave-managed-format-4"
+      ],
+      "migration": {
+        "from": "oathweave-managed-format-3",
+        "command": [
+          "migrate",
+          "--backup-dir",
+          "/data/migration-backups"
+        ]
+      },
+      "version": "2.12.0",
+      "catalog": {
+        "displayName": "Oathweave",
+        "description": "Identity, authentication, authorization, OAuth/OIDC and service identities.",
+        "repository": "https://github.com/HiveMagnus/Oathweave",
+        "documentation": "https://github.com/HiveMagnus/Oathweave/blob/HEAD/README.md",
+        "license": "https://github.com/HiveMagnus/Oathweave/blob/HEAD/LICENSE",
+        "licenseSpdx": "Apache-2.0",
+        "consoleSection": "identity",
+        "required": true,
+        "dependencies": [
+          "oathweave-redis"
+        ],
+        "connection": {
+          "browserPrefix": "/api/oathweave",
+          "consolePath": null,
+          "nativeApis": {},
+          "internalEndpoints": {
+            "api": "https://oathweave:4200"
+          }
+        }
+      }
+    },
+    "oathweave-redis": {
+      "image": "ghcr.io/hivemagnus/hive-redis@sha256:68e9be3b371dc92b2c8da48b4f5e20ece659632e267017d08b304ff72cf962fa",
+      "kind": "datastore",
+      "storageFormat": "redis-aof-v1",
+      "service": {
+        "user": "1000:1000",
+        "command": [
+          "redis-server",
+          "/config/redis.conf"
+        ],
+        "networks": [
+          "identity-data"
+        ],
+        "healthcheck": {
+          "test": [
+            "CMD-SHELL",
+            "REDISCLI_AUTH=\"$(sed -n \"s/^requirepass //p\" /config/redis.conf)\" redis-cli --no-auth-warning ping | grep -q PONG"
+          ],
+          "interval": "2s",
+          "timeout": "3s",
+          "retries": 20
+        }
+      },
+      "version": "8.2.12",
+      "catalog": {
+        "displayName": "Oathweave Redis",
+        "description": "Private Redis datastore for Oathweave.",
+        "repository": "https://github.com/redis/redis",
+        "documentation": "https://redis.io/docs/latest/",
+        "license": "https://github.com/redis/redis/blob/unstable/LICENSE.txt",
+        "licenseSpdx": null,
+        "consoleSection": null,
+        "required": true,
+        "dependencies": [],
+        "connection": {
+          "browserPrefix": null,
+          "consolePath": null,
+          "nativeApis": {},
+          "internalEndpoints": {}
+        }
+      }
+    }
+  },
+  "controllerSHA256": "e8d432cef728abdacd9e8fe002dbba83efc7829d688146bbd03fd74b21b80af7",
+  "link": {
+    "protocol": 1,
+    "accepts": [
+      1
+    ],
+    "toolImage": "ghcr.io/hivemagnus/hive-registry@sha256:cae7f3e647f6c4c9f04d6de09f104829a62492c0ebd714f56d824e87395fc50a"
+  },
+  "upgrade": {
+    "minSuiteFrom": "3.25.9"
+  },
+  "withdrawn": [
+    {
+      "version": "3.2.1",
+      "action": "refuse",
+      "reason": "Tagged but never published: a fresh image scan rejected its PostgreSQL libxslt dependency before publication",
+      "replacement": "3.2.2"
+    },
+    {
+      "version": "3.12.8",
+      "action": "refuse",
+      "reason": "Tagged but never published: the release image gate found CVE-2026-121707 in the effect package",
+      "replacement": "3.12.9"
+    },
+    {
+      "version": "3.14.0",
+      "action": "warn",
+      "reason": "Magnus 3.3.0 host agents hold native backups and upgrades of Ardent 3.2.0 profiles, and agent-definition installs fail with 500",
+      "replacement": "3.14.3"
+    },
+    {
+      "version": "3.14.1",
+      "action": "warn",
+      "reason": "Agent-definition installs fail with 500 (Magnus 3.3.3)",
+      "replacement": "3.14.3"
+    },
+    {
+      "version": "3.17.0",
+      "action": "refuse",
+      "reason": "Its upgrade refuses an environment value written double-quoted and escaped (as administrator access publication writes JSON) after the one-way migrations have run, and so does a rollback to it",
+      "replacement": "3.17.1"
+    },
+    {
+      "version": "3.21.2",
+      "action": "refuse",
+      "reason": "Tagged but never published: the release image gate found CVE-2026-140009 (ws) in ChatterMost and CVE-2026-107494 (OpenSSL) in HiveXUI and the Redis image",
+      "replacement": "3.21.3"
+    }
+  ]
+}

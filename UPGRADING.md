@@ -34,7 +34,7 @@ holds its transaction for recovery, as described in
 delete transaction or runtime receipts to force another attempt. See also
 [the upgrade procedure](deployment/QUICKSTART.md#8-upgrade).
 
-## Separate Ops and Agent management origins
+## Suite 4.0.8: Separate Ops and Agent management origins
 
 Deploy the compatible Oathweave and HiveXUI runtimes on Ops before upgrading each linked Agent.
 The signed release keeps existing configuration working. To introduce a dedicated Ops origin, use
