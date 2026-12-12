@@ -13,8 +13,9 @@ linked Agent console. Each Agent can continue to serve its enrolled console URL.
 2. Set `console.managementOrigin` to the exact Ops HTTPS origin and set
    `firewall.managementOperators` to the operator source CIDRs. The origin uses the installation's
    configured console HTTPS port. Put the certificate chain and owner-only private key at
-   `management.crt` and `management.key` in the ingress configuration directory. Renew this
-   certificate through the process that owns it. Keep the original console certificate.
+   `management.crt` and `management.key` in the ingress configuration directory, owned by the
+   same account as the existing ingress certificate files. Renew this certificate through the
+   process that owns it. Keep the original console certificate.
 3. Keep `IAM_BROWSER_ISSUER` and `IAM_BROWSER_API_BASE_URL` at the existing issuer. Set
    `IAM_BROWSER_AUTHORIZATION_URL` to `https://ops.example.com/auth/authorize` and allow the
    exact Ops origin in the Oathweave browser CORS configuration. Add the exact new Ops callback
