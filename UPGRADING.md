@@ -27,6 +27,19 @@ Crossing a storage boundary can require restoring the archive and reconciling la
 If a step stops or its outcome is uncertain, [recover the held transaction](deployment/README.md#when-a-command-stops-transactions-and-recovery).
 Never delete receipts to force a retry.
 
+## Suite 4.0.9: Tailscale access for Ops and Agent consoles
+
+Upgrade Ops first, then each linked Agent. From 4.0.8 the product images and storage
+formats are unchanged. No migration flag is needed. A split from Suite 3.25.9 still
+requires migration approval.
+
+Guided setup now offers the detected Tailscale IPv4 address and tailnet UI sources.
+Existing installations keep their bind address and allowed networks. Check the
+[browser access policy](deployment/FIREWALL.md#browser-access-on-a-new-installation)
+on both servers, including any separate Ops management origin. Test direct Ops sign-in
+and the Agent redirect from a second authorized device. Run `hive.sh doctor` to check
+that the ingress preserves client addresses.
+
 ## Suite 4.0.8: Separate Ops and Agent management origins
 
 Deploy the compatible Oathweave and HiveXUI runtimes on Ops before upgrading each linked Agent.
