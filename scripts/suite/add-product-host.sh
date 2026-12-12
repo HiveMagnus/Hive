@@ -15,6 +15,9 @@ set +x +v
 set -Eeuo pipefail
 umask 077
 read -r input
+installation_kind=$(jq -r '.kind // "suite"' <<< "$input")
+ops_directory_client=magnus-agent-directory
+ops_audit_client=cindertrace-audit-linked
 directory=$(jq -er .directory <<< "$input")
 installation=$(jq -er .installation <<< "$input")
 host=$(jq -er .host <<< "$input")
@@ -171,7 +174,7 @@ case "$product" in
       [[ -f "$magnus_environment" && ! -L "$magnus_environment" ]] || die "$magnus_environment is missing"
     fi;;
 esac
-if [[ "$product" == ardentstudio ]]; then
+if [[ "$installation_kind" != ops && "$product" == ardentstudio ]]; then
   running hivemem || die 'Ardent Project Studio needs HiveMem running on this host'
 fi
 for file in "$magnus_environment" "$memory_environment"; do
@@ -210,7 +213,7 @@ else die 'The installation names no operator account: a fresh installation has b
   die 'ChatterMost needs the operator email: bootstrap.adminEmail, or nativeMigration.adminAccount.email on a migrated installation'
 # Oathweave signs client_credentials tokens with its native issuer, on which HiveMem links services.
 native_issuer=$(get "$oathweave_environment" JWT_ISSUER)
-if [[ "$product" == ardentstudio || ( "$product" == magnus && "$magnus_memory" == true ) ]]; then
+if [[ ( "$product" == ardentstudio && "$installation_kind" != ops ) || ( "$product" == magnus && "$magnus_memory" == true ) ]]; then
   [[ "$native_issuer" =~ ^[A-Za-z0-9._:/-]{1,256}$ ]] || die 'Oathweave has no JWT_ISSUER for its service tokens'
   [[ -f "$memory_environment" && ! -L "$memory_environment" ]] || die "$memory_environment is missing"
 fi
@@ -261,6 +264,7 @@ ensure_secret() { # NAME [LENGTH]
 }
 secret() { cat "$state/secrets/$1"; }
 if [[ -n "$account_id_name" ]]; then ensure_secret "$account_id_name" "$id_length"; fi
+if [[ "$installation_kind" == ops && "$product" == cindertrace ]]; then ensure_secret "$ops_audit_client"; fi
 while IFS= read -r name; do ensure_secret "$name"; done < <(hive_full_secret_names "$product")
 if [[ "$product" == magnus && "$magnus_memory" == true ]]; then ensure_secret magnus-hivemem-client; fi
 
@@ -338,6 +342,7 @@ fi
 # Oathweave machine clients: Studio's and Embermend's service identities, Magnus's HiveMem identity.
 machine_product=''
 case "$product" in ardentstudio|embermend) machine_product=$product;; magnus) [[ "$magnus_memory" != true ]] || machine_product=magnus;; esac
+if [[ "$installation_kind" == ops && "$product" == cindertrace ]]; then machine_product=$ops_audit_client; fi
 if [[ -n "$machine_product" ]]; then
   clients=$(hive_full_machine_clients "$machine_product")
   machine_policies=$(json_entry "$oathweave_environment" IAM_MACHINE_CLIENT_POLICIES '{}' object)
@@ -349,6 +354,16 @@ if [[ -n "$machine_product" ]]; then
   done < <(jq -r 'keys[]' <<< "$clients")
   oathweave_update=$(jq -c --argjson policies "$machine_policies" --argjson secrets "$machine_secrets" --argjson clients "$clients" --argjson wanted "$wanted_secrets" \
     '.+{IAM_MACHINE_CLIENT_POLICIES:($policies+($clients|map_values(.policy))|tojson),IAM_MACHINE_CLIENT_SECRETS:($secrets+$wanted|tojson)}' <<< "$oathweave_update")
+fi
+if [[ "$installation_kind" == ops && ( "$product" == ardentstudio || "$product" == cindertrace ) ]]; then
+  grant_id=$studio_hivemem_client
+  if [[ "$product" == cindertrace ]]; then grant_id=$ops_audit_client; fi
+  grant=$(hive_ops_link_grants | jq -ce --arg id "$grant_id" '.[$id] | objects')
+  grants=$(json_entry "$oathweave_environment" IAM_LINK_OPS_GRANTS_JSON '{}' object)
+  jq -e --arg id "$grant_id" --argjson grant "$grant" '.[$id]==null or .[$id]==$grant' <<< "$grants" >/dev/null ||
+    die "Oathweave already has a different linked grant for $grant_id"
+  oathweave_update=$(jq -c --arg id "$grant_id" --argjson grants "$grants" --argjson grant "$grant" \
+    '.+{IAM_LINK_OPS_GRANTS_JSON:($grants+{($id):$grant}|tojson)}' <<< "$oathweave_update")
 fi
 # Oathweave token-exchange policies: whom the product may act for (hive_full_exchange_policies).
 # Entries of other clients, which an operator or another product wrote, stay as they are.
@@ -362,7 +377,7 @@ if [[ "$exchange" != '{}' ]]; then
 fi
 [[ "$oathweave_update" == '{}' ]] || update "$oathweave_environment" "$oathweave_update"
 # HiveMem's service link for Studio, and for Magnus's own identity.
-if [[ "$product" == ardentstudio || ( "$product" == magnus && "$magnus_memory" == true ) ]]; then
+if [[ ( "$product" == ardentstudio && "$installation_kind" != ops ) || ( "$product" == magnus && "$magnus_memory" == true ) ]]; then
   link=$(hive_full_memory_service "$product" "$native_issuer")
   services=$(json_entry "$memory_environment" HIVEMEM_OATHWEAVE_SERVICES_JSON '[]' array)
   jq -e --argjson link "$link" 'all(.[]; .clientId!=$link.clientId or .==$link)' <<< "$services" >/dev/null || die "HiveMem already links another service as $(jq -r .clientId <<< "$link")"
