@@ -69,7 +69,8 @@
     firewallNodePort:(.console.nativeListeners // [] | map(select(.component=="magnus")|.port) | first // null)
   }
 else {} end)
-+ (if $action=="agent-link-join" or $action=="agent-link-read" or $action=="agent-link-sync" or $action=="agent-link-leave" or $action=="agent-link-describe" then {
++ (if $action=="agent-link-rotate-key" or $action=="agent-link-rotate-secret" or
+      $action=="agent-link-join" or $action=="agent-link-read" or $action=="agent-link-sync" or $action=="agent-link-leave" or $action=="agent-link-describe" then {
     agentLink:{
       toolImage:$agentLinkImage,
       serverId:(.ops.agentServerId // .installation),

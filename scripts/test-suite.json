@@ -1,6 +1,7 @@
 {
   "$comment": "npm run test:suite runs every command here with scripts/run-tests.mjs: in parallel (HIVE_TEST_JOBS, default 4), each from the repository root, reporting every failure. Mark an entry \"serial\": true when it cannot share the machine with others. \"seconds\" is an entry's typical duration on a CI runner: those entries start first, longest first.",
   "suite": [
+    {"run": ["node", "--test", "scripts/suite/split-harness.test.mjs"]},
     {"run": ["python3", "-B", "scripts/release/candidate.test.py"]},
     {"run": ["bash", "scripts/release/scan-suite-images.test.sh"]},
     {"run": ["bash", "scripts/release/release-manifests.test.sh"]},
