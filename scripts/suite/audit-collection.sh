@@ -12,7 +12,7 @@
 # without Cindertrace. Set each version in the suite release that first pins it, as for a
 # capability's `since` in scripts/suite/suite-catalog.json.
 hive_audit_collection_releases() {
-  printf '%s\n' '{"cindertrace":null,"hivemem":null,"hiveskills":null,"ardentstudio":null,"embermend":null}'
+  printf '%s\n' '{"cindertrace":"0.6.0","hivemem":"1.6.0","hiveskills":"1.7.0","ardentstudio":"0.4.0","embermend":"0.3.0"}'
 }
 
 # Where each product serves the export, below its internal endpoint.
@@ -64,6 +64,13 @@ hive_audit_collection_plan() {
 
 hive_audit_collection_provision() {
   local plan identity_host result issuer source note
+  if [[ "${HIVE_OPERATION:-}" == upgrade ]] && jq -e '.kind=="ops" and .components["cindertrace-collector"]!=null' "$HIVE_CONFIG" >/dev/null; then
+    local collector
+    collector=$(jq -er '.components["cindertrace-collector"].host' "$HIVE_CONFIG")
+    HIVE_HOST_ACTION=cindertrace-collector HIVE_CINDERTRACE_INPUT='{"action":"refresh-linked"}' \
+      hive_host "$collector" "$(cat "$HIVE_ROOT/scripts/suite/env-file-host.sh" "$HIVE_ROOT/scripts/suite/ownership-host.sh" "$HIVE_ROOT/scripts/suite/input-artifacts-host.sh" "$HIVE_ROOT/scripts/suite/cindertrace-host.sh")" ||
+      hive_die 'Could not refresh linked audit collection. Check hive.sh cindertrace-collector list.'
+  fi
   plan=$(hive_audit_collection_plan) || hive_die 'The suite audit collection plan could not be read'
   while IFS= read -r note; do printf 'Note: %s\n' "$note" >&2; done < <(jq -r '.notes[]' <<< "$plan")
   [[ $(jq '.sources|length' <<< "$plan") != 0 ]] || return 0

@@ -162,6 +162,20 @@ no_mutations() {
     fail 'An unapproved or refused operation reached a mutation';
 }
 
+fixture agents
+printf '{"kind":"agents"}\n' > "$case_directory/installation.json"
+for command in setup status list adopt-baseline; do
+  run failure -- "$command"
+  grep -q 'Hive:Magnus Ops under Access' "$case_directory/result" || fail 'Missing Ops access guidance'
+  [[ ! -s "$case_directory/calls.jsonl" ]] || fail 'Agent server attempted an identity operation'
+done
+
+fixture ops
+jq '.kind="ops"' "$case_directory/installation.json" > "$case_directory/ops"
+mv "$case_directory/ops" "$case_directory/installation.json"
+run 0 -- list
+grep -q 'alice@example.com' "$case_directory/result" || fail 'Ops administrator listing failed'
+
 fixture read-only
 before=$(sha256sum "$case_directory/model.json")
 run 0 TEST_CONFIRMED=false -- list
