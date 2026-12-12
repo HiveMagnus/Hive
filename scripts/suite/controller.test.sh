@@ -210,6 +210,16 @@ for variant in legacy fresh external empty; do
       (if $variant=="fresh" then .firewallNodePort==4000 and (.firewall.nodeAgent|index("192.0.2.13/32")!=null) else true end)
     ' >/dev/null || fail "Unexpected firewall input for $variant Ops"
 done
+jq '
+  .console.managementOrigin = "https://ops.example.com" |
+  .firewall.managementOperators = ["192.0.2.20/32","2001:db8::/64"]
+' "$temporary/ops-ingress.json" > "$temporary/ops-management-ingress.json"
+HIVE_CONFIG=$temporary/ops-management-ingress.json HIVE_MANIFEST=$temporary/suite-release.json hive_render control |
+  jq -e '.services.ingress.environment |
+    .HIVE_OPS_MANAGEMENT_HOST=="ops.example.com" and
+    .HIVE_OPS_MANAGEMENT_OPERATORS=="192.0.2.20/32 2001:db8::/64" and
+    (.HIVE_OPS_OPERATORS|split(",")|map(fromjson))==["192.0.2.10/32","192.0.2.20/32","2001:db8::/64"]
+  ' >/dev/null || fail 'Unexpected Caddy address list for the separate Ops origin'
 HIVE_CONFIG=$temporary/suite-subnet.json hive_render control | jq -e '.services.chattermost.environment.TRUSTED_PROXIES=="10.200.0.0/24"' >/dev/null ||
   fail 'ChatterMost does not trust exactly the pinned suite network'
 # HiveSkills 1.10.0 and later trust the ingress on their host the same way; an older image, which
