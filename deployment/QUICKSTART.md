@@ -74,7 +74,9 @@ If Tailscale is already logged in with HTTPS certificates enabled, setup suggest
 HTTPS name and can obtain and use its certificate. Enter `tailscale` when asked for a bind address
 to use the detected tailnet address. The loopback default is for access through a tunnel or local
 reverse proxy. Tailscale remains optional: bring your own DNS name and certificate on other
-networks. Selecting the optional local web terminal offers to prepare and use its dedicated
+networks. For a guided Tailscale setup, the installer suggests a verified public root certificate
+for Agent link trust. Give the public Ops root certificate to the operator who joins each Agent.
+Selecting the optional local web terminal offers to prepare and use its dedicated
 account and key. After installation, setup offers the certificate renewal timer
 and, when its listener was selected, the Magnus host agent. Full-node review then enables
 commands, managed cron and a selected web terminal gateway, while retaining the option to decline

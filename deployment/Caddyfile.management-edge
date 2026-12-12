@@ -1,0 +1,81 @@
+{
+	admin off
+	auto_https disable_redirects
+	servers {
+		strict_sni_host on
+	}
+}
+
+(canonical_ops) {
+	reverse_proxy {$HIVE_EDGE_OPS_UPSTREAM} {
+		flush_interval -1
+		header_up Host {http.request.hostport}
+		header_up X-Forwarded-For {http.request.remote.host}
+		header_up X-Forwarded-Host {http.request.hostport}
+		header_up X-Forwarded-Proto https
+		header_up -Forwarded
+		header_up -X-Real-IP
+		header_up -Cookie
+		header_down -Set-Cookie
+		transport http {
+			tls_server_name {$HIVE_EDGE_CONSOLE_HOST}
+			tls_trust_pool file /relay/backend-ca.pem
+			keepalive 2s
+		}
+	}
+}
+
+{$HIVE_EDGE_CONSOLE_HOST} {
+	bind {$HIVE_EDGE_BIND}
+	tls /relay/console.crt /relay/console.key
+
+	@legacy_portal {
+		method GET HEAD
+		path /auth/authorize
+	}
+	handle @legacy_portal {
+		header Cache-Control "no-store"
+		redir {$HIVE_EDGE_AUTHORIZATION_ORIGIN}{uri} 302
+	}
+	@webauthn {
+		method GET
+		path /.well-known/webauthn
+	}
+	handle @webauthn {
+		rewrite * /api/oathweave/mfa/webauthn/related-origins
+		import canonical_ops
+	}
+	# The original ingress still enforces its reviewed source, method and credential policy.
+	@ops_protocol path /api/oathweave/* /api/registry/* /api/v1/* /api/magnus/* /api/magnus-terminal/* /api/magnus-gateway/* /api/ardentstudio/* /api/cindertrace/* /api/embermend/*
+	handle @ops_protocol {
+		import canonical_ops
+	}
+	handle {
+		@not_agent_client not client_ip {$HIVE_EDGE_AGENT_CLIENTS}
+		respond @not_agent_client 404
+		# Discard any old Ops cookie at this host as the browser loads the Agent console.
+		@document path / /auth/callback
+		header @document +Set-Cookie "__Host-oathweave_sso=; Max-Age=0; Path=/; Secure; HttpOnly; SameSite=Strict"
+		reverse_proxy {$HIVE_EDGE_AGENT_UPSTREAM} {
+			flush_interval -1
+			header_up Host {$HIVE_EDGE_AGENT_HOST}
+			header_up X-Forwarded-For {http.request.remote.host}
+			header_up X-Forwarded-Host {http.request.hostport}
+			header_up X-Forwarded-Proto https
+			header_up -Forwarded
+			header_up -X-Real-IP
+			header_up Cookie "(^|;)[ \t]*(__Host-oathweave_sso|iam_refresh)=[^;]*" "$1"
+			header_down Set-Cookie "^[ \t]*(__Host-oathweave_sso|iam_refresh)=.*$" ""
+			transport http {
+				tls_server_name {$HIVE_EDGE_AGENT_TLS_NAME}
+				tls_trust_pool file /relay/agent-ca.pem
+				keepalive 2s
+			}
+		}
+	}
+}
+
+http://127.0.0.1:8081 {
+	bind 127.0.0.1
+	respond /ready "ready" 200
+}

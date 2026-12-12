@@ -563,6 +563,11 @@ case "$action" in
     hive_rehearsal_external_ops_ca "$candidate" >/dev/null || die 'Agent Ops CA must be a bounded public certificate in its reviewed read-only mount'
     pin_deployment_inputs "$candidate"
     docker compose -f "$candidate" pull --quiet
+    if jq -e '.console.managementOrigin!=null' <<< "$input" >/dev/null; then
+      docker compose -f "$candidate" run --rm --no-deps -T --entrypoint caddy ingress \
+        validate --adapter caddyfile --config /config/Caddyfile ||
+        die 'The signed Ops management ingress and its certificate must validate before stopping services'
+    fi
     if [[ $(jq -r .operation <<< "$input") == install && $(jq -r '.bootstrap!=null' <<< "$input") == true ]]; then
       while IFS= read -r image; do docker pull --quiet "$image" >/dev/null; done < <(jq -r --slurpfile candidate "$candidate" '.components|to_entries[]|select(.value.initialization!=null and $candidate[0].services[.key]!=null)|.value.initialization.image' "$directory/manifest.$plan.json")
     fi

@@ -59,6 +59,28 @@ pair short hive.example.com 1
 run check --cert "$temporary/short/cert.pem" --key "$temporary/short/key.pem" && fail 'expiring certificate accepted'
 expect 'expires within one day'
 
+# Verify a served chain with an intermediate using only a root from the supplied trust store.
+openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 90 -subj '/CN=Console Root' \
+  -keyout "$temporary/root.key" -out "$temporary/root.pem" 2>/dev/null
+openssl req -new -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -subj '/CN=Console Intermediate' \
+  -keyout "$temporary/intermediate.key" -out "$temporary/intermediate.csr" 2>/dev/null
+printf 'basicConstraints=critical,CA:TRUE\nkeyUsage=critical,keyCertSign,cRLSign\n' > "$temporary/ca.ext"
+openssl x509 -req -days 60 -in "$temporary/intermediate.csr" -CA "$temporary/root.pem" -CAkey "$temporary/root.key" \
+  -extfile "$temporary/ca.ext" -out "$temporary/intermediate.pem" 2>/dev/null
+openssl req -new -key "$temporary/first/key.pem" -subj '/CN=hive.example.com' -out "$temporary/leaf.csr"
+printf 'basicConstraints=critical,CA:FALSE\nsubjectAltName=DNS:hive.example.com\n' > "$temporary/leaf.ext"
+openssl x509 -req -days 30 -in "$temporary/leaf.csr" -CA "$temporary/intermediate.pem" -CAkey "$temporary/intermediate.key" \
+  -extfile "$temporary/leaf.ext" -out "$temporary/leaf.pem" 2>/dev/null
+cat "$temporary/leaf.pem" "$temporary/intermediate.pem" > "$temporary/served-chain.pem"
+cat "$temporary/other/cert.pem" "$temporary/leaf.pem" "$temporary/root.pem" > "$temporary/ca-bundle.pem"
+run trust-anchor --cert "$temporary/served-chain.pem" --name hive.example.com --ca-bundle "$temporary/ca-bundle.pem" ||
+  fail 'trusted console chain refused'
+cmp -s "$temporary/out" "$temporary/root.pem" || fail 'trust-anchor returned anything except the trusted root'
+run trust-anchor --cert "$temporary/served-chain.pem" --name other.example.com --ca-bundle "$temporary/ca-bundle.pem" &&
+  fail 'console chain accepted for the wrong hostname'
+run trust-anchor --cert "$temporary/served-chain.pem" --name hive.example.com --ca-bundle "$temporary/served-chain.pem" &&
+  fail 'console accepted its own leaf or intermediate without a trusted root'
+
 # tailscale: issues into the directory with the right owner and modes; a repeat changes nothing.
 tls="$temporary/etc/hive/tls"
 touch "$temporary/https-off"

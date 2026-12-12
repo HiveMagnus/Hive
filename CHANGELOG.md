@@ -6,6 +6,11 @@ All notable changes to this project are documented in this file. The format is b
 
 ## [Unreleased]
 
+- Serve an optional separate Ops management origin with its own operator source policy. Linked
+  Agent consoles can keep their issuer while using that origin for browser authorization.
+- During a guided Tailscale installation, use a verified public root as the Agent link trust anchor.
+- Enforce the Docker bridge's ingress policy before Tailscale or Docker filter-table rules.
+
 ## [4.0.7] - 2026-12-11
 
 - Upgrade previously linked Agent installations in place after verifying the approved Ops link.

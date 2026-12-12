@@ -237,8 +237,7 @@
 }
 
 # @hive-kind end
-{$HIVE_CONSOLE_HOST} {
-	tls /config/console.crt /config/console.key
+(hive_console_routes) {
 	# Response security headers for everything the console origin serves. "?" sets a header only
 	# when the response has none, so a product's own value (HiveXUI's CSP, Oathweave's HSTS) wins.
 	# HSTS names this host only (no includeSubDomains): Oathweave already sends it for this host.
@@ -329,6 +328,7 @@
 		rewrite * /api/v1{uri}
 		reverse_proxy {$OATHWEAVE_ENDPOINT:https://unconfigured.invalid} {
 			import product_backend {$OATHWEAVE_TLS_NAME:unconfigured.invalid} "hive_router_admin|hivemem_dash|hive_skills_session|cindertrace_session|MMSID|MMUSERID|MMCSRF"
+			header_up Host {http.request.hostport}
 		}
 	}
 # @hive-kind end
@@ -851,6 +851,12 @@
 		}
 	}
 }
+
+{$HIVE_CONSOLE_HOST} {
+	tls /config/console.crt /config/console.key
+	import hive_console_routes
+}
+# @hive-kind ops-management
 
 # @hive-kind begin ops
 # Present only on a migrated installation: the native listeners its clients already use. On a

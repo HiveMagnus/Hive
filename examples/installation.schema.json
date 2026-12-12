@@ -47,6 +47,7 @@
           "minItems": 1
         },
         "signIn": { "$ref": "#/$defs/sourceCidrs" },
+        "managementOperators": { "$ref": "#/$defs/sourceCidrs" },
         "links": { "$ref": "#/$defs/sourceCidrs" },
         "nodes": { "$ref": "#/$defs/sourceCidrs" },
         "clients": { "$ref": "#/$defs/sourceCidrs" },
@@ -682,6 +683,11 @@
         },
         "runtimeFile": {
           "$ref": "#/$defs/path"
+        },
+        "managementOrigin": {
+          "type": "string",
+          "pattern": "^https://[a-z0-9]+([.-][a-z0-9]+)*(:[1-9][0-9]{0,4})?$",
+          "description": "Optional separate Ops HTTPS origin on this listener. Requires firewall.managementOperators and a certificate and key in management.crt and management.key in the ingress configuration directory."
         },
         "networkSubnet": {
           "type": "string",
