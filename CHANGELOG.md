@@ -6,6 +6,8 @@ All notable changes to this project are documented in this file. The format is b
 
 ## [Unreleased]
 
+- Configure the managed Ops collector for linked Agent audit sources and check directory and Agent network access in doctor.
+
 - Build and test private signed Ops and Agent candidates from main. See [the lab workflow](docs/CANDIDATES.md).
 
 ## [4.0.9] - 2026-12-12

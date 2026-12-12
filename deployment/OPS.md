@@ -30,12 +30,16 @@ See [Agent servers](AGENT_SERVERS.md) for the join and native node setup.
 
 ## Cindertrace and Agent server audit
 
-Cindertrace is an optional Ops component (`./hive.sh add cindertrace`). On an Ops server it
-does not yet collect the audit exports of Agent servers. The installer writes the linked-audit
-settings (`SECURITY_COLLECTOR_AUDIT_LINKED_PRODUCTS` and the `cindertrace-audit-linked`
-Oathweave client) to `config/cindertrace.env`, but only Cindertrace's collector reads them.
-The managed collector (component `cindertrace-collector`) runs with its own
-`config/cindertrace-collector.env`, which carries only the external source settings described in
-[Events from a separate logging host](FULL.md#events-from-a-separate-logging-host). Agent server
-audit records stay on each Agent server until a Hive release passes these settings to the
-collector.
+Cindertrace and its managed collector run on Ops. In 4.0.9 the managed collector
+receives external source settings only. The following changes require the next
+controller and the corrected Cindertrace collector.
+
+The managed credential also admits HiveMem, HiveSkills, ChatterMost and Emberfold
+audit records. The collector discovers active servers through Oathweave, checks
+each Agent certificate and keeps a separate checkpoint per product and server.
+External collectors keep their own source lists.
+
+Allow the Ops collector’s outbound address in each Agent server’s `firewall.ops`
+source list. Check the directory and Agent routes with `./hive.sh doctor` on Ops.
+If discovery fails, linked polling pauses while configured external sources continue.
+See [collector setup](FULL.md#events-from-a-separate-logging-host).
