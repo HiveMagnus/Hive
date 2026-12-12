@@ -56,6 +56,12 @@ hive_doctor_json() {
   local link_checks
   link_checks=$(hive_link_checks) || link_checks='[{"check":"link","status":"failed","detail":"Verify the signed release with hive.sh plan."}]'
   jq -e 'all(.[];.status!="failed")' <<< "$link_checks" >/dev/null || ok=false
+
+  local coverage
+  coverage=$(hive_profile_coverage_notice)
+  if [[ -n "$coverage" ]]; then
+    warnings=$(jq -c --arg host "$(jq -r .console.host "$HIVE_CONFIG")" --arg warning "$coverage" '.+[{host:$host,warning:$warning}]' <<< "$warnings")
+  fi
   dependencies=$(HIVE_REGISTRY_STATE=$state hive_agent_dependencies_json)
   rm -f -- "$error"
   jq -n --arg installation "$HIVE_ID" --argjson ok "$ok" --argjson firewall "$firewall" --slurpfile linkChecks <(printf '%s' "$link_checks") --slurpfile hosts <(printf '%s' "$hosts") --slurpfile registry <(printf '%s' "$registry") \
@@ -236,3 +242,17 @@ hive_link_checks() (
     jq -sc . <<< "$result"
   else printf '%s\n' '[{"check":"link","status":"failed","detail":"Cannot inspect link. Check hive.sh status and the host transport."}]'; fi
 )
+
+# Report archive scope without reading native profile data or asking for sudo.
+hive_profile_coverage_notice() {
+  local archive=${1:-} host result label='Latest backup'
+  jq -e '.kind=="agents"' "$HIVE_CONFIG" >/dev/null || return 0
+  host=$(jq -er '.console.host' "$HIVE_CONFIG") || return 0
+  result=$(hive_diagnostics_host "$host" "$(jq -nc --arg archive "$archive" '{action:"profile-coverage",$archive}')" 2>/dev/null) || result=unknown
+  if [[ -n "$archive" ]]; then label='Selected backup'; fi
+  case "$result" in
+    omitted) printf 'WARNING: %s left out native agent profiles. Use hive.sh backup --ops-config PATH on the trusted controller to include them.\n' "$label";;
+    included) if [[ -n "$archive" ]]; then printf 'Selected backup includes native profile coverage. Supply --ops-config PATH for linked recovery.\n'; fi;;
+    *) if [[ -n "$archive" ]]; then printf 'WARNING: Native profile coverage is unknown. Check the selected backup receipt before recovery.\n'; fi;;
+  esac
+}

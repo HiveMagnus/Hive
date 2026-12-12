@@ -147,3 +147,34 @@ grep -q 'doctor: failed' "$root/errors.txt" || fail 'errors.txt does not record 
 grep -q 'support bundle written to' "$temporary/bundle.err" || fail 'support-bundle did not name its archive'
 if (cd "$temporary/out" && hive support-bundle --output "$bundle") > "$temporary/result" 2>&1; then fail 'support-bundle overwrote an existing file'; fi
 printf 'Passed: status and doctor JSON, logs options and refusals, and an owner-only, redacted support bundle.\n'
+
+# Read only verified receipts for this installation. A newer unrelated receipt
+# or a symlink must never silence the warning.
+(
+  root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd)
+  source "$root/scripts/suite/diagnostics.sh"
+  dir=$(mktemp -d)
+  trap 'rm -rf -- "$dir"' EXIT
+  HIVE_CONFIG=$dir/config.json
+  printf '{"kind":"agents","console":{"host":"control"}}\n' > "$HIVE_CONFIG"
+  printf '{"installation":"example","uuid":"one","host":"control"}\n' > "$dir/installation.json"
+  hive_diagnostics_host() {
+    jq -nc --arg directory "$dir" --argjson diagnostics "$2" '{installation:"example",host:"control",$directory,$diagnostics}' |
+      bash "$root/scripts/suite/diagnostics-host.sh"
+  }
+  [[ -z $(hive_profile_coverage_notice) ]]
+  mkdir -p "$dir"/backups/{first,second,other}
+  receipt() {
+    jq -nc --arg uuid "$2" --argjson included "$3" '{installation:"example",host:"control",$uuid,verified:true,sha256:("a"*64),nativeProfiles:{$included}}' > "$dir/backups/$1/receipt.json"
+  }
+  receipt first one false
+  receipt other foreign true
+  ln -s "$dir/backups/other" "$dir/backups/link"
+  [[ $(hive_profile_coverage_notice) == *'left out native agent profiles'* ]]
+  touch -d '2 minutes ago' "$dir/backups/first/receipt.json"
+  receipt second one true
+  [[ -z $(hive_profile_coverage_notice) ]]
+  [[ $(hive_profile_coverage_notice first) == *'left out native agent profiles'* ]]
+  [[ $(hive_profile_coverage_notice second) == *'includes native profile coverage'* ]]
+  [[ $(hive_profile_coverage_notice link) == *'unknown'* ]]
+)

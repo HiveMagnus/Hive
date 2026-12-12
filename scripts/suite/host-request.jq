@@ -70,6 +70,7 @@
   }
 else {} end)
 + (if $action=="agent-link-doctor" or
+      $action=="agent-link-rotate-key" or $action=="agent-link-rotate-secret" or
       $action=="agent-link-join" or $action=="agent-link-read" or $action=="agent-link-sync" or $action=="agent-link-leave" or $action=="agent-link-describe" then {
     agentLink:{
       protocol:.ops.linkProtocol,

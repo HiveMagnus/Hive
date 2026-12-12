@@ -105,3 +105,18 @@ existing accounts. Keep external writers fenced until both Agent link and produc
 If activation was interrupted after any target container started, use the held receipts to
 review recovery before retrying. Preserve and reconcile any newly accepted writes before
 returning to the original bridge.
+
+## Maintain an approved server (unreleased)
+
+On an Agent server use `./hive.sh link rotate-key --config installation.json` for
+its signing key or `./hive.sh link rotate-secret --config installation.json` for its
+product credentials. Repeat an interrupted operation before another rotation.
+See [rotation and recovery](LINK_PROTOCOL.md#credential-rotation-unreleased).
+
+On Ops, choose the access mode with a recent operator credential. The default
+`explicit` requires per-server grants. Review tenant roles before selecting
+`tenant-wide`, which can give more people access.
+
+```sh
+./hive.sh agent-servers access-mode SERVER-ID explicit --config installation.json --operator-token-file /run/hive/operator-token
+```

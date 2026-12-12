@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { z } from 'zod';
 import { parseJsonBytes, readBodyBounded } from '@hivemagnus/hive-common/fetch';
 import {
-  createLinkJoinRequest, generateLinkKey, isLinkCa, isLinkOrigin, isLinkPublicKey, isServerId,
+  createLinkJoinRequest, generateLinkKey, linkPublicKeyOf, linkRequestBodySha256, signLinkProof, isLinkCa, isLinkOrigin, isLinkPublicKey, isServerId,
   linkCertificateSha256, linkKeyFingerprint, linkKeyId, parseLinkJoinToken, signLinkRequest, validateLinkDocument,
 } from '@hivemagnus/hive-common/link';
 import { createCaFetch } from '@hivemagnus/hive-common/registry';
@@ -36,10 +36,10 @@ function privateDirectory(directory: string): void {
     throw new InstallationLinkError('Agent link state needs an operator-owned private directory');
 }
 
-function readState(directory: string): LinkState | null {
+function readState(directory: string, file = 'agent-link.json'): LinkState | null {
   let descriptor: number;
   try {
-    descriptor = openSync(join(directory, 'agent-link.json'), constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+    descriptor = openSync(join(directory, file), constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null;
     throw new InstallationLinkError('Agent link state is not a readable regular file');
@@ -203,6 +203,70 @@ export async function readAgentLinkStatus(directory: string): Promise<LinkStatus
   if (left(directory, state))
     return { serverId: state.serverId, status: 'left', keyFingerprint: linkKeyFingerprint(linkKeyId(state.publicKey)) };
   return fetchAgentLinkStatus(state);
+}
+
+// The host holds the same exclusive lock used by leave and Registry delivery.
+// A durable replacement survives a crash on either side of the Ops transaction.
+export async function rotateAgentLink(directory: string, action: 'rotate-key' | 'rotate-secret'): Promise<LinkStatus> {
+  const state = requireState(directory);
+  if (left(directory, state)) throw new InstallationLinkError('A departed Agent server cannot rotate credentials');
+  const file = 'rotation.json';
+  let next = readState(directory, file);
+  if (!next) {
+    const current = await fetchAgentLinkStatus(state);
+    if (current.status !== 'active') throw new InstallationLinkError('Approve the Agent server in Ops before rotating credentials');
+    if (action === 'rotate-key') {
+      const key = generateLinkKey();
+      next = { ...state, publicKey: key.publicKey, privateKey: key.privateKey.export({ type: 'pkcs8', format: 'pem' }).toString() };
+    } else {
+      next = { ...state, clientSecrets: Object.fromEntries(state.products.map(name => [name, randomBytes(32).toString('base64url')])) };
+    }
+    writeLinkReceipt(directory, file, next);
+  }
+  const rotatingKey = next.publicKey !== state.publicKey;
+  if (rotatingKey !== (action === 'rotate-key'))
+    throw new InstallationLinkError('Finish the pending rotation with hive.sh link ' + (rotatingKey ? 'rotate-key' : 'rotate-secret'));
+  if (JSON.stringify(stateWithoutKeys(next)) !== JSON.stringify(stateWithoutKeys(state)) ||
+      linkPublicKeyOf(createPrivateKey(next.privateKey)) !== next.publicKey ||
+      (rotatingKey && JSON.stringify(next.clientSecrets) !== JSON.stringify(state.clientSecrets)) ||
+      (!rotatingKey && (next.privateKey !== state.privateKey ||
+        JSON.stringify(Object.keys(next.clientSecrets).sort()) !== JSON.stringify([...state.products].sort()))))
+    throw new InstallationLinkError('Pending rotation does not match this Agent installation');
+  const path = '/installations/self/' + action;
+  const send = async (value: object, expected: number) => {
+    const contents = JSON.stringify(value);
+    const headers = signLinkRequest(createPrivateKey(state.privateKey), {
+      method: 'POST', pathWithQuery: path, audience: state.opsOrigin, serverId: state.serverId, body: contents,
+    });
+    const response = await createCaFetch({ ca: state.opsCa })(new URL('/api/oathweave' + path, state.opsOrigin), {
+      method: 'POST', headers: { ...headers, 'content-type': 'application/json' }, body: contents,
+      redirect: 'error', signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+    });
+    await response.body?.cancel().catch(() => {});
+    if (response.status !== expected)
+      throw new InstallationLinkError(`Ops refused ${action} (HTTP ${response.status}). Retry hive.sh link ${action}.`);
+  };
+  if (rotatingKey) {
+    // A successful signed read with the replacement proves a lost reply was committed.
+    const recovered = await fetchAgentLinkStatus(next).catch(() => null);
+    if (!recovered) {
+      const proposal = { publicKey: next.publicKey };
+      const proof = signLinkProof(createPrivateKey(next.privateKey), {
+        purpose: 'rotate', serverId: state.serverId, origin: state.origin, requestSha256: linkRequestBodySha256(proposal),
+      });
+      await send({ ...proposal, proof }, 200);
+    }
+  } else {
+    // Reapplying a hash is idempotent even after a partial multi-product update.
+    for (const product of state.products)
+      await send({ product, sha256: sha256Hex(next.clientSecrets[product]!) }, 204);
+  }
+  const verified = await fetchAgentLinkStatus(next);
+  if (verified.status !== 'active') throw new InstallationLinkError('Ops did not confirm the active link after rotation');
+  renameSync(join(directory, file), join(directory, 'agent-link.json'));
+  const fd = openSync(directory, constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW);
+  try { fsyncSync(fd); } finally { closeSync(fd); }
+  return verified;
 }
 
 /** Leave over the pinned link. A second signed request confirms an already completed leave. */

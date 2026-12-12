@@ -70,3 +70,16 @@ for patch in '.agentOrigin="https://sibling.example.com"' '.opsOrigin="https://o
   expect_refusal 'differs from the approved link'
 done
 printf 'Agent upgrades verify the approved link before staging, then back up, rehearse and reconcile the signed release.\n'
+
+# The Ops controller forwards the requested mode through protected host input.
+(
+  source "$root/scripts/suite/ops-agent-servers.sh"
+  HIVE_ROOT=$root
+  HIVE_CONFIG=$fixture/ops.json
+  echo '{"kind":"ops","hosts":{"control":{}},"components":{"oathweave":{"host":"control"},"hive-registry":{"host":"control"}}}' > "$HIVE_CONFIG"
+  HIVE_OPS_OPERATOR_TOKEN_FILE=-
+  hive_host() {
+    jq -e '.operation=="access-mode" and .id=="agents-one" and .accessMode=="explicit" and .fingerprint==""' "$HIVE_HOST_SECRET_FILE" >/dev/null
+  }
+  hive_ops_agent_servers access-mode agents-one explicit <<< fixture
+)
