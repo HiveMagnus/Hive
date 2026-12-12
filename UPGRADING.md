@@ -1,38 +1,31 @@
 # Upgrading Hive
 
-A suite installation upgrades to a newer signed release with the release's own controller:
+## Choose the upgrade path
+
+| Installed system | Next step |
+| --- | --- |
+| Hive 4 Ops | Check the [upgrade matrix](deployment/QUICKSTART.md#8-upgrade) for your source and target. Upgrade Ops first and verify sign-in and product health. |
+| Linked Agent server | Once Ops is healthy, [upgrade each Agent in place](deployment/AGENT_SERVERS.md#upgrading-an-existing-agent-server). This requires a target of 4.0.7 or later. Keep its configuration and active link, sync inventory and check it on Ops. |
+| Suite 3 moving to Hive 4 | Reach signed [3.25.9](#suite-3259-native-node-security-update) first. Follow the [split procedure](deployment/SPLIT_MIGRATION.md) with matching signed Ops and Agent manifests. A normal upgrade cannot perform the split. |
+| Earlier installation staying on Suite 3 or preparing for the split | Review the [older prerequisites](#older-upgrade-prerequisites) and matrix for every boundary crossed. |
+
+For an in-place upgrade, use the original launcher and the existing configuration for that
+installation. Replace ID and VERSION with the installation ID and exact signed target.
 
 ```bash
-./hive.sh upgrade --config ~/.config/hive/ID/installation.json --release X.Y.Z
+./hive.sh plan --config ~/.config/hive/ID/installation.json --release VERSION
+./hive.sh upgrade --config ~/.config/hive/ID/installation.json --release VERSION
 ```
 
-The launcher checks out and verifies the tagged controller of that release. The upgrade prints its
-plan, takes a verified pre-change backup and rehearses data changes on a copy before activation.
-Moving from 2.x to 3.x with existing PostgreSQL stores also needs `--allow-migrations`, described
-below, and so does moving an installation with Emberpath or HiveSkills from a release before
-3.4.0 to 3.4.0 or later, an installation with Embermend from a release before 3.6.0 to 3.6.0 or
-later, an installation that runs Magnus from a release before 3.8.0 to 3.8.0 or later, and every
-installation moving from a release before 3.14.0 to 3.14.0 or later (Emberpath 2.6.0's data
-format; see [Suite 3.14.0](#suite-3140-ardent-execution-recovery-lineage-and-artifact-transfer-v2)),
-an installation with a suite-managed Magnus (the full profile) moving from a release before
-3.14.2 to 3.14.2 or later (one Magnus migration; see
-[Suite 3.14.2](#suite-3142-magnus-335-agent-definitions-and-ardent-321)), and every installation
-moving from a release before 3.15.0 to 3.15.0 or later (Oathweave 2.6.0's and HiveSkills 1.11.1's
-data formats; see [Suite 3.15.0](#suite-3150-product-security-round)), and an installation with
-a suite-managed Magnus moving from a release before 3.15.2 to 3.15.2 or later (one Magnus
-migration; see [Suite 3.15.2](#suite-3152-emberpath-client-keys-for-agents-and-step-up-only-before-a-change)), and
-every installation moving from a release before 3.17.0 to 3.17.0 or later (HiveSkills 1.12.0's data
-format; see [Suite 3.17.0](#suite-3170-hiveskills-format-6-cindertraces-magnus-inventory-and-embermend-jobsrecover)), and
-every installation moving from a release before 3.23.0 to 3.23.0 or later (Oathweave 2.10.0's key
-store; see [Suite 3.23.0](#suite-3230-product-security-releases-the-oathweave-key-store-and-signed-backups)). An
-installation that runs Magnus moves to 3.9.0 or later (Magnus 3) from 3.8.1 only, after its nodes
-have their keys; see [Suite 3.9.0](#suite-390-magnus-301-node-keys-only). An installation that runs
-Magnus moves to a release pinning Magnus 4.0.0 only from one whose Magnus is 3.7.0 or later (suite
-3.17.1; 3.17.0 is withdrawn); see [Magnus 4.0.0](#magnus-400-from-3180). A failed or uncertain step
-holds its transaction for recovery, as described in
-[when a command stops](deployment/README.md#when-a-command-stops-transactions-and-recovery); never
-delete transaction or runtime receipts to force another attempt. See also
-[the upgrade procedure](deployment/QUICKSTART.md#8-upgrade).
+Review the plan before upgrading. Add `--allow-migrations` to both commands only for
+approved transitions that require it, including [Magnus storage v2](#suite-405-magnus-and-agent-access).
+For Agent backups covering installer-owned native profiles, include `--ops-config PATH`
+as described in the Agent guide.
+
+Keep the verified pre-change backup, matching rehearsal and original signed controller.
+Crossing a storage boundary can require restoring the archive and reconciling later writes.
+If a step stops or its outcome is uncertain, [recover the held transaction](deployment/README.md#when-a-command-stops-transactions-and-recovery).
+Never delete receipts to force a retry.
 
 ## Suite 4.0.8: Separate Ops and Agent management origins
 
@@ -179,6 +172,23 @@ Agent server outbox writes require the current `link.epoch` in the request body.
 ## Suite 4.0.0: Separate Ops and Agent servers
 
 The 4.0.0 tag did not publish a suite release. Use [Suite 4.0.1](#suite-401-separate-ops-and-agent-servers).
+
+## Older upgrade prerequisites
+
+Before the first matrix entry, add `--allow-migrations` when crossing these boundaries
+with the corresponding stores. For later releases check the matrix, including conditional
+migrations on optional products.
+
+| Destination | Affected installation |
+| --- | --- |
+| 3.x from 2.x | Existing PostgreSQL stores |
+| 3.4.0 | Emberpath or HiveSkills |
+| 3.6.0 | Embermend |
+| 3.8.0 | Magnus |
+
+Magnus has two mandatory stops. Before [3.9.0](#suite-390-magnus-301-node-keys-only),
+reach 3.8.1 and provision every node key. Before [Magnus 4](#magnus-400-from-3180),
+reach Magnus 3.7.0 or later via Suite 3.17.1 or later. Suite 3.17.0 was withdrawn.
 
 ## Suite 3.25.9: Native Node security update
 
