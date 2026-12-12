@@ -79,7 +79,10 @@ Ops receipts and Magnus container over the Ops configuration's transport.
 **Agents installed outside the Hive installer are not part of Hive backups.** Hive includes only
 the agent its installer created and recorded in `ROOT.native-owner.json` (normally
 `/opt/magnus-agent.native-owner.json`). Suite backups discover the host that places Magnus.
-An Agent backup without its Ops configuration records suite store coverage. Supply the same
+An Agent backup without its Ops configuration covers stores only. The receipt records
+`nativeProfiles.included=false` with reason `linked-ops-config-required`. This archive
+cannot recover native profiles, even if you supply Ops credentials later. Run a new
+coordinated backup from the trusted controller to include them. Supply the same
 Ops configuration when resuming a held linked backup or restore. A Magnus agent installed by
 other tooling, such as a fleet agent owned by an ordinary account, is neither stopped nor
 archived. The backup, upgrade or restore check continues and prints `native profiles not

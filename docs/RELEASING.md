@@ -170,21 +170,31 @@ release's bytes only from the controller source of that release's tag.
    but not the recovery corpus, which the tag workflow runs anyway before it publishes the release
    (see [docs/ci-recovery.md](ci-recovery.md#coverage-selection)). Anything else in it runs the
    whole CI. The release-candidate lab run precedes tagging. Publication requires the full recovery
-   corpus, the signed manifest checks and the image security gate. At the first split release, the
-   tag workflow also rehearses the core and full installations of the exact Suite 3 bridge in
-   `upgrade.minSuiteFrom`. For each profile, the tagged release rehearses the signed core
-   storage migrations and verifies restored identity records with both target manifests. The
-   original bridge controller then restores the exact stopped archive and checks that all bridge
-   services recover. Complete the remaining product and linked service checks in the release-candidate lab.
+   corpus, the signed manifest checks and the image security gate.
+
+   On every Hive 4 tag the [split checks](../.github/workflows/split-roundtrips.yml)
+   must pass before publication. These include a fresh pair and browser sign-in,
+   link lifecycle, three-server isolation, recovery after an Ops outage, protocol
+   skew, upgrade and recovery of the linked Agent server, and both firewall families
+   across a Docker restart. A tag declaring `upgrade.minSuiteFrom` also promotes
+   the exact Suite 3 bridge from both core and full installations. It checks
+   identity continuity and retirement of the temporary model route, and exercises
+   rollback after promotion on a separate runner.
+
+   The same checks run nightly. Pull requests touching controller scripts, services,
+   deployments, releases or the split workflow run fresh setup and link lifecycle
+   against the latest eligible published pair. Each job needs its own empty runner.
+   Use the manual split workflow for a full rehearsal without publication.
+
    Then push the tag `vX.Y.Z` on that commit of `main`; the workflow refuses a tag whose
    commit is not on `main`, and a release without notes under `## [X.Y.Z]` in `CHANGELOG.md`. The *Suite release* workflow checks the tagged tree again
    and checks every pinned digest against the published tag named in the inputs file. Then it publishes the GitHub
-   release with the manifest, the signature and the publisher key attached. For a same-kind
-   release, its last job runs the
-   [release upgrade round trip](../.github/workflows/release-upgrade.yml) for the published
-   release: installed from the release before it with that release's controller, upgraded with
-   `--allow-migrations` by the new one, checked, and rolled back, for the core and full profiles.
-   A failure there does not withdraw the release; review it before announcing the release.
+   release with the manifest, the signature and the publisher key attached.
+   The final job runs the [upgrade round trip](../.github/workflows/release-upgrade.yml)
+   from the previous eligible release. For Ops it uses the core profile. It checks
+   the upgrade and rehearses recovery where supported. Failure fails the workflow
+   even though the release has already been published. Review the result before
+   announcing the release.
 7. **Make new packages public.** A first push to GitHub Container Registry creates a private
    package. Set every new package to public before announcing the release.
 
