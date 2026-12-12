@@ -53,13 +53,22 @@ hive_doctor_json() {
     state=unavailable ok=false
     registry=$(jq -nc --arg detail "$(hive_diagnostics_last_line "$error")" '{state:"unavailable",error:$detail}')
   fi
+  local link_checks
+  link_checks=$(hive_link_checks) || link_checks='[{"check":"link","status":"failed","detail":"Verify the signed release with hive.sh plan."}]'
+  jq -e 'all(.[];.status!="failed")' <<< "$link_checks" >/dev/null || ok=false
+
+  local coverage
+  coverage=$(hive_profile_coverage_notice)
+  if [[ -n "$coverage" ]]; then
+    warnings=$(jq -c --arg host "$(jq -r .console.host "$HIVE_CONFIG")" --arg warning "$coverage" '.+[{host:$host,warning:$warning}]' <<< "$warnings")
+  fi
   dependencies=$(HIVE_REGISTRY_STATE=$state hive_agent_dependencies_json)
   rm -f -- "$error"
-  jq -n --arg installation "$HIVE_ID" --argjson ok "$ok" --argjson firewall "$firewall" --slurpfile hosts <(printf '%s' "$hosts") --slurpfile registry <(printf '%s' "$registry") \
+  jq -n --arg installation "$HIVE_ID" --argjson ok "$ok" --argjson firewall "$firewall" --slurpfile linkChecks <(printf '%s' "$link_checks") --slurpfile hosts <(printf '%s' "$hosts") --slurpfile registry <(printf '%s' "$registry") \
     --slurpfile dependencies <(printf '%s' "$dependencies") --slurpfile warnings <(printf '%s' "$warnings") \
     --argjson external "$(jq -c 'if .external.magnus then {magnus:{url:.external.magnus.url}} else {} end' "$HIVE_CONFIG")" \
     '{schema:1,installation:$installation,ok:$ok,hosts:$hosts[0],external:$external,registry:$registry[0],agentDependencies:$dependencies[0],warnings:$warnings[0]} +
-     (if $firewall==null then {} else {firewall:$firewall} end)' || return 1
+     (if $firewall==null then {} else {firewall:$firewall,linkChecks:$linkChecks[0]} end)' || return 1
   [[ "$ok" == true ]]
 }
 
@@ -213,4 +222,37 @@ EOF
   chmod 600 "$output"
   rm -rf -- "$work"
   printf 'Hive: support bundle written to %s (owner-only; doctor ok: %s). Review it before sharing: host names, paths and log text are kept.\n' "$output" "$summary" >&2
+}
+
+
+hive_link_checks() (
+  local host result kind
+  kind=$(jq -r '.kind // "suite"' "$HIVE_CONFIG")
+  if [[ "$kind" == suite ]]; then printf '[]\n'; return; fi
+  host=$(jq -er .console.host "$HIVE_CONFIG")
+  if [[ "$kind" == agents ]]; then
+    hive_manifest
+    HIVE_HOST_ACTION=agent-link-doctor
+    if jq -e --arg host "$host" '.hosts[$host].target=="local"' "$HIVE_CONFIG" >/dev/null; then
+      if [[ $(id -u) != 0 ]]; then HIVE_HOST_LOCAL_SUDO=true; fi
+    else HIVE_HOST_REMOTE_SUDO=true; fi
+  else HIVE_HOST_ACTION=link-doctor; fi
+  if result=$(hive_host "$host" "$(cat "$HIVE_ROOT/scripts/suite/env-file-host.sh" "$HIVE_ROOT/scripts/suite/link-doctor-host.sh")") &&
+    jq -es 'length>0 and all(.[]; (.status|IN("passed","warning","failed")) and (.check|type=="string") and (.detail|type=="string"))' <<< "$result" >/dev/null; then
+    jq -sc . <<< "$result"
+  else printf '%s\n' '[{"check":"link","status":"failed","detail":"Cannot inspect link. Check hive.sh status and the host transport."}]'; fi
+)
+
+# Report archive scope without reading native profile data or asking for sudo.
+hive_profile_coverage_notice() {
+  local archive=${1:-} host result label='Latest backup'
+  jq -e '.kind=="agents"' "$HIVE_CONFIG" >/dev/null || return 0
+  host=$(jq -er '.console.host' "$HIVE_CONFIG") || return 0
+  result=$(hive_diagnostics_host "$host" "$(jq -nc --arg archive "$archive" '{action:"profile-coverage",$archive}')" 2>/dev/null) || result=unknown
+  if [[ -n "$archive" ]]; then label='Selected backup'; fi
+  case "$result" in
+    omitted) printf 'WARNING: %s left out native agent profiles. Use hive.sh backup --ops-config PATH on the trusted controller to include them.\n' "$label";;
+    included) if [[ -n "$archive" ]]; then printf 'Selected backup includes native profile coverage. Supply --ops-config PATH for linked recovery.\n'; fi;;
+    *) if [[ -n "$archive" ]]; then printf 'WARNING: Native profile coverage is unknown. Check the selected backup receipt before recovery.\n'; fi;;
+  esac
 }

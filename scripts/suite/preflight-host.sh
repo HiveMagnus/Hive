@@ -141,3 +141,29 @@ if jq -e '.placements["hive-registry"]!=null' <<< "$input" >/dev/null; then
     grep -q 'hive-registry:8095' "$(jq -r .placements.ingress.configDirectory <<< "$input")/Caddyfile" || { printf 'The ingress Caddyfile predates the Hive Registry; use deployment/Caddyfile from this release\n' >&2; exit 1; }
   fi
 fi
+
+# Run from the managed collector so the real trust anchors, DNS, and source
+# network are exercised. Only authenticated directory entries supply targets.
+if jq -e '.operation=="doctor" and .kind=="ops" and .placements["cindertrace-collector"]!=null' <<< "$input" >/dev/null; then
+  if ! timeout 45 docker compose -f "$directory/compose.json" exec -T cindertrace-collector node --input-type=module 2>/dev/null <<'AUDIT'
+import { request } from 'node:https';
+import { linkedAuditDiscovery } from './services/security-collector/dist/linked-audit-sources.js';
+const directory = linkedAuditDiscovery([]);
+if (!directory) process.exit(1);
+const targets = new Map((await directory.list()).map(item => [item.installationId, item]));
+for (const { url, ca } of targets.values()) {
+  await new Promise((resolve, reject) => {
+    const probe = request(url, { ca, method: 'GET', signal: AbortSignal.timeout(5000) }, response => {
+      response.resume();
+      if ([401, 403].includes(response.statusCode)) resolve();
+      else reject(new Error('Unexpected audit route status'));
+    });
+    probe.on('error', reject);
+    probe.end();
+  });
+}
+AUDIT
+  then
+    printf '%s\n' 'WARNING: Collector could not verify the Ops directory or an Agent audit route. Check the collector CA and Agent firewall.ops sources, then run hive.sh doctor.' >&2
+  fi
+fi

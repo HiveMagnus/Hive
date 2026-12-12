@@ -19,12 +19,39 @@ Agent server operator through a protected channel. When the request appears, com
 fingerprint with the fingerprint printed on the Agent host and then approve it. In **Access**,
 assign each person the role they should have on that server.
 
-If a link operation succeeded in Oathweave while the Registry was unavailable, reconcile it
-from the Ops controller using a private file containing the recent operator token.
+### Administrator product access
+
+After creating a personal administrator account in Oathweave, run these commands on
+the Ops controller with the Ops configuration. Replace `USERNAME` with the exact account
+name. Review the proposed grants before confirming. Setup uses sudo on the product hosts.
+
+```sh
+./hive.sh admin-access list --config installation.json
+./hive.sh admin-access setup USERNAME --config installation.json
+./hive.sh admin-access status USERNAME --config installation.json
+```
+
+For access to a linked Agent server, open **Access** in Hive:Magnus Ops and assign
+the account a role on that server.
+
+### Reconcile the directory
+
+After approving a link in the Ops console, run this command on the Ops controller.
+The browser updates Oathweave. Only the controller writes the corresponding Registry
+record. Also reconcile after a browser suspension, resumption or revocation, or if
+Registry was unavailable during a command-line change.
+
+Use a recent Ops operator access token in a file readable only by its owner. The
+one-time Agent join token cannot perform this operation.
 
 ```sh
 ./hive.sh agent-servers reconcile --config installation.json --operator-token-file /run/hive/operator-token
 ```
+
+Check the reconciled count. The installed timer on each active Agent server
+retries queued inventory. To check immediately, run `./hive.sh link sync --config
+installation.json` on that server with its own configuration. A synchronized
+result confirms delivery.
 
 See [Agent servers](AGENT_SERVERS.md) for the join and native node setup.
 
@@ -52,12 +79,16 @@ cannot change an approved product list.
 
 ## Cindertrace and Agent server audit
 
-Cindertrace is an optional Ops component. On an Ops server it
-does not yet collect the audit exports of Agent servers. The installer writes the linked-audit
-settings (`SECURITY_COLLECTOR_AUDIT_LINKED_PRODUCTS` and the `cindertrace-audit-linked`
-Oathweave client) to `config/cindertrace.env`, but only Cindertrace's collector reads them.
-The managed collector (component `cindertrace-collector`) runs with its own
-`config/cindertrace-collector.env`, which carries only the external source settings described in
-[Events from a separate logging host](FULL.md#events-from-a-separate-logging-host). Agent server
-audit records stay on each Agent server until a Hive release passes these settings to the
-collector.
+Cindertrace and its managed collector run on Ops. In 4.0.9 the managed collector
+receives external source settings only. The following changes require the next
+controller and the corrected Cindertrace collector.
+
+The managed credential also admits HiveMem, HiveSkills, ChatterMost and Emberfold
+audit records. The collector discovers active servers through Oathweave, checks
+each Agent certificate and keeps a separate checkpoint per product and server.
+External collectors keep their own source lists.
+
+Allow the Ops collector’s outbound address in each Agent server’s `firewall.ops`
+source list. Check the directory and Agent routes with `./hive.sh doctor` on Ops.
+If discovery fails, linked polling pauses while configured external sources continue.
+See [collector setup](FULL.md#events-from-a-separate-logging-host).
