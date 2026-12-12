@@ -6,6 +6,9 @@ All notable changes to this project are documented in this file. The format is b
 
 ## [Unreleased]
 
+- Warn when the latest verified Agent backup excludes native profiles. Rehearsal
+  and restore report the selected archive’s profile coverage before confirmation.
+
 - Build and test private signed Ops and Agent candidates from main. See [the lab workflow](docs/CANDIDATES.md).
 
 ## [4.0.9] - 2026-12-12

@@ -53,6 +53,11 @@ hive_doctor_json() {
     state=unavailable ok=false
     registry=$(jq -nc --arg detail "$(hive_diagnostics_last_line "$error")" '{state:"unavailable",error:$detail}')
   fi
+  local coverage
+  coverage=$(hive_profile_coverage_notice)
+  if [[ -n "$coverage" ]]; then
+    warnings=$(jq -c --arg host "$(jq -r .console.host "$HIVE_CONFIG")" --arg warning "$coverage" '.+[{host:$host,warning:$warning}]' <<< "$warnings")
+  fi
   dependencies=$(HIVE_REGISTRY_STATE=$state hive_agent_dependencies_json)
   rm -f -- "$error"
   jq -n --arg installation "$HIVE_ID" --argjson ok "$ok" --argjson firewall "$firewall" --slurpfile hosts <(printf '%s' "$hosts") --slurpfile registry <(printf '%s' "$registry") \
@@ -213,4 +218,18 @@ EOF
   chmod 600 "$output"
   rm -rf -- "$work"
   printf 'Hive: support bundle written to %s (owner-only; doctor ok: %s). Review it before sharing: host names, paths and log text are kept.\n' "$output" "$summary" >&2
+}
+
+# Report archive scope without reading native profile data or asking for sudo.
+hive_profile_coverage_notice() {
+  local archive=${1:-} host result label='Latest backup'
+  jq -e '.kind=="agents"' "$HIVE_CONFIG" >/dev/null || return 0
+  host=$(jq -er '.console.host' "$HIVE_CONFIG") || return 0
+  result=$(hive_diagnostics_host "$host" "$(jq -nc --arg archive "$archive" '{action:"profile-coverage",$archive}')" 2>/dev/null) || result=unknown
+  if [[ -n "$archive" ]]; then label='Selected backup'; fi
+  case "$result" in
+    omitted) printf 'WARNING: %s left out native agent profiles. Use hive.sh backup --ops-config PATH on the trusted controller to include them.\n' "$label";;
+    included) if [[ -n "$archive" ]]; then printf 'Selected backup includes native profile coverage. Supply --ops-config PATH for linked recovery.\n'; fi;;
+    *) if [[ -n "$archive" ]]; then printf 'WARNING: Native profile coverage is unknown. Check the selected backup receipt before recovery.\n'; fi;;
+  esac
 }
