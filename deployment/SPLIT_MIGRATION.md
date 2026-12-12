@@ -1,4 +1,4 @@
-# Preparing a Hive split rehearsal
+# Migrating a Suite 3 installation to Hive 4
 
 Read the bridge version from the matching signed Ops and Agents manifests. The Ops
 configuration retains the original installation ID, origin and directory. The proposed Agent
@@ -120,7 +120,27 @@ and enable the temporary native routes through the original Ops address.
   --agents-config agents.json --workspace /srv/hive-lab/exact-held-rehearsal --allow-migrations --yes
 ```
 
-Before finishing, verify both installations and retarget the native agents to their Agent server.
+### Move native clients and retire the temporary routes
+
+Verify both installations. For each client, change the origin of its model and memory
+URLs to the approved Agent origin. Preserve its credentials and API paths. For example,
+to launch a client that reads `OPENAI_BASE_URL`, use its normal command in place of
+`your-client` below. Persist the same value in its service configuration.
+
+```sh
+./hive.sh doctor --config ops.json
+./hive.sh doctor --config agents.json
+agent_origin=$(jq -er .origin agents.json)
+OPENAI_BASE_URL="$agent_origin/v1" your-client
+```
+
+Set the HiveMem endpoint in the client's own settings to `$agent_origin/memory/v1`
+with the same origin substituted. Confirm an authenticated model request and read a
+known memory record directly on the Agent server. Keep browser identity on Ops.
+For Magnus nodes, follow [bound node enrollment](AGENT_SERVERS.md). Changing a
+client URL alone does not bind a node. The installer cannot rewrite external client
+settings. Keep the temporary routes until every client has been checked.
+
 Run `migrate-split finish` with the same three configuration files, migration flag and `--yes` to
 retire the temporary routes. While the split is open, `rollback` stops the promoted services,
 retains their files for reconciliation and resumes the archived bridge. After finishing, use the

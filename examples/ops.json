@@ -1,0 +1,79 @@
+{
+  "schema": 1,
+  "kind": "ops",
+  "installation": "ops-example",
+  "tenant": "ops-example",
+  "release": "4.0.9",
+  "profile": "core",
+  "origin": "https://ops.example.com",
+  "hosts": {
+    "control": {
+      "target": "local",
+      "directory": "/srv/hive/ops",
+      "architecture": "amd64"
+    }
+  },
+  "components": {
+    "hive-registry": {
+      "host": "control",
+      "configDirectory": "/srv/hive/ops/config/hive-registry",
+      "envFile": "/srv/hive/ops/config/hive-registry.env"
+    },
+    "hivexui": {
+      "host": "control"
+    },
+    "ingress": {
+      "host": "control",
+      "configDirectory": "/srv/hive/ops/config/ingress",
+      "envFile": "/srv/hive/ops/config/ingress.env"
+    },
+    "magnus": {
+      "host": "control",
+      "configDirectory": "/srv/hive/ops/config/magnus",
+      "envFile": "/srv/hive/ops/config/magnus.env"
+    },
+    "magnus-postgres": {
+      "host": "control",
+      "configDirectory": "/srv/hive/ops/config/magnus-postgres"
+    },
+    "magnus-redis": {
+      "host": "control",
+      "configDirectory": "/srv/hive/ops/config/magnus-redis"
+    },
+    "oathweave": {
+      "host": "control",
+      "configDirectory": "/srv/hive/ops/config/oathweave",
+      "envFile": "/srv/hive/ops/config/oathweave.env"
+    },
+    "oathweave-redis": {
+      "host": "control",
+      "configDirectory": "/srv/hive/ops/config/oathweave-redis"
+    }
+  },
+  "console": {
+    "host": "control",
+    "bindAddress": "192.0.2.10",
+    "httpsPort": 443,
+    "runtimeFile": "/srv/hive/ops/config/runtime.json"
+  },
+  "bootstrap": {
+    "adminUsername": "admin",
+    "adminEmail": "admin@example.com",
+    "certificateFile": "/etc/hive/ops.crt",
+    "privateKeyFile": "/etc/hive/ops.key",
+    "opsLinkCaFile": "/etc/hive/ops-ca.crt"
+  },
+  "agents": [],
+  "inference": [],
+  "firewall": {
+    "operators": [
+      "192.0.2.30/32"
+    ],
+    "links": [
+      "192.0.2.20/32"
+    ],
+    "signIn": [
+      "192.0.2.30/32"
+    ]
+  }
+}

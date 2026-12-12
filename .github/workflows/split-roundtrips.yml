@@ -1,0 +1,85 @@
+name: Split installation checks
+on:
+  pull_request:
+    paths:
+      - 'scripts/suite/**'
+      - 'services/**'
+      - 'deployment/**'
+      - 'releases/**'
+      - 'scripts/ci/split/**'
+      - '.github/workflows/split-roundtrips.yml'
+      - '.github/workflows/suite-release.yml'
+  schedule:
+    - cron: '17 3 * * *'
+  workflow_dispatch:
+  workflow_call:
+    inputs:
+      to:
+        type: string
+        required: true
+permissions:
+  contents: read
+jobs:
+  pair:
+    runs-on: ubuntu-24.04
+    outputs:
+      from: ${{ steps.select.outputs.from }}
+      to: ${{ steps.select.outputs.to }}
+      bridge: ${{ steps.select.outputs.bridge }}
+      cases: ${{ steps.select.outputs.cases }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - id: select
+        env:
+          TO: ${{ inputs.to }}
+        run: |
+          set -euo pipefail
+          read -r from to < <(bash scripts/release/upgrade-pair.sh --to "$TO")
+          [[ $to == 4.* && $from == 4.* ]]
+          bridge=$(jq -r '.upgrade.minSuiteFrom // empty' "releases/$to.json")
+          [[ -z $bridge || $bridge =~ ^3\.[0-9]+\.[0-9]+$ ]]
+          cases=(split-fresh join-leave)
+          if [[ $GITHUB_EVENT_NAME != pull_request ]]; then
+            cases+=(fanout-3 ops-unreachable skew agent-upgrade firewall)
+            if [[ -n $bridge ]]; then cases+=(bridge-core bridge-full bridge-rollback); fi
+          fi
+          echo "from=$from" >> "$GITHUB_OUTPUT"
+          echo "to=$to" >> "$GITHUB_OUTPUT"
+          echo "bridge=$bridge" >> "$GITHUB_OUTPUT"
+          echo "cases=$(jq -cn --args '$ARGS.positional' "${cases[@]}")" >> "$GITHUB_OUTPUT"
+  scenario:
+    needs: pair
+    runs-on: ubuntu-24.04
+    timeout-minutes: 75
+    strategy:
+      fail-fast: false
+      matrix:
+        scenario: ${{ fromJSON(needs.pair.outputs.cases) }}
+    env:
+      SCENARIO: ${{ matrix.scenario }}
+      FROM: ${{ needs.pair.outputs.from }}
+      TO: ${{ needs.pair.outputs.to }}
+      BRIDGE: ${{ needs.pair.outputs.bridge }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24.22.3
+          package-manager-cache: false
+      - name: Test netfilter and restart Docker
+        if: matrix.scenario == 'firewall'
+        run: sudo bash scripts/suite/firewall-roundtrip.sh --disposable-runner "$TO"
+      - name: Prepare private DNS and operator account
+        if: matrix.scenario != 'firewall'
+        run: bash scripts/ci/split/runner.sh
+      - name: Run signed installations
+        if: matrix.scenario != 'firewall'
+        run: |
+          sudo -H -u "$OPERATOR" env PATH="$PATH" HIVE_SPLIT_ADDRESS="$HIVE_SPLIT_ADDRESS" \
+            bash /srv/hive-round-trip/source/scripts/ci/split/scenario.sh "$SCENARIO" "$FROM" "$TO" "$BRIDGE"
