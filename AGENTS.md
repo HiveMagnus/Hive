@@ -82,6 +82,18 @@ CI also runs `npm run build`, `npm run scripts:check`, `npm run tls:check`, `npm
 Docker). The `test:suite:*` round trips are slower and need Docker; run the ones your change
 touches.
 
+## Stable release policy
+
+- Batch routine fixes into weekly patches and features into monthly minor releases.
+  Skip empty releases. Follow SemVer for breaking changes.
+- Expedite critical security fixes and repairs for broken installation or authentication.
+  Keep all required reviews, tests, signatures and publishing approvals.
+- Merge documentation and housekeeping to `main` without cutting a release.
+- Test exact `main` commits privately without public tags or publication. Never move release tags.
+
+Use signed candidates for controller lab tests. Keep production trust and `latest`
+unchanged. A candidate does not replace acceptance of the published installer.
+
 ## Releases and known gotchas
 
 - A suite release is a signed manifest, built and checked as [docs/RELEASING.md](docs/RELEASING.md)
