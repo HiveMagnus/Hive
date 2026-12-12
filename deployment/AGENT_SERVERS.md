@@ -8,8 +8,10 @@ in a protected file or enter it at the installer prompt.
 ./hive.sh install --kind agents --release VERSION
 ```
 
-The installer shows the Agent key's fingerprint. The Ops operator approves that exact fingerprint
-before the installer starts the products. After activation, open the Agent console and sign in
+Check [browser access on both servers](FIREWALL.md#browser-access-on-a-new-installation)
+before joining. The installer shows the Agent key's fingerprint. The Ops operator approves
+that exact fingerprint before the installer starts the products.
+After activation, open the Agent console and sign in
 with an Ops account that has a role on this server.
 
 For a saved configuration, submit the join first. Use the public CA that validates the Agent

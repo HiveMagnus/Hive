@@ -3,6 +3,7 @@ set -Eeuo pipefail
 umask 077
 HIVE_ROOT=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd)
 source "$HIVE_ROOT/scripts/suite/controller.sh"
+source "$HIVE_ROOT/scripts/suite/guided-setup.sh"
 source "$HIVE_ROOT/scripts/suite/guided-v4.sh"
 source "$HIVE_ROOT/scripts/suite/registry.sh"
 source "$HIVE_ROOT/scripts/suite/adapters.sh"
@@ -38,6 +39,9 @@ hive_setup_certificate() {
 hive_prompt() {
   local variable=$1 label=$2 value=${3:-}
   case "$label" in
+    'Console HTTPS origin') value=${origin_override:-$value};;
+    'HTTPS bind address') value=${bind_override:-$value};;
+    'Operator source CIDRs (comma separated)') value=${sources_override:-$value};;
     'Installation name') value="fixture-$test_kind";;
     'Installation directory on this host') value="$fixture_root/$test_kind";;
     'Bootstrap account email') value='admin@example.com';;
@@ -64,6 +68,43 @@ for test_kind in ops agents; do
   ' "$HIVE_CONFIG" >/dev/null
   [[ $(stat -c %a "$HIVE_CONFIG") == 600 ]]
 done
+
+# Use the real origin selection and prompts with a deterministic local Tailscale identity.
+(
+  source "$HIVE_ROOT/scripts/suite/guided-setup.sh"
+  HIVE_GUIDED_SETUP=true HIVE_SETUP_LOCAL=yes
+  hive_setup_directory() { mkdir -p "$1"; }
+  hive_setup_certificate() { HIVE_SETUP_CERTIFICATE="$fixture_root/console.crt"; HIVE_SETUP_PRIVATE_KEY="$fixture_root/console.key"; }
+  tailscale() {
+    case "$*" in
+      'status --json') echo '{"Self":{"DNSName":"console.example.com."},"CertDomains":["console.example.com"]}';;
+      'ip -4') echo "${test_ip:-100.90.1.2}";;
+      *) return 1;;
+    esac
+  }
+  for test_kind in ops agents; do
+    HIVE_MANIFEST="$fixture_root/$test_kind.json"
+    HIVE_SIGNATURE="$HIVE_MANIFEST.sig"
+    HIVE_INSTALL_KIND=$test_kind
+    for scenario in defaults local restricted invalid other remote; do
+      XDG_CONFIG_HOME="$fixture_root/$scenario-settings"
+      bind_override='' sources_override='' test_ip='' origin_override=''
+      expected_bind=100.90.1.2 expected_sources=100.64.0.0/10
+      case "$scenario" in
+        local) bind_override=127.0.0.1; expected_bind=127.0.0.1; expected_sources=127.0.0.1/32,::1/128;;
+        restricted) sources_override=100.100.10.10/32; expected_sources=$sources_override;;
+        other) origin_override=https://other.example.com; expected_bind=127.0.0.1; expected_sources=127.0.0.1/32,::1/128;;
+        remote) bind_override=192.0.2.4; sources_override=192.0.2.0/24; expected_bind=$bind_override; expected_sources=$sources_override;;
+        invalid) test_ip=192.0.2.1; expected_bind=127.0.0.1; expected_sources=127.0.0.1/32,::1/128;;
+      esac
+      hive_configure_v4
+      jq -e --arg bind "$expected_bind" --arg sources "$expected_sources" '
+        .console.bindAddress==$bind and .firewall.operators==($sources|split(",")) and
+        .firewall.nodes==[] and (.firewall.links // .firewall.ops)==["192.0.2.11/32"]
+      ' "$HIVE_CONFIG" >/dev/null
+    done
+  done
+)
 
 hive_confirm() { return 0; }
 hive_agent_link() {

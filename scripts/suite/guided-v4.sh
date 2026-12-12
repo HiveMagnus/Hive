@@ -20,6 +20,7 @@ hive_v4_link_trust_anchor() (
 hive_configure_v4() {
   local kind=${HIVE_INSTALL_KIND:-} manifest_kind id tenant saved resume directory origin bind port
   local architecture profile selected certificate private_key authority username email operators clients links nodes
+  local tailnet_bind='' default_bind=127.0.0.1 operator_default='127.0.0.1/32,::1/128'
   local ops_origin='' ops_id='' ops_link_port='' temporary output authority_default
   manifest_kind=$(jq -er '.kind|select(IN("ops","agents"))' "$HIVE_MANIFEST") ||
     hive_die 'This release does not contain Hive 4 installation kinds'
@@ -61,7 +62,22 @@ hive_configure_v4() {
   case $(uname -m) in x86_64) architecture=amd64;; aarch64) architecture=arm64;; *) hive_die 'Hive 4 requires AMD64 or ARM64';; esac
   hive_setup_origin
   hive_prompt_valid origin 'Console HTTPS origin' "${HIVE_SETUP_ORIGIN:-}" 'Enter an HTTPS origin, such as https://agents.example.com.' hive_valid_origin
-  hive_prompt_valid bind 'HTTPS bind address' 127.0.0.1 'Enter an IPv4 address, :: or ::1.' hive_valid_bind
+  # Match the local MagicDNS origin, never infer access from a hostname suffix.
+  if hive_setup_uses_tailscale "$origin" && tailnet_bind=$(tailscale ip -4 2>/dev/null) &&
+      hive_valid_bind "$tailnet_bind" && [[ "$tailnet_bind" =~ ^100\.(6[4-9]|[7-9][0-9]|1[01][0-9]|12[0-7])\. ]]; then
+    default_bind=tailscale
+    printf 'The default binds HTTPS to this host’s Tailscale address (%s). Users on your tailnet can reach sign-in. Hive permissions still apply.\n' "$tailnet_bind"
+  else
+    tailnet_bind=''
+    printf 'Loopback is local only. For remote users enter the HTTPS interface address and their trusted source CIDRs.\n'
+  fi
+  hive_prompt_valid bind 'HTTPS bind address' "$default_bind" "Enter an IPv4 address, :: or ::1${tailnet_bind:+, or tailscale}." hive_valid_bind_answer
+  if [[ "$bind" == tailscale ]]; then bind=$tailnet_bind; fi
+  if [[ "$bind" == "$tailnet_bind" ]]; then
+    operator_default=100.64.0.0/10
+  elif [[ "$bind" != 127.* && "$bind" != ::1 ]]; then
+    operator_default=''
+  fi
   port=${origin#https://}
   if [[ "$port" == *:* ]]; then port=${port##*:}; else port=443; fi
   hive_prompt_valid port 'HTTPS listener port' "$port" 'Enter a port from 1 to 65535.' hive_valid_port
@@ -72,7 +88,12 @@ hive_configure_v4() {
   [[ -n "$private_key" ]] || hive_prompt_valid private_key 'Protected console private key file on this host' '' 'Enter an absolute file path.' hive_valid_directory
   hive_prompt_valid username 'Bootstrap account name' admin 'Enter a username.' hive_valid_username
   hive_prompt_valid email 'Bootstrap account email' '' 'Enter an email address such as alice@example.com.' hive_valid_email
-  operators=$(hive_v4_sources 'Operator source CIDRs (comma separated)' '127.0.0.1/32,::1/128')
+  printf 'Operator sources can reach this UI. Agent users also need access to the Ops sign-in origin.\n'
+  while :; do
+    operators=$(hive_v4_sources 'Operator source CIDRs (comma separated)' "$operator_default")
+    [[ "$operators" != '[]' ]] && break
+    printf 'Enter the trusted source networks for this console.\n' >&2
+  done
   nodes=$(hive_v4_sources 'Managed node source CIDRs (blank for none)')
   if [[ "$kind" == ops ]]; then
     profile=core
