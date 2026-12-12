@@ -7,6 +7,7 @@ All notable changes to this project are documented in this file. The format is b
 ## [Unreleased]
 
 - Check product placement before add and remove, preserve the Ops console edition and configure linked grants for Studio and Cindertrace.
+- Direct Hive 4 Ardent setup to New Agent in Ops and list bound nodes when available.
 
 - Build and test private signed Ops and Agent candidates from main. See [the lab workflow](docs/CANDIDATES.md).
 
