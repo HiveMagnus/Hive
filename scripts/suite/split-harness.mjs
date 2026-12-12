@@ -94,14 +94,20 @@ function site(output, controller, version, address, name, port, ops) {
   return { id, directory, config, ca, origin, hive };
 }
 
-export function prepare({ output, version, address, opsName = 'ops.example.com', agentName = 'agents.example.com' }) {
+export function prepare({ output, version, agentVersion = version, address, opsName = 'ops.example.com', agentName = 'agents.example.com' }) {
   check(process.getuid() !== 0 && /^\/[a-zA-Z0-9_./-]+$/.test(output) && resolve(output) === output, 'Use an unprivileged operator and a new absolute directory');
   check(isIPv4(address) && /^172\.(1[6-9]|2\d|3[01])\.\d+\.\d+$/.test(address) && opsName !== agentName && !opsName.endsWith('.') && !agentName.endsWith('.'), 'Use the private Docker bridge address and distinct DNS names');
   check(/^4\.\d+\.\d+$/.test(version), 'Expected a published Hive 4 version');
   mkdirSync(output, { mode: 0o700 });
   const controller = checkout(output, version);
   const ops = site(output, controller, version, address, opsName, 18443);
-  const agent = site(output, controller, version, address, agentName, 19443, ops);
+  let agentController = controller;
+  if (agentVersion !== version) {
+    const previous = join(output, 'previous');
+    mkdirSync(previous, { mode: 0o700 });
+    agentController = checkout(previous, agentVersion);
+  }
+  const agent = site(output, agentController, agentVersion, address, agentName, 19443, ops);
   return { ops, agent };
 }
 
