@@ -30,3 +30,30 @@ printf 'HIVE_SKILLS_EXECUTOR_MODE=push\n' > "$work/config/hiveskills.env"
 rm "$work/config/ingress/console.crt"
 RESULT='{"status":"pending"}'
 check | jq -e '.link=="failed" and .outbox=="warning" and .certificate=="failed" and .HIVE_SKILLS_EXECUTOR_MODE=="failed"' >/dev/null
+
+# Execute the actual Ops inventory probe against synthetic responses.
+cat > "$work/docker" <<'SH'
+#!/usr/bin/env bash
+case "$*" in
+  ps*) echo colocated ;;
+  *'hive-registry node'*) echo '{"agentServers":[{"id":"server-a","lastSeenAt":null}]}' ;;
+  *'oathweave node'*) cat >/dev/null ;;
+  *'magnus node'*)
+    { echo 'globalThis.fetch = async () => ({ok:true,json:async()=>({data:JSON.parse(process.env.NODES)})});'; cat; } |
+      node --input-type=module ;;
+  *) exit 1 ;;
+esac
+SH
+export MAGNUS_CONTROL_HOST_NODES=' Ops.EXAMPLE.com , node-7 '
+ops() {
+  jq -nc --arg d "$work" '{directory:$d,kind:"ops"}' |
+    bash "$root/scripts/suite/link-doctor-host.sh" | jq -s 'map({key:.check,value:.status}) | from_entries'
+}
+export NODES='[{"hostname":"ops.example.com","reachable":true,"profiles":[]}]'
+ops | jq -e '.opsProfiles=="passed" and .isolation=="warning" and .lastSeen=="warning"' >/dev/null
+NODES='[{"hostname":"ops.example.com","reachable":true,"profiles":[{}]}]'
+ops | jq -e '.opsProfiles=="failed"' >/dev/null
+NODES='[{"nodeId":"NODE-7","reachable":false}]'
+ops | jq -e '.opsProfiles=="failed"' >/dev/null
+NODES='[]'
+ops | jq -e '.opsProfiles=="warning"' >/dev/null

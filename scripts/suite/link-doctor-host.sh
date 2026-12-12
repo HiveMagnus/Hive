@@ -100,11 +100,15 @@ const response = await fetch('https://localhost:' + (process.env.CONTROL_API_POR
   { headers: { 'x-api-secret': process.env.API_SECRET }, signal: AbortSignal.timeout(30000), redirect: 'error' });
 if (!response.ok) process.exit(1);
 const { data } = await response.json();
-const local = (process.env.MAGNUS_CONTROL_HOST_NODES ?? '').split(',').filter(Boolean);
+const normalize = value => value?.trim().toLowerCase();
+const local = new Set((process.env.MAGNUS_CONTROL_HOST_NODES ?? '').split(',').map(normalize).filter(Boolean));
+let matches = 0;
 for (const item of data) {
-  if (![item.nodeId, item.nodeName, item.hostname].some(name => local.includes(name))) continue;
+  if (![item.nodeId, item.nodeName, item.hostname].some(name => local.has(normalize(name)))) continue;
+  matches++;
   if (!item.reachable || item.profiles.length) process.exit(1);
 }
-console.log(JSON.stringify({check:'opsProfiles',status:'passed',detail:'No Ardent profiles reported on configured Ops nodes'}));
+if (matches) console.log(JSON.stringify({check:'opsProfiles',status:'passed',detail:'No Ardent profiles reported on configured Ops nodes'}));
+else console.log(JSON.stringify({check:'opsProfiles',status:'warning',detail:'No matching Ops node in Magnus. Run hive.sh magnus-agent status to check whether this host has a node.'}));
 JS
 then report opsProfiles failed 'Ops profile inventory failed or profiles are present. Run hive.sh magnus-agent status.'; fi
