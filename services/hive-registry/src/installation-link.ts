@@ -100,7 +100,7 @@ export function linkHttpFailure(status: number, joining = false): InstallationLi
       ? 'The join token may be expired or already used. Issue a new one with hive.sh agent-servers token on Ops.'
       : 'Ops could not authenticate this link. Check the tenant and run hive.sh agent-servers list on Ops. Resume a suspended server or join with a new ID after revocation.',
     403: 'Access denied. Check the Ops tenant and the allowed Agent source network.',
-    404: 'Link record or route missing. Check the tenant and run hive.sh agent-servers list on Ops.',
+    404: 'Link record or route missing. Check the tenant and run hive.sh agent-servers list on Ops. If the link is active but missing from Registry, run hive.sh agent-servers reconcile on Ops.',
     409: 'Conflicting registration or link state. Run hive.sh agent-servers list before retrying with a unique ID and origin.',
     413: 'The link request is too large. Check the certificate and product configuration.',
     429: 'Ops rate limit reached. Wait before retrying hive.sh link status.',

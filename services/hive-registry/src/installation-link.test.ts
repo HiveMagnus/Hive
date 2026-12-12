@@ -109,7 +109,7 @@ test('link failures name the next step without including the transport diagnosti
   }
   for (const [status, pattern] of [
     [202, /pending/], [400, /product selection/], [401, /suspended.*revocation/],
-    [403, /tenant/], [404, /agent-servers list/], [409, /unique ID/],
+    [403, /tenant/], [404, /agent-servers list.*agent-servers reconcile/], [409, /unique ID/],
     [413, /too large/], [429, /Wait/], [503, /doctor/],
   ] as const) assert.match(linkHttpFailure(status).message, pattern);
   assert.match(linkHttpFailure(401, true).message, /expired or already used.*agent-servers token/);
