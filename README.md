@@ -104,7 +104,8 @@ npm run check:private  # private-data check (also runs in CI)
 `npm run test:suite` runs only the controller tests. The `test:suite:*` scripts run the slower
 container round trips, such as `npm run test:suite:core`; they need Docker.
 See the [Hive 4 architecture](docs/HIVE_V4_ARCHITECTURE.md) for the two server kinds
-and their trust boundaries.
+and their trust boundaries. The [compatibility table](docs/COMPATIBILITY.md) lists
+the product versions in each release pair.
 
 ## Security
 
@@ -122,6 +123,11 @@ Compare it with `openssl pkey -pubin -in trust/publisher.pub -outform DER | sha2
 trusting a checkout, and with the fingerprint in the release notes. A rotated key ships with a
 statement signed by the key it replaces; see
 [rotating the key](docs/RELEASING.md#rotating-the-key).
+
+## Community
+
+Ask usage questions and share examples in [Hive Discussions](https://github.com/HiveMagnus/Hive/discussions).
+For a reproducible bug, [open an issue in Hive](https://github.com/HiveMagnus/Hive/issues/new/choose).
 
 ## Contributing
 

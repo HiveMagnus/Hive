@@ -225,7 +225,7 @@ jobs:
     if: github.event_name == 'push'
     runs-on: ubuntu-24.04
     outputs:
-      split-bridge: ${{ steps.release-pair.outputs.split-bridge }}
+      split: ${{ steps.release-pair.outputs.split }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -234,18 +234,18 @@ jobs:
         run: |
           git fetch --no-tags origin +refs/heads/main:refs/remotes/origin/main
           git merge-base --is-ancestor "$GITHUB_SHA" origin/main || { echo "::error::$GITHUB_REF_NAME ($GITHUB_SHA) is not on main; tag a commit of main"; exit 1; }
-      - name: Determine whether the tag crosses from Suite 3 to a split release
+      - name: Identify the signed release kind
         id: release-pair
         run: |
-          set -euo pipefail
           version="${GITHUB_REF_NAME#v}"
           kind=$(jq -er '.kind // "suite"' "releases/$version.json")
-          split=false
-          if [[ "$kind" == ops ]]; then
-            read -r from to < <(bash scripts/release/upgrade-pair.sh --to "$version")
-            if jq -e '(.kind // "suite")=="suite"' "releases/$from.json" >/dev/null; then split=true; fi
+          if [[ $version == 4.* ]]; then
+            [[ $kind == ops ]]
+            echo "split=true" >> "$GITHUB_OUTPUT"
+          else
+            [[ $kind == suite ]]
+            echo "split=false" >> "$GITHUB_OUTPUT"
           fi
-          echo "split-bridge=$split" >> "$GITHUB_OUTPUT"
 
   recovery:
     needs: tag-on-main
@@ -254,22 +254,22 @@ jobs:
     with:
       full: true
 
-  split-bridge-rehearsal:
-    name: Rehearse the signed Suite 3 to Ops and Agents split
+  split-checks:
+    name: Verify the signed split release
     needs: tag-on-main
-    if: github.event_name == 'push' && needs.tag-on-main.outputs.split-bridge == 'true'
-    uses: ./.github/workflows/release-upgrade.yml
+    if: github.event_name == 'push' && needs.tag-on-main.outputs.split == 'true'
+    uses: ./.github/workflows/split-roundtrips.yml
     with:
       to: ${{ github.ref_name }}
 
   release:
     name: Verify and publish the signed release
-    needs: [tag-on-main, recovery, split-bridge-rehearsal]
+    needs: [tag-on-main, recovery, split-checks]
     if: >-
       !cancelled() && github.event_name == 'push' &&
       needs.tag-on-main.result == 'success' && needs.recovery.result == 'success' &&
-      (needs.split-bridge-rehearsal.result == 'success' ||
-      (needs.tag-on-main.outputs.split-bridge == 'false' && needs.split-bridge-rehearsal.result == 'skipped'))
+      (needs.split-checks.result == 'success' ||
+      (needs.tag-on-main.outputs.split == 'false' && needs.split-checks.result == 'skipped'))
     runs-on: ubuntu-24.04
     permissions:
       contents: write
@@ -348,14 +348,13 @@ jobs:
 
   # The published release installed from the one before it, each by its own controller, then
   # upgraded, checked and rolled back. Called here because a release published with GITHUB_TOKEN
-  # starts no other workflow. It reports; the release is already published.
+  # starts no other workflow. Failure fails the workflow even after publication.
   upgrade-round-trip:
     name: Upgrade round trip into the published release
     needs: [tag-on-main, release]
     if: >-
       !cancelled() && github.event_name == 'push' &&
-      needs.tag-on-main.result == 'success' && needs.release.result == 'success' &&
-      needs.tag-on-main.outputs.split-bridge == 'false'
+      needs.tag-on-main.result == 'success' && needs.release.result == 'success'
     permissions:
       contents: read
     uses: ./.github/workflows/release-upgrade.yml
