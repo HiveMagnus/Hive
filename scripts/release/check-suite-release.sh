@@ -18,6 +18,11 @@
 #   reviewed extension's integrity is the one the npm registry publishes for that version.
 set -Eeuo pipefail
 root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd)
+lab_args=()
+if [[ ${3:-} == --lab-images ]]; then
+  [[ ${2:-} == --registry && -n ${HIVE_RELEASE_MANIFEST:-} && -n ${HIVE_RELEASE_TRUST:-} ]] || exit 2
+  lab_args=(--lab-images "${4:?missing lab image map}" --lab-id "${5:?missing lab ID}")
+fi
 version=${1:?usage: check-suite-release.sh VERSION [--registry]}
 [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo 'An exact X.Y.Z version is required' >&2; exit 1; }
 # Tests may point at a temporary release with HIVE_RELEASE_MANIFEST, HIVE_RELEASE_INPUTS and HIVE_RELEASE_TRUST.
@@ -40,7 +45,7 @@ if [[ -n "$kind" ]]; then
 elif [[ -e "$(dirname -- "$manifest")/agents/$(basename -- "$manifest")" ]]; then
   echo "$(dirname -- "$manifest")/agents/$(basename -- "$manifest") exists, but $manifest has no kind" >&2; exit 1
 fi
-node "$root/scripts/release/build-suite-manifest.mjs" --version "$version" --check --inputs "$inputs" --output "$manifest"
+node "$root/scripts/release/build-suite-manifest.mjs" --version "$version" --check --inputs "$inputs" --output "$manifest" "${lab_args[@]}"
 list="${manifest%.json}.reviewed-extensions.json"
 if jq -e '.components.magnus.reviewedExtensions!=null' "$manifest" >/dev/null; then
   for file in "$list" "$list.sig"; do [[ -f "$file" ]] || { echo "Missing $file" >&2; exit 1; }; done
@@ -56,7 +61,7 @@ temporary=$(mktemp -d)
 trap 'rm -rf -- "$temporary"' EXIT
 # The generated installation file of one profile of a manifest, of the manifest's kind.
 installation() { # MANIFEST PROFILE
-  jq --arg version "$version" --arg profile "$2" --slurpfile release "$1" '
+  jq --arg version "$target" --arg profile "$2" --slurpfile release "$1" '
     .release=$version | .profile=$profile |
     (if $release[0].kind==null then . else .kind=$release[0].kind | .tenant="example" end) |
     (if $release[0].kind=="ops" and .bootstrap then .bootstrap.opsLinkCaFile="/opt/hive/config/ops-ca.pem" else . end) |
@@ -67,19 +72,21 @@ installation() { # MANIFEST PROFILE
        else {envFile:("/opt/hive/config/"+$name+".env"),configDirectory:("/opt/hive/config/"+$name)} end))}) | from_entries)
   ' "$root/examples/installation.json"
 }
+target=$version
+if (( ${#lab_args[@]} )); then target="$version-$5"; fi
 profiles=(core full)
 [[ -z "$kind" ]] || profiles=(core) # the Ops full profile is the same list
 for profile in "${profiles[@]}"; do
   installation "$manifest" "$profile" > "$temporary/$profile.json"
-  "$root/hive.sh" plan --config "$temporary/$profile.json" --release "$version" --manifest "$manifest" --signature "$signature" --trust-key "$trust" --non-interactive > "$temporary/$profile.plan"
-  jq -e --arg version "$version" '.release==$version and (.planDigest|test("^[a-f0-9]{64}$"))' "$temporary/$profile.plan" >/dev/null
+  "$root/hive.sh" plan --config "$temporary/$profile.json" --release "$target" --manifest "$manifest" --signature "$signature" --trust-key "$trust" --non-interactive > "$temporary/$profile.plan"
+  jq -e --arg version "$target" '.release==$version and (.planDigest|test("^[a-f0-9]{64}$"))' "$temporary/$profile.plan" >/dev/null
   echo "hive_manifest: ${kind:+$kind }$profile profile accepted ($(jq '.components|length' "$temporary/$profile.plan") components)"
 done
 if [[ -n "$kind" ]]; then
   for profile in core full; do
     installation "$agents" "$profile" > "$temporary/agents-$profile.json"
-    "$root/hive.sh" plan --config "$temporary/agents-$profile.json" --release "$version" --manifest "$agents" --signature "$agents.sig" --trust-key "$trust" --non-interactive > "$temporary/agents-$profile.plan" &&
-      jq -e --arg version "$version" --slurpfile manifest "$agents" '
+    "$root/hive.sh" plan --config "$temporary/agents-$profile.json" --release "$target" --manifest "$agents" --signature "$agents.sig" --trust-key "$trust" --non-interactive > "$temporary/agents-$profile.plan" &&
+      jq -e --arg version "$target" --slurpfile manifest "$agents" '
         .release==$version and .kind=="agents" and (.components|has("hive-registry")|not) and
         (.planDigest|test("^[a-f0-9]{64}$")) and .controllerSourceSHA256==$manifest[0].controllerSHA256
       ' "$temporary/agents-$profile.plan" >/dev/null ||
@@ -89,7 +96,7 @@ if [[ -n "$kind" ]]; then
 fi
 
 if [[ "${2:-}" == --registry ]]; then
-  node "$root/scripts/release/build-suite-manifest.mjs" --version "$version" --check --resolve-tags --inputs "$inputs" --output "$manifest"
+  node "$root/scripts/release/build-suite-manifest.mjs" --version "$version" --check --resolve-tags --inputs "$inputs" --output "$manifest" "${lab_args[@]}"
   buildx=(docker buildx); docker buildx version >/dev/null 2>&1 || buildx=("${DOCKER_BUILDX:-/usr/libexec/docker/cli-plugins/docker-buildx}")
   while IFS= read -r image; do
     "${buildx[@]}" imagetools inspect "$image" --format '{{json .Manifest.Digest}}' >/dev/null || { echo "Not resolvable: $image" >&2; exit 1; }

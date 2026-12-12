@@ -1,0 +1,171 @@
+"""Exercise actual controller verification and lab isolation with disposable keys."""
+import json
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import tempfile
+import unittest
+from types import SimpleNamespace
+from unittest.mock import patch
+
+import candidate as rc
+
+
+class CandidateTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.tmp = tempfile.TemporaryDirectory()
+        cls.addClassCleanup(cls.tmp.cleanup)
+        cls.base = Path(cls.tmp.name)
+        cls.bundle = cls.base / "bundle"
+        cls.bundle.mkdir(mode=0o700)
+        cls.root = cls.bundle / "controller"
+        cls.root.mkdir()
+        cls.key = cls.base / "keys/lab.key"
+        cls.trust = cls.base / "keys/lab.pub"
+        rc.keygen(cls.key.parent)
+        cls.repo = cls.base / "source"
+        cls.repo.mkdir()
+        for args in [("init", "-q", "-b", "main"), ("remote", "add", "origin", str(cls.repo)),
+                     ("-c", "user.email=test@example.com", "-c", "user.name=Fixture",
+                      "commit", "-q", "--allow-empty", "-m", "fixture")]:
+            rc.run("git", "-C", cls.repo, *args)
+        cls.commit = rc.output("git", "-C", cls.repo, "rev-parse", "HEAD").decode()
+        files = rc.output("bash", "-c", 'source "$1/scripts/suite/controller.sh"; hive_runtime_files',
+                          "test", rc.ROOT)
+        for name in files.decode().splitlines() + ["trust/publisher.pub"]:
+            (cls.root / name).parent.mkdir(exist_ok=True, parents=True)
+            shutil.copy(rc.ROOT / name, cls.root / name)
+        controller = rc.output("bash", "-c",
+                               'export HIVE_ROOT="$1"; source "$1/scripts/suite/controller.sh"; hive_controller_digest',
+                               "test", cls.root).decode()
+        cls.version = "4.0.9"
+        ident = "rc.1." + cls.commit[:12]
+        cls.label = cls.version + "-" + ident
+        for kind in rc.KINDS:
+            path = rc.manifest(cls.bundle, cls.version, kind)
+            path.parent.mkdir(exist_ok=True)
+            data = rc.read(rc.manifest(rc.ROOT / "releases", cls.version, kind))
+            rc.write(path, dict(data, controllerSHA256=controller, version=cls.label))
+            cls.seal(path)
+        index = cls.bundle / "candidate.json"
+        rc.write(index, dict(schema=1, id=ident, target=cls.version, commit=cls.commit,
+                             controller=controller, files=rc.inventory(cls.bundle), key=rc.sha(rc.public(cls.trust))))
+        cls.seal(index)
+
+    @classmethod
+    def seal(cls, path):
+        rc.run("openssl", "pkeyutl", "-sign", "-inkey", cls.key, "-rawin", "-in", path,
+               "-out", rc.signature(path))
+
+    def test_clean_exact_main(self):
+        with patch.object(rc, "ROOT", self.repo):
+            rc.source_commit(self.commit)
+            with self.assertRaises(ValueError):
+                rc.source_commit("0" * 40)
+            dirty = self.repo / "untracked"
+            dirty.touch()
+            with self.assertRaises(ValueError):
+                rc.source_commit(self.commit)
+            dirty.unlink()
+            rc.run("git", "-C", self.repo, "switch", "-qc", "topic")
+            with self.assertRaises(ValueError):
+                rc.source_commit(self.commit)
+
+    def test_wrong_key_and_modified_pair(self):
+        rc.verify(self.bundle, self.trust)
+        wrong = self.base / "wrong"
+        rc.keygen(wrong)
+        with self.assertRaises(subprocess.CalledProcessError):
+            rc.verify(self.bundle, wrong / "lab.pub")
+        with self.assertRaises(ValueError):
+            rc.lab_key(self.trust, self.trust)
+        for path in [self.root / "hive.sh", self.bundle / "agents/4.0.9.json",
+                     self.bundle / "4.0.9.json.sig"]:
+            original = path.read_bytes()
+            try:
+                path.write_bytes(original + b" ")
+                with self.assertRaises(ValueError):
+                    rc.verify(self.bundle, self.trust)
+            finally:
+                path.write_bytes(original)
+        link = self.bundle / "link"
+        link.symlink_to(self.trust)
+        try:
+            with self.assertRaises(ValueError):
+                rc.verify(self.bundle, self.trust)
+        finally:
+            link.unlink()
+
+    def test_controller_plans_and_stable_isolation(self):
+        for kind in rc.KINDS:
+            path = rc.manifest(self.bundle, self.version, kind)
+            config = self.base / (kind + ".json")
+            helper = rc.RELEASE / "check-suite-release.sh"
+            template = helper.read_text().split("installation() {", 1)[1].split("\n}", 1)[0]
+            config.write_bytes(rc.output("bash", "-ec", 'root=$1; target=$2; installation() {' +
+                                         template + '\n}\ninstallation "$3" core', "test", rc.ROOT, self.label, path))
+            doc = rc.read(config)
+            doc["hosts"]["control"]["target"] = "local"
+            config.write_text(json.dumps(doc))
+            cmd = [rc.RELEASE / "candidate.py", "run", "--config", config, "--trust",
+                   self.trust, self.bundle, "--", "plan", "--non-interactive"]
+            plan = json.loads(rc.output(*cmd))
+            self.assertEqual((kind, self.label), (plan["kind"], plan["release"]))
+            for override in [("--release", "latest"), ("--trust-key", str(self.trust))]:
+                self.assertNotEqual(subprocess.call(cmd + list(override), stderr=subprocess.DEVNULL), 0)
+            result = subprocess.run([self.root / "hive.sh", "plan", "--config", config, "--non-interactive",
+                                     "--manifest", path, "--release", self.label], capture_output=True)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn(b"signature verification failed", result.stderr.lower())
+
+    def test_acceptance_binds_both_manifests(self):
+        meta = rc.verify(self.bundle, self.trust)
+        proofs = {kind: dict(kind=kind, candidate=rc.digest(self.bundle / "candidate.json"),
+                             manifest=rc.digest(rc.manifest(self.bundle, self.version, kind)),
+                             plan="1" * 64, receipt="2" * 64) for kind in rc.KINDS}
+        rc.check_proofs(self.bundle, meta, proofs)
+        proofs["agents"]["manifest"] = proofs["ops"]["manifest"]
+        with self.assertRaises(ValueError):
+            rc.check_proofs(self.bundle, meta, proofs)
+
+    def test_retention_is_opt_in_and_skips_deployments(self):
+        store = self.base / "retention"
+        store.mkdir()
+        for number in range(1, 5):
+            copy = store / self.label.replace("-rc.1.", f"-rc.{number}.")
+            shutil.copytree(self.bundle, copy)
+            index = copy / "candidate.json"
+            doc = rc.read(index)
+            doc["id"] = doc["id"].replace("rc.1.", f"rc.{number}.")
+            for kind in rc.KINDS:
+                path = rc.manifest(copy, self.version, kind)
+                path.write_text(json.dumps(dict(rc.read(path), version=copy.name)))
+                self.seal(path)
+            index.write_text(json.dumps(dict(doc, files=rc.inventory(copy))))
+            self.seal(index)
+            os.utime(copy, (number, number))
+            if number == 2:
+                (store / (copy.name + ".state")).mkdir()
+            elif number == 3:
+                (store / (copy.name + ".keep")).touch()
+        options = SimpleNamespace(trust=self.trust, store=store, apply=False, keep=1)
+        rc.prune(options)
+        self.assertTrue((store / self.label).exists())
+        options.apply = True
+        rc.prune(options)
+        self.assertFalse((store / self.label).exists())
+        self.assertEqual(len(list(store.glob("*/candidate.json"))), 3)
+
+    def test_promotion_keeps_dependency_digest(self):
+        inputs = {"products": {"example": {"image": "ghcr.io/example/example:1.2.3"}}}
+        image = "registry.example.com:5000/team/example@sha256:" + "a" * 64
+        stable = rc.normalized({"image": image, "version": self.label}, self.version, inputs, {"example": image})
+        self.assertEqual(stable["image"], "ghcr.io/example/example@sha256:" + "a" * 64)
+        self.assertNotEqual(stable["image"], "ghcr.io/example/example@sha256:" + "b" * 64)
+
+
+if __name__ == "__main__":
+    os.umask(0o077)
+    unittest.main()

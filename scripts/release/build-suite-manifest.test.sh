@@ -635,6 +635,25 @@ mv "$agents" "$temporary/agents.hidden"
 if build --version 4.0.0 --check --inputs "$temporary/kinds-inputs.json" --output "$ops" >/dev/null 2>&1; then echo 'A release without its Agents manifest passed --check' >&2; exit 1; fi
 mv "$temporary/agents.hidden" "$agents"
 build --version 4.0.0 --check --inputs "$temporary/kinds-inputs.json" --output "$ops" >/dev/null
+
+# A private registry may change the location, never the pinned index or UI edition.
+lab_dir="$temporary/lab"
+mkdir -p "$lab_dir/agents"
+lab_id=rc.7.111111111111
+base=4.0.0
+jq -n --arg digest "$(printf '%064d' 85)" '{"hivexui":("registry.example.com:5443/lab/hivexui-ops@sha256:"+$digest)}' > "$lab_dir/images.json"
+for sub in '' agents/; do
+  jq --arg version "$base-$lab_id" --slurpfile images "$lab_dir/images.json" '
+    .version=$version | if .kind=="ops" then .components.hivexui.image=$images[0].hivexui else . end
+  ' "$temporary/kinds/$sub$base.json" > "$lab_dir/$sub$base.json"
+done
+lab_check=(node "$root/scripts/release/build-suite-manifest.mjs" --version "$base" --check --output "$lab_dir/$base.json" --inputs "$temporary/kinds-inputs.json")
+lab_args=(--lab-images "$lab_dir/images.json" --lab-id "$lab_id")
+if "${lab_check[@]}" >/dev/null 2>&1; then echo 'Stable verification accepted a private registry' >&2; exit 1; fi
+"${lab_check[@]}" "${lab_args[@]}" >/dev/null
+sed -i 's/5"/6"/' "$lab_dir/images.json"
+if "${lab_check[@]}" "${lab_args[@]}" >/dev/null 2>&1; then echo 'Lab pin mismatch accepted' >&2; exit 1; fi
+
 # The link and the upgrade floor come together, well formed, and only from suite 4.0.0.
 for change in 'del(.upgrade)' 'del(.link)' '.link.protocol=0' '.link.accepts=[]' '.link.accepts=[2]' '.link.accepts=[1,1]' '.link.accepts=[2,1]' '.link.extra=true' '.link="1"' \
   'del(.products["hivexui-agents"])' '.products["hivexui-agents"].version="1.2.4"' '.products["hivexui-agents"].platforms=["linux/amd64"]' \

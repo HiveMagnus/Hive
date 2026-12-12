@@ -1,0 +1,151 @@
+# Private Hive candidates
+
+Use this workflow on isolated lab hosts. It has no public tag, package, GitHub Release or
+`latest` step. Production continues to use the publisher key and signed stable installations.
+A candidate bundles the exact tracked controller tree, two role manifests, dependency inputs,
+lab signatures and a signed file and scan inventory. Its identity includes the full Git SHA.
+The version suffix orders repeated tests of one proposed version.
+
+## Build and sign
+
+Use a clean Linux checkout of the current `origin/main`, the repository Node version,
+Python 3.10+, Git, OpenSSL 3, jq, Bubblewrap, Docker and Buildx. Use a dedicated private
+directory outside every checkout. Restrict the lab key to the signing account.
+
+```bash
+umask 077
+rc=scripts/release/candidate.py
+lab="$HOME/.local/share/hive-lab"
+mkdir -p "$lab"
+"$rc" keygen "$lab/keys"                     # once per signing identity
+trust="$lab/keys/lab.pub"
+sha=$(git rev-parse HEAD)
+"$rc" build --commit "$sha" --version 4.0.10 --number 1 \
+  --store "$lab/builds" --key "$lab/keys/lab.key" --trust "$trust"
+bundle="$lab/builds/4.0.10-rc.1.${sha:0:12}"
+"$rc" verify --trust "$trust" "$bundle"
+```
+
+Choose the next intended stable version and increase the number on every retry. The default
+inputs use the most recent stable pins in the checkout. Pass `--inputs /private/inputs.json`
+to review new product versions, contracts or platform requirements. Follow the stable input
+format, use the intended version and keep reviewed extensions inline with a fixed issue time.
+Build verifies the current main SHA, resolves the required platforms, scans both architectures,
+signs offline in a network namespace, checks the pair and runs controller plans. Raw scan
+reports stay beside the build in the private store.
+
+### Local builds or private images
+
+Stage locally built multi-platform indexes in an existing lab-only OCI registry. Both hosts
+must be able to pull by digest. An unqualified Docker daemon tag cannot identify immutable
+bytes on another host. Keep the eventual public tag in the inputs. Supply `--images FILE`
+with a JSON object mapping product names to exact private image references, for example
+
+```json
+{"hivexui":"registry.example.com:5443/lab/hivexui-ops@sha256:REPLACE_WITH_64_HEX_DIGITS"}
+```
+
+Keep the same product basename, edition and required architectures. The Agent UI key is
+`hivexui-agents`. Authenticate Buildx and each lab host independently. For an authenticated
+registry, set `HIVE_LAB_DOCKER_CONFIG` to an absolute, owner-only Docker config file with
+read-only registry access for the scanner. Keep it out of the bundle. Use a registry and CA
+trusted by the hosts and scanner. No plaintext registry or TLS bypass is required.
+
+## Run on each lab host
+
+Provision the runner from reviewed source and the public lab key through a trusted channel.
+Compare its SHA-256 fingerprint with the one printed by keygen using
+`openssl pkey -pubin -in lab.pub -outform DER | sha256sum`. Never use a verifier or a trust
+anchor supplied by the unverified bundle. Transfer just the bundle directory privately.
+Keep the directory mode 0700 and the external trust file mode 0600 under the invoking user.
+Never install either key as the publisher key. Never copy the signing key to a deployment.
+
+Use the host's own local installation JSON. The CLI chooses the role from `kind`. Set
+`release` to the bundle name for new configurations. Preserve the existing ID, tenant, TLS
+material, links, directories and settings for upgrades. Prepare prerequisites separately.
+Explicit manifests use the saved configuration path and skip guided host preparation.
+
+```bash
+candidate() {
+  "$rc" run --trust "$trust" --config "$config" "$bundle" -- "$@"
+}
+candidate plan --non-interactive
+candidate init --yes                     # prepare a fresh configuration
+candidate install --yes                  # fresh host
+candidate upgrade --yes                  # existing installation instead
+candidate doctor
+```
+
+Install or upgrade [Ops](../deployment/OPS.md) first. For a new [Agent](../deployment/AGENT_SERVERS.md)
+run `candidate join --agent-ca-file PATH --join-token-file FILE`, compare and approve its
+fingerprint in Ops, then install. Check `candidate link status` and `candidate link sync`.
+The standard approval, firewall, role, backup and migration requirements still apply.
+Check [both browser paths](../deployment/FIREWALL.md#browser-access-on-a-new-installation)
+from an authorized second device. Keep using the candidate CLI for subsequent lab commands. For a disposable deployment,
+`candidate uninstall --yes` removes services while retaining data and backups.
+
+### Recovery
+
+Keep the original configuration, controller, signed pair, keys, verified archive and rehearsal
+together with their installation. Run `candidate backup --archive NAME --yes` and
+`candidate rehearse --archive NAME`. For native profile backups include `--ops-config PATH`
+with the paired Ops configuration at the same candidate version. For a compatible binary
+rollback, select the previous bundle and its configuration and run `candidate rollback --yes`.
+If returning to stable, use its original signed controller and configuration instead.
+For a storage boundary or a held transaction follow [recovery](../deployment/README.md#when-a-command-stops-transactions-and-recovery)
+with the matching controller, using `candidate restore --archive NAME` where indicated.
+Do not replace receipts, skip a rehearsal or discard intervening writes.
+
+## Browser acceptance and promotion
+
+On each host run the following command, with `role` set to `ops` or `agents`, and securely
+copy the resulting proof back to the signing workstation.
+
+```bash
+"$rc" run --trust "$trust" --config "$config" --proof "$lab/$role.json" "$bundle" -- doctor
+```
+
+Inspect the two receipt proofs and their origins. The lab operator vouches for the hosts
+and their transport. The proofs are local observations, not remote attestation.
+Use a protected `browser.json` with exact HTTPS origins and a Playwright project root.
+For example, using a synthetic lab account
+
+```json
+{
+  "ops":"https://ops.example.com",
+  "agents":"https://agents.example.com",
+  "playwrightRoot":"/opt/lab-browser",
+  "username":"lab-user",
+  "password":"REPLACE_LOCALLY"
+}
+```
+
+Install Playwright and Chromium in the indicated project. For passkey-only sign-in replace
+the credentials with `passkeyFile`, the path to an owner-only Chromium virtual authenticator
+credential. Its counter is updated. Optional `channel`, `chromeHome` and `opsIP` select Chrome,
+its lab trust store and a DNS override for the configured Ops name. TLS verification stays on.
+
+```bash
+"$rc" accept --trust "$trust" --key "$lab/keys/lab.key" \
+  --ops "$lab/ops.json" --agents "$lab/agents.json" \
+  --browser "$lab/browser.json" --evidence "$lab/accepted.json" "$bundle"
+"$rc" promote --trust "$trust" --evidence "$lab/accepted.json" \
+  --output "$lab/unsigned" "$bundle"
+```
+
+Acceptance checks both active manifest hashes, controller, completed transactions, direct
+Ops sign-in, the Agent redirect, PKCE, callback and cookie scope. Promotion rebuilds unsigned
+manifests from the current clean main and the reviewed inputs. The intended stable image tags
+must now resolve to the tested digests. Only the RC version suffix and declared mirror
+locations may differ. A new digest or controller requires another candidate. Retain the
+comparison and signed acceptance privately. Follow [stable publication](RELEASING.md) with
+fresh publisher signatures, checks, approvals and published installer testing. Never commit
+the candidate, lab keys, scan reports or acceptance evidence.
+
+## Retention
+
+Preview with `"$rc" prune --store "$lab/builds" --trust "$trust" --keep 3`. Add `--apply`
+to remove older verified bundles and their matching scan directories. A sibling
+`BUNDLE.keep` file protects any build. The runner creates a sibling `BUNDLE.state`
+directory to protect deployments. Pin all build-store copies referenced by remote hosts,
+rollbacks and evidence before pruning. Cleanup never contacts hosts or removes backups.

@@ -57,19 +57,25 @@ echo "Trivy vulnerability database built $(date -u -d "@$updated" +%FT%TZ) ($(( 
 validate_report() {
   jq -e '.SchemaVersion==2 and (.Results|type=="array") and all(.Results[]; ((.Vulnerabilities // [])|type=="array") and all(.Vulnerabilities[]?; (.VulnerabilityID|type=="string" and length>0) and (.PkgName|type=="string" and length>0) and (.Severity=="HIGH" or .Severity=="CRITICAL")))' "$1" >/dev/null || { echo 'Scanner returned an invalid report' >&2; return 1; }
 }
+# A lab operator can supply a read-only Docker config for private images.
+auth=()
+if [[ -n ${HIVE_LAB_DOCKER_CONFIG:-} ]]; then
+  [[ -f "$HIVE_LAB_DOCKER_CONFIG" && ! -L "$HIVE_LAB_DOCKER_CONFIG" ]] || exit 2
+  auth=(--mount "type=bind,src=$HIVE_LAB_DOCKER_CONFIG,dst=/root/.docker/config.json,readonly")
+fi
 while IFS= read -r image; do
   name=${image%@*}; name=${name##*/}
   ignore=()
   if [[ -f "$root/deployment/trivy/$name.trivyignore.yaml" ]]; then ignore=(--ignorefile "/ignore/$name.trivyignore.yaml"); fi
   for platform in linux/amd64 linux/arm64; do
     report="$reports/$name-${image##*:}-${platform#linux/}.json"; report=${report//sha256:/}
-    docker run --rm -v "$cache:/root/.cache/trivy" -v "$root/deployment/trivy:/ignore:ro" "$trivy" image --quiet --skip-db-update \
+    docker run --rm "${auth[@]}" -v "$cache:/root/.cache/trivy" -v "$root/deployment/trivy:/ignore:ro" "$trivy" image --quiet --skip-db-update \
       --platform "$platform" --severity HIGH,CRITICAL "${unfixed_args[@]}" "${ignore[@]}" --format json "$image" > "$report"
     validate_report "$report"
     count=$(jq '[.Results[]?.Vulnerabilities[]?]|length' "$report")
     # Retain the complete, unfiltered answer, including unfixed findings and scoped
     # exceptions. The gated answer alone cannot support remediation decisions.
-    docker run --rm -v "$cache:/root/.cache/trivy" "$trivy" image --quiet --skip-db-update --platform "$platform" --severity HIGH,CRITICAL --format json "$image" > "$reports/raw/$(basename "$report")"
+    docker run --rm "${auth[@]}" -v "$cache:/root/.cache/trivy" "$trivy" image --quiet --skip-db-update --platform "$platform" --severity HIGH,CRITICAL --format json "$image" > "$reports/raw/$(basename "$report")"
     validate_report "$reports/raw/$(basename "$report")"
     unfixed=$(jq '[.Results[]?.Vulnerabilities[]?|select((.FixedVersion // "")=="")|.VulnerabilityID]|unique|join(" ")' -r "$reports/raw/$(basename "$report")")
     printf '%-58s %-11s %s=%s unfixed: %s\n' "${image:0:58}" "$platform" "$mode" "$count" "${unfixed:-none}"
