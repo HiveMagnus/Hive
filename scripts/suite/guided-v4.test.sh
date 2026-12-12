@@ -22,7 +22,7 @@ for kind in ops agents; do
     .components["hive-registry"].image as $tool |
     .version="4.0.0" | .kind=$kind | .controllerSHA256=$digest |
     .link={toolImage:$tool,protocol:1,accepts:[1]} | .upgrade={minSuiteFrom:"3.25.9"} |
-    (if $kind=="ops" then ["hive-registry","hivexui","ingress","oathweave","oathweave-redis"]
+    (if $kind=="ops" then ["magnus","magnus-postgres","magnus-redis","hive-registry","hivexui","ingress","oathweave","oathweave-redis"]
      else ["emberpath","hivemem","hivemem-qdrant","hiveskills","hivexui","ingress"] end) as $names |
     .profiles={core:$names,full:$names} |
     .components|=with_entries(.key as $name|select($names|index($name)!=null))
@@ -36,6 +36,9 @@ hive_setup_certificate() {
   HIVE_SETUP_CERTIFICATE="$fixture_root/$test_kind.crt"
   HIVE_SETUP_PRIVATE_KEY="$fixture_root/$test_kind.key"
 }
+hive_guided_join_token() {
+  HIVE_GUIDED_JOIN_TOKEN="hjt_1.$(printf '%s' 'https://ops.example.com:65447' | base64 -w0 | tr '+/' '-_' | tr -d '=').$(openssl rand -hex 32).$(openssl rand -base64 32 | tr '+/' '-_' | tr -d '=')"
+}
 hive_prompt() {
   local variable=$1 label=$2 value=${3:-}
   case "$label" in
@@ -45,7 +48,7 @@ hive_prompt() {
     'Installation name') value="fixture-$test_kind";;
     'Installation directory on this host') value="$fixture_root/$test_kind";;
     'Bootstrap account email') value='admin@example.com';;
-    'Verified Ops HTTPS origin') value='https://ops.example.com:65447';;
+    'Verified Ops HTTPS origin') exit 10;;
     'Public CA certificate pinned by the Ops join token') value="$fixture_root/ops-ca.pem";;
     'Additional browser sign-in source CIDRs (blank for none)') value='192.0.2.10/32';;
     'Linked Agent server source CIDRs (blank for none)'|'Ops source CIDRs for product access (blank for none)') value='192.0.2.11/32';;
@@ -61,13 +64,26 @@ for test_kind in ops agents; do
     .kind==$kind and .hosts.control.target=="local" and .console.httpsPort==65447 and
     .firewall.operators==["127.0.0.1/32","::1/128"] and
     (if $kind=="agents" then
-      .ops.caFile==($dir+"/ops-ca.pem") and .ops.agentServerId=="fixture-agents" and
+      .ops.url=="https://ops.example.com:65447" and .ops.caFile==($dir+"/ops-ca.pem") and .ops.agentServerId=="fixture-agents" and
       .firewall.ops==["192.0.2.11/32"] and .components["hive-registry"]==null
-     else .bootstrap.opsLinkCaFile==($dir+"/ops.crt") and
+     else .console.nativeListeners==[{"component":"magnus","port":4000}] and .bootstrap.opsLinkCaFile==($dir+"/ops.crt") and
       .firewall.links==["192.0.2.11/32"] and .firewall.signIn==["192.0.2.10/32"] end)
   ' "$HIVE_CONFIG" >/dev/null
   [[ $(stat -c %a "$HIVE_CONFIG") == 600 ]]
 done
+
+# Signed but incompatible inputs must name the two protocols separately.
+(
+  jq '.ops.linkProtocol=2' "$HIVE_CONFIG" > "$fixture_root/skew.json"
+  if (HIVE_CONFIG="$fixture_root/skew.json"; hive_validate; hive_manifest) > "$fixture_root/reason" 2>&1; then exit 1; fi
+  grep -Fq 'Agent link protocol 1 does not accept Ops protocol 2' "$fixture_root/reason" || { cat "$fixture_root/reason"; exit 1; }
+  jq 'del(.controllerSHA256)' "$HIVE_MANIFEST" > "$fixture_root/bad-digest.json"
+  HIVE_MANIFEST=$fixture_root/bad-digest.json
+  HIVE_SIGNATURE=$HIVE_MANIFEST.sig
+  openssl pkeyutl -sign -inkey "$fixture_root/publisher.key" -rawin -in "$HIVE_MANIFEST" -out "$HIVE_SIGNATURE"
+  if (hive_validate; hive_manifest) > "$fixture_root/reason" 2>&1; then exit 1; fi
+  grep -Fq 'Invalid controller digest' "$fixture_root/reason" || { cat "$fixture_root/reason"; exit 1; }
+)
 
 # Use the real origin selection and prompts with a deterministic local Tailscale identity.
 (
@@ -111,7 +127,8 @@ hive_agent_link() {
   case "$1" in
     read) [[ -f "$fixture_root/joined" ]] && printf '{"status":"active"}\n';;
     join)
-      [[ $HIVE_AGENT_LINK_INTERACTIVE == true && $HIVE_AGENT_JOIN_CA_FILE == "$fixture_root/agents.crt" ]]
+      IFS= read -r supplied
+      [[ "$supplied" == "$HIVE_GUIDED_JOIN_TOKEN" && $HIVE_AGENT_JOIN_TOKEN_FILE == - && $HIVE_AGENT_JOIN_CA_FILE == "$fixture_root/agents.crt" ]]
       touch "$fixture_root/joined"
       printf '{"serverId":"fixture-agents","status":"pending","keyFingerprint":"sha256:fixture"}\n';;
   esac
@@ -123,6 +140,15 @@ jq '.agentPackage={name:"@hivemagnus/magnus-agent",version:"4.5.5",integrity:"fi
 HIVE_MANIFEST="$fixture_root/native-agents.json"
 hive_setup_ask() { [[ "$1" == 'Install the linked Magnus host agent and its Node.js runtime on this Agent server?' ]]; }
 hive_checklist_supported() { return 1; }
+steps=$(hive_setup_next_steps)
+grep -Fq 'https://ops.example.com:65447' <<< "$steps"
+grep -Fq 'magnus-agent install' <<< "$steps"
+if grep -Fq 'initial-credentials.env' <<< "$steps"; then exit 1; fi
+if grep -Fq "$HIVE_GUIDED_JOIN_TOKEN" "$HIVE_CONFIG"; then exit 1; fi
+HIVE_GUIDED_JOIN_TOKEN=invalid
+if hive_guided_token_origin; then exit 1; fi
+ops_steps=$(HIVE_CONFIG="$fixture_root/settings/hive/fixture-ops/installation.json" hive_setup_next_steps)
+for product in ardentstudio cindertrace embermend; do grep -Fq "hive.sh add $product" <<< "$ops_steps"; done
 hive_setup_next_steps() { :; }
 bash() {
   [[ "$1" == "$HIVE_ROOT/hive.sh" && "$2" == magnus-agent && "$3" == install ]]

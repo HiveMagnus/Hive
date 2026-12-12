@@ -17,6 +17,9 @@ set +x +v
 set -Eeuo pipefail
 umask 077
 read -r input
+installation_kind=$(jq -r '.kind // "suite"' <<< "$input")
+ops_directory_client=magnus-agent-directory
+ops_audit_client=cindertrace-audit-linked
 die() { printf 'Hive remove: %s\n' "$*" >&2; exit 1; }
 directory=$(jq -er .directory <<< "$input")
 installation=$(jq -er .installation <<< "$input")
@@ -52,6 +55,10 @@ placed() { jq -e --arg name "$1" '.placements[$name]!=null' <<< "$input" >/dev/n
 envfile() { jq -r --arg name "$1" '.placements[$name].envFile // empty' <<< "$input"; }
 # The product's Oathweave machine clients, as initialize-full-host.sh declares them.
 machine_clients() {
+  if [[ "$installation_kind" == ops && "$product" == cindertrace ]]; then
+    jq -nc --arg id "$ops_audit_client" '[$id]'
+    return
+  fi
   case "$product" in ardentstudio|embermend|magnus) hive_full_machine_clients "$product" | jq -c 'keys';; *) printf '[]\n';; esac
 }
 
@@ -95,6 +102,9 @@ case "$action" in
     if [[ "$clients" != '[]' ]]; then
       shrink "$oathweave" IAM_MACHINE_CLIENT_POLICIES '{}' object 'with_entries(select(.key as $key|$clients|index($key)|not))' --argjson clients "$clients"
       shrink "$oathweave" IAM_MACHINE_CLIENT_SECRETS '{}' object 'with_entries(select(.key as $key|$clients|index($key)|not))' --argjson clients "$clients"
+      if [[ "$installation_kind" == ops ]]; then
+        shrink "$oathweave" IAM_LINK_OPS_GRANTS_JSON '{}' object 'with_entries(select(.key as $key|$clients|index($key)|not))' --argjson clients "$clients"
+      fi
       # A removed client may no longer exchange tokens either; other clients' policies stay.
       shrink "$oathweave" IAM_TOKEN_EXCHANGE_POLICIES '{}' object 'with_entries(select(.key as $key|$clients|index($key)|not))' --argjson clients "$clients"
       shrink "$memory" HIVEMEM_OATHWEAVE_SERVICES_JSON '[]' array 'map(select(.clientId as $id|$clients|index($id)|not))' --argjson clients "$clients"
