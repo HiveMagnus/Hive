@@ -48,6 +48,28 @@ write_rules() {
   printf '%s\n' '-j DROP'
 }
 
+# Tailscale marks forwarded IPv4 packets in filter/FORWARD for later source NAT.
+# Keep the browser address that passed our source policy. Only clear that mark
+# for tailnet-to-tailnet Docker DNAT to this installation's HTTPS listener.
+# mangle/POSTROUTING runs after forwarding and before source NAT, independently
+# of the order in which Docker and tailscaled create their NAT chains.
+tailnet_rule=''
+bind=$(jq -r '.console.bindAddress' <<< "$input")
+if [[ "$bind" == 0.0.0.0 || "$bind" =~ ^100\.(6[4-9]|[7-9][0-9]|1[01][0-9]|12[0-7])\. ]]; then
+  tailnet_rule="-A POSTROUTING -s 100.64.0.0/10 -o $bridge -p tcp -m tcp --dport 8443"
+  tailnet_rule+=" -m conntrack --ctstate DNAT --ctorigdst 100.64.0.0/10 --ctdir ORIGINAL"
+  tailnet_rule+=" -m mark --mark 0x40000/0xff0000 -m comment --comment $chain-tailnet -j MARK --set-xmark 0x0/0x40000"
+fi
+iptables -w -t mangle -S POSTROUTING > "$rule_dir/postrouting" || firewall_die 'Cannot read IPv4 postrouting policy'
+while IFS= read -r rule; do
+  if [[ "$rule" == "-A POSTROUTING "*" --comment $chain-tailnet -j MARK "* ]]; then
+    printf '%s\n' "$rule"
+  fi
+done < "$rule_dir/postrouting" > "$rule_dir/owned"
+if [[ "$action" == firewall-check && $(cat "$rule_dir/owned") != "$tailnet_rule" ]]; then
+  firewall_die 'Tailnet console source preservation differs from its policy'
+fi
+
 prepare_rules() {
   local firewall=$1 family=$2 previous rule
   # The mangle table sees the routed Docker bridge after DNAT and before filter-table rules.
@@ -63,6 +85,10 @@ prepare_rules() {
     done < "$rule_dir/forward.$family"
     printf '%s\n' "-I FORWARD 1 ! -i $bridge -o $bridge -j $chain"
     while IFS= read -r rule; do printf '%s\n' "-A $chain $rule"; done < "$rule_dir/rules.$family"
+    if [[ "$family" == ipv4 ]]; then
+      while IFS= read -r previous; do printf '%s\n' "-D ${previous#-A }"; done < "$rule_dir/owned"
+      if [[ -n "$tailnet_rule" ]]; then printf '%s\n' "$tailnet_rule"; fi
+    fi
     printf 'COMMIT\n'
     # The earlier gate is active before dropping the retired filter-table rules.
     if "$firewall" -w -S "$chain" >/dev/null 2>&1; then
@@ -293,6 +319,15 @@ hive_firewall_remove() (
         while IFS= read -r rule; do
           if [[ "$rule" == "-A $parent "*" -j HIVE-$key" ]]; then printf '%s\n' "-D ${rule#-A }"; fi
         done <<< "$current"
+        if [[ "$firewall" == iptables && "$table" == mangle ]]; then
+          local postrouting
+          postrouting=$(iptables -w -t mangle -S POSTROUTING) || exit 1
+          while IFS= read -r rule; do
+            if [[ "$rule" == "-A POSTROUTING "*" --comment HIVE-$key-tailnet -j MARK "* ]]; then
+              printf '%s\n' "-D ${rule#-A }"
+            fi
+          done <<< "$postrouting"
+        fi
         printf '%s\n' "-F HIVE-$key" "-X HIVE-$key" 'COMMIT'
       } | "$firewall-restore" -w --noflush
     done
