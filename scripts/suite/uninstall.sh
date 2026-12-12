@@ -207,6 +207,7 @@ hive_remove_product() {
   (($# == 1)) || hive_die "Use: remove PRODUCT [--purge] [--yes]; PRODUCT is one of: $(hive_remove_catalog | jq -r 'keys|join(", ")')"
   entry=$(hive_remove_catalog | jq -ce --arg product "$product" '.[$product] // empty') ||
     hive_die "remove supports $(hive_remove_catalog | jq -r 'keys|join(", ")'). See deployment/FULL.md#removing-a-product"
+  hive_check_product_kind "$product"
   name=$(jq -r .name <<< "$entry")
   [[ $(realpath -e -- "$HIVE_CONFIG") == "$HIVE_OPERATOR_CONFIG" ]] || hive_die 'remove rewrites the installation file, which must name the hive-registry component itself: run upgrade first'
   journal="$(dirname -- "$HIVE_OPERATOR_CONFIG")/removals/$product.json"
