@@ -26,6 +26,9 @@ hive_admin_access() (
   local command=${1:-setup} username=${2:-} identity_host account administrators index=1 choice identity request inspection state environments='{}' host result plan native_receipts='{}' host_identities='{}' component local_ids='{}' operation_id expected_subject terminal_included resolve_mode=resolve initial migrated=false
   local -a hosts=() products=()
   (($#<=2)) || hive_die 'Use: admin-access setup|status USERNAME | list | adopt-baseline'
+  if jq -e '.kind=="agents"' "$HIVE_CONFIG" >/dev/null; then
+    hive_die 'Manage access in Hive:Magnus Ops under Access. Assign this person a role on the Agent server there.'
+  fi
   case "$command" in setup|status|list) ;; adopt-baseline) (($#==1)) || hive_die 'Use: admin-access adopt-baseline'; hive_admin_access_adopt_baseline; return;; *) hive_die 'Use: admin-access setup|status USERNAME | list | adopt-baseline';; esac
   # A fresh installation has the records of its initializer (bootstrap); one moved with
   # migrate-native has the equivalent baseline its cutover or adopt-baseline recorded.
