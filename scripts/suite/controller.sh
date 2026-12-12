@@ -1463,6 +1463,7 @@ hive_status_hosts() { # REGISTRY_REPORT
 }
 
 hive_main() {
+  local HIVE_GUIDED_JOIN_TOKEN=''
   local command=install confirmed=false interactive=true hold_on_failure=false
   HIVE_ADMIN_ACCESS_SUDO_FILE=''
   HIVE_ARDENT_PROFILE=assistant HIVE_ARDENT_MODEL_URL='' HIVE_ARDENT_MODEL='' HIVE_ARDENT_RETRY_INSTALL=false HIVE_SKILLS_EXECUTOR_REGISTRY='' HIVE_SKILLS_EXECUTOR_TARGET=''
