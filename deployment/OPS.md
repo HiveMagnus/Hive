@@ -27,3 +27,15 @@ from the Ops controller using a private file containing the recent operator toke
 ```
 
 See [Agent servers](AGENT_SERVERS.md) for the join and native node setup.
+
+## Cindertrace and Agent server audit
+
+Cindertrace is an optional Ops component (`./hive.sh add cindertrace`). On an Ops server it
+does not yet collect the audit exports of Agent servers. The installer writes the linked-audit
+settings (`SECURITY_COLLECTOR_AUDIT_LINKED_PRODUCTS` and the `cindertrace-audit-linked`
+Oathweave client) to `config/cindertrace.env`, but only Cindertrace's collector reads them.
+The managed collector (component `cindertrace-collector`) runs with its own
+`config/cindertrace-collector.env`, which carries only the external source settings described in
+[Events from a separate logging host](FULL.md#events-from-a-separate-logging-host). Agent server
+audit records stay on each Agent server until a Hive release passes these settings to the
+collector.
