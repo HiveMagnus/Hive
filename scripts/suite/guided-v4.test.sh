@@ -72,6 +72,19 @@ for test_kind in ops agents; do
   [[ $(stat -c %a "$HIVE_CONFIG") == 600 ]]
 done
 
+# Signed but incompatible inputs must name the two protocols separately.
+(
+  jq '.ops.linkProtocol=2' "$HIVE_CONFIG" > "$fixture_root/skew.json"
+  if (HIVE_CONFIG="$fixture_root/skew.json"; hive_validate; hive_manifest) > "$fixture_root/reason" 2>&1; then exit 1; fi
+  grep -Fq 'Agent link protocol 1 does not accept Ops protocol 2' "$fixture_root/reason" || { cat "$fixture_root/reason"; exit 1; }
+  jq 'del(.controllerSHA256)' "$HIVE_MANIFEST" > "$fixture_root/bad-digest.json"
+  HIVE_MANIFEST=$fixture_root/bad-digest.json
+  HIVE_SIGNATURE=$HIVE_MANIFEST.sig
+  openssl pkeyutl -sign -inkey "$fixture_root/publisher.key" -rawin -in "$HIVE_MANIFEST" -out "$HIVE_SIGNATURE"
+  if (hive_validate; hive_manifest) > "$fixture_root/reason" 2>&1; then exit 1; fi
+  grep -Fq 'Invalid controller digest' "$fixture_root/reason" || { cat "$fixture_root/reason"; exit 1; }
+)
+
 # Use the real origin selection and prompts with a deterministic local Tailscale identity.
 (
   source "$HIVE_ROOT/scripts/suite/guided-setup.sh"

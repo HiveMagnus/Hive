@@ -768,7 +768,7 @@ refuse_agent_plan() {
   if agent_plan "$temporary/bad-kind-config.json" > "$temporary/kind.log" 2>&1; then echo "Invalid Agent server plan passed: $1" >&2; exit 1; fi
   grep -Fq "$2" "$temporary/kind.log" || { cat "$temporary/kind.log" >&2; exit 1; }
 }
-refuse_agent_plan '.ops.linkProtocol=2' 'accepts the configured Ops link protocol'
+refuse_agent_plan '.ops.linkProtocol=2' 'Agent link protocol 1 does not accept Ops protocol 2'
 refuse_agent_plan '.ops.url=(.origin|ascii_upcase|sub("^HTTPS";"https"))+":443"' 'separate HTTPS origin'
 refuse_agent_plan '.hosts.extra=.hosts.control' 'one host'
 refuse_agent_plan '.components["hive-registry"]={host:"control"}' 'cannot run a local one'
