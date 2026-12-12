@@ -6,6 +6,8 @@ All notable changes to this project are documented in this file. The format is b
 
 ## [Unreleased]
 
+- Warn when the latest verified Agent backup excludes native profiles. Rehearsal
+  and restore report the selected archive’s profile coverage before confirmation.
 - Rotate Agent link credentials with retry after an interrupted request and manage per-server access mode from Ops.
 - Configure the managed Ops collector for linked Agent audit sources and check directory and Agent network access in doctor.
 - Direct Agent server administrators to Access in Hive:Magnus Ops.

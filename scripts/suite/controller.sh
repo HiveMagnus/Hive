@@ -1728,6 +1728,7 @@ hive_main() {
       return;;
     doctor)
       if [[ "$HIVE_JSON" == true ]]; then hive_doctor_json; return; fi
+      hive_profile_coverage_notice >&2
       hive_registry_preflight; hive_firewall_doctor; hive_registry_doctor; hive_agent_dependencies_doctor; return;;
     logs) hive_logs "${registry_arguments[@]}"; return;;
     support-bundle) hive_support_bundle; return;;
@@ -1776,6 +1777,9 @@ hive_main() {
     hive_plan_summary
   else
     hive_plan
+  fi
+  if [[ "$command" == restore || "$command" == rehearse ]] && [[ -n "${HIVE_ARCHIVE:-}" ]]; then
+    hive_profile_coverage_notice "$HIVE_ARCHIVE" >&2
   fi
   if [[ "$confirmed" != true ]]; then
     [[ "$interactive" == true && -t 0 ]] || hive_die 'Applying changes requires --yes or interactive confirmation'
