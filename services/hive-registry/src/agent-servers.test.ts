@@ -169,7 +169,10 @@ describe('Hive Registry Agent servers', async () => {
         assert.equal(response.status, 403, `${method} ${path}`);
         assert.equal(response.body.error.code, 'wrong_installation');
       }
-      assert.equal((await call('GET', '/v1/agent-servers/agents-1/installation', { bearer: token })).status, 200);
+      const own = await call('GET', '/v1/agent-servers/agents-1/installation', { bearer: token });
+      assert.equal(own.status, 200);
+      assert.equal(own.body.opsRelease, opsSync.release.version);
+      assert.equal((await call('GET', '/v1/agent-servers/agents-1/installation', { bearer: readToken })).body.opsRelease, undefined);
       assert.equal((await syncAs('agents-1', agentSync('agents-1', 1))).status, 200);
       // The registry's own routes refuse the Agent server's token like any unknown one.
       for (const path of ['/v1/installation', '/v1/products', '/v1/history']) assert.equal((await call('GET', path, { bearer: token })).status, 401, path);

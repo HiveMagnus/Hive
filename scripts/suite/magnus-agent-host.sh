@@ -826,8 +826,30 @@ magnus_secrets() {
     {NODE_MANAGER_SECRET:value("NODE_MANAGER_SECRET"),RESULT_SIGNING_SECRET:value("RESULT_SIGNING_SECRET"),COMMAND_RECONCILIATION_SECRET:value("COMMAND_RECONCILIATION_SECRET")}' "$file"
 }
 
-# Magnus's own record of the node, read through its API inside its container with the
+# Read only bound node identities through the Magnus API with the
 # container's administrator secret, which never leaves it.
+bound_nodes() {
+  local compose
+  compose=$(jq -er .compose <<< "$request")
+  docker compose -f "$compose" exec -T magnus node --input-type=module -e '
+    const nodes = [];
+    const signal = AbortSignal.timeout(10000);
+    for (let page = 1; ; page++) {
+      const response = await fetch("https://localhost:" + (process.env.CONTROL_API_PORT || "4000") +
+        "/api/v1/nodes?pageSize=100&page=" + page, {
+          headers: { "x-api-secret": process.env.API_SECRET }, redirect: "error", signal,
+        });
+      if (!response.ok) throw Error("Directory unavailable");
+      const { data, meta } = await response.json();
+      if (meta?.page !== page || typeof meta.hasMore !== "boolean") throw Error("Invalid directory page");
+      for (const { id, name, agentServerId } of data) {
+        if (agentServerId) nodes.push({ id, name, server: agentServerId });
+      }
+      if (!meta.hasMore) break;
+    }
+    console.log(JSON.stringify(nodes));'
+}
+
 heartbeat() {
   local compose fqdn
   compose=$(jq -er .compose <<< "$request"); fqdn=$(jq -er .hostFqdn <<< "$request")
@@ -1259,6 +1281,7 @@ case "$action" in
   magnus-agent-local) jq -nc --arg version "$(installed_version)" --arg state "$(service_state)" '{version:$version,service:$state}';;
   magnus-agent-remove) remove_agent;;
   magnus-agent-secrets) magnus_secrets;;
+  magnus-agent-bound-nodes) bound_nodes;;
   magnus-agent-heartbeat) heartbeat;;
   magnus-agent-identity) identity;;
   magnus-agent-node-credential) node_credential;;

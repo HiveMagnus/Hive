@@ -160,3 +160,27 @@ printf 'SECURITY_FUSION_QUIET_AFTER_HOURS=12\nSECURITY_FUSION_QUIET_SOURCES=netf
 hive cindertrace-collector add logs --sources unifi_ids,unifi_dns,netflow,magnus_ui --run > "$temporary/run.log"
 [[ $(cvalue SECURITY_FUSION_QUIET_AFTER_HOURS) == 12 && $(cvalue SECURITY_FUSION_QUIET_SOURCES) == netflow,unifi_dns && $(grep -c 'collector recreated' "$temporary/docker.log") == 2 ]] || fail 'The quiet-source settings were not carried over'
 printf 'Passed: Cindertrace collector credentials generated into owner-only files and never printed, ingestion on while a collector exists, idempotent add, revocation, recorded and re-pinned environment, input refusal, and the collector the installation runs from owner-only source settings.\n'
+
+# Only the managed Ops collector receives the linked source grant and private
+# credential. Retrying does not rotate credentials or restart the collector.
+linked="$install/config/cindertrace/linked-audit-client-secret"
+target="$install/config/cindertrace-collector/linked-audit-client-secret"
+ops_collector() {
+  jq -nc --arg directory "$install" --arg plan "$plan" '{kind:"ops",directory:$directory,plan:$plan,
+    placements:{cindertrace:{}},cindertrace:{action:"add",id:"remote",sources:["wazuh"],run:false}}' |
+    bash -c "$(cat "$ROOT/scripts/suite/"{env-file-host,ownership-host,input-artifacts-host,cindertrace-host}.sh)"
+}
+reject ops_collector
+openssl rand -hex 32 > "$linked"
+chmod 600 "$linked"
+ops_collector > "$temporary/ops.log"
+cmp "$linked" "$target" || fail 'Linked collector secret differs'
+[[ $(stat -c %a "$target") == 600 ]] || fail 'The linked credential is exposed'
+[[ $(cvalue SECURITY_COLLECTOR_AUDIT_CLIENT_SECRET_FILE) == /config/linked-audit-client-secret ]] || fail 'Missing audit credential path'
+[[ $(cvalue SECURITY_COLLECTOR_AUDIT_LINKED_PRODUCTS) == hivemem,hiveskills,chattermost,emberfold ]] || fail 'Missing linked products'
+env_value SECURITY_FUSION_COLLECTOR_CREDENTIALS_JSON | jq -e '
+  .remote.allowedSources==["wazuh"] and (.logs.allowedSources | contains(["hivemem","hiveskills","chattermost","emberfold","magnus_ui"]))' >/dev/null || fail 'Invalid linked admission'
+if grep -Fqf "$linked" "$temporary/ops.log" "$temporary/jq-arguments" "$collector_env"; then fail 'Linked credential was exposed'; fi
+before=$(sha256sum "$collector_env" "$target" "$temporary/docker.log")
+ops_collector >/dev/null
+[[ $(sha256sum "$collector_env" "$target" "$temporary/docker.log") == "$before" ]] || fail 'An unchanged linked collector restarted'
