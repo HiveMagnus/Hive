@@ -6,6 +6,9 @@ All notable changes to this project are documented in this file. The format is b
 
 ## [Unreleased]
 
+- Preserve Tailscale browser addresses on the Docker HTTPS path so Ops can check the
+  original client network during direct and Agent sign-in.
+
 - Guided Ops and Agent installations using this host’s Tailscale name now offer its tailnet
   IPv4 address and tailnet UI access by default. Other network binds ask for trusted sources.
   Existing installations keep their saved policy.

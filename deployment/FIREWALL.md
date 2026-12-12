@@ -30,6 +30,10 @@ You can narrow the range. On releases through 4.0.8 enter the host’s `tailscal
 address and operator range explicitly. A loopback bind works only locally or via a proxy
 or tunnel. For another network enter its listening address and trusted client CIDRs.
 
+On Linux, Tailscale can masquerade forwarded traffic. Hive preserves the peer IPv4
+address for tailnet traffic translated to this installation's Docker HTTPS listener.
+The rule leaves other bridges, ports and traffic unchanged. Check it with `hive.sh doctor`.
+
 An Agent browser must reach both the Agent UI and the Ops authorization page.
 If users only need Agent access, include their network in Agent `clients` and Ops
 `signIn`. A [separate management origin](MANAGEMENT_ORIGINS.md) also requires

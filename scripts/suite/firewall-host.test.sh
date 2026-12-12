@@ -19,6 +19,7 @@ cat > "$temporary/iptables" <<'EOF'
 #!/usr/bin/env bash
 set -eu
 case "$*" in
+  '-w -t mangle -S POSTROUTING') cat "$HIVE_TEST_FIREWALL/postrouting";;
   '-w -t mangle -S FORWARD') cat "$HIVE_TEST_FIREWALL/forward";;
   '-w -S DOCKER-USER') cat "$HIVE_TEST_FIREWALL/legacy-user";;
   '-w -S HIVE-'*) [[ -f "$HIVE_TEST_FIREWALL/legacy-user" ]];;
@@ -36,6 +37,7 @@ chmod +x "$temporary"/{docker,iptables,iptables-restore}
 ln -s iptables "$temporary/ip6tables"
 ln -s iptables-restore "$temporary/ip6tables-restore"
 export PATH="$temporary:$PATH"
+printf '%s\n' '-P POSTROUTING ACCEPT' > "$temporary/postrouting"
 printf '%s\n' '-P FORWARD ACCEPT' > "$temporary/forward"
 policy='{"action":"firewall-apply","installation":"example","host":"control","console":{"bindAddress":"0.0.0.0"},"firewallNodePort":4400,"firewall":{"console":["192.0.2.0/24","2001:db8::/64"],"nodeAgent":["198.51.100.12/32"]}}'
 apply() { bash "$root/scripts/suite/firewall-host.sh" <<< "$1"; }
@@ -54,6 +56,20 @@ grep -Fq -- '--dport 8443 -s 2001:db8::/64 -j RETURN' "$temporary/ip6tables-rest
 if grep -Fq -- '192.0.2.0/24' "$temporary/ip6tables-restore.apply"; then exit 1; fi
 if grep -Fq -- '2001:db8::/64' "$temporary/iptables-restore.apply"; then exit 1; fi
 chain=$(printf 'example-control' | sha256sum | cut -c1-16)
+# Preserve the original tailnet browser address through Docker DNAT even when
+# Tailscale marks forwarded packets for masquerading after the mangle FORWARD hook.
+peer_policy=$(jq -c '.console.bindAddress="100.90.1.2" | .firewall.console=["100.64.0.0/10"]' <<< "$policy")
+apply "$peer_policy"
+rule=$(grep '^-A POSTROUTING ' "$temporary/iptables-restore.apply")
+[[ $rule == "-A POSTROUTING -s 100.64.0.0/10 -o br-000000000000 -p tcp -m tcp --dport 8443 -m conntrack --ctstate DNAT --ctorigdst 100.64.0.0/10 --ctdir ORIGINAL -m mark --mark 0x40000/0xff0000 -m comment --comment HIVE-$chain-tailnet -j MARK --set-xmark 0x0/0x40000" ]]
+! grep -q 'POSTROUTING' "$temporary/ip6tables-restore.apply"
+printf '%s\n' "$rule" "${rule/$chain/ffffffffffffffff}" >> "$temporary/postrouting"
+apply "$peer_policy"
+grep -Fxq -- "-D ${rule#-A }" "$temporary/iptables-restore.apply"
+! grep -q 'ffffffffffffffff' "$temporary/iptables-restore.apply"
+apply "$(jq -c '.console.bindAddress="127.0.0.1"' <<< "$policy")"
+grep -Fxq -- "-D ${rule#-A }" "$temporary/iptables-restore.apply"
+! grep -q '^-A POSTROUTING' "$temporary/iptables-restore.apply"
 printf '%s\n' "-A DOCKER-USER ! -i br-000000000000 -o br-000000000000 -j HIVE-$chain" \
   '-A DOCKER-USER -j RETURN' > "$temporary/legacy-user"
 printf '%s\n' '-A FORWARD -j ACCEPT' > "$temporary/forward"
