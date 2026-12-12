@@ -560,6 +560,7 @@ case "$action" in
       [[ "$path" == "$directory/config/"* && -f "$path" && ! -L "$path" ]] || die 'Static runtime must be a regular public configuration file in the installation config tree'
       hive_check_public_runtime "$path" "$(jq -r '.kind // "suite"' <<< "$input")" "$(jq -r '.agentServerId // empty' <<< "$input")" || die 'Public static runtime contains unsupported fields, credentials or incomplete product identity configuration'
     done < <(jq -r '.services[].volumes[]? | select(.target=="/usr/share/nginx/html/runtime.json") | .source' "$candidate")
+    hive_rehearsal_external_ops_ca "$candidate" >/dev/null || die 'Agent Ops CA must be a bounded public certificate in its reviewed read-only mount'
     pin_deployment_inputs "$candidate"
     docker compose -f "$candidate" pull --quiet
     if [[ $(jq -r .operation <<< "$input") == install && $(jq -r '.bootstrap!=null' <<< "$input") == true ]]; then
@@ -833,22 +834,32 @@ case "$action" in
     fi
     candidate="$directory/candidate.$plan.json"
     [[ -f "$candidate" ]] || candidate="$rehearsal/compose.json"
+    ops_ca=$(hive_rehearsal_external_ops_ca "$candidate") || die 'Cannot verify the Agent Ops CA for the isolated copy'
+    if [[ -n "$ops_ca" ]]; then
+      [[ "$candidate" == "$rehearsal/compose.json" ]] || assert_deployment_inputs "$candidate"
+      hive_rehearsal_copy_ops_ca "$ops_ca" "$rehearsal/ops-ca.pem" || die 'Could not copy the public Ops certificates into the isolated rehearsal'
+    fi
     # An archive from before the mandatory Hive Registry has nothing of it to restore.
     registry_restored=false
     [[ ! -f "$rehearsal/config/hive-registry.env" || ! -d "$rehearsal/data/hive-registry" ]] || registry_restored=true
     # No production env, network, port, external volume, dispatcher or collector is
     # reachable. The original protected files stay byte-exact in the restored tree.
-    jq --arg base "$directory" --arg restored "$rehearsal" --arg name "rehearsal-$installation-$host-$archive" --argjson registryRestored "$registry_restored" '
+    jq --arg base "$directory" --arg restored "$rehearsal" --arg opsCA "$ops_ca" --arg name "rehearsal-$installation-$host-$archive" --argjson registryRestored "$registry_restored" '
       (if $registryRestored then . else del(.services["hive-registry"]) end) |
       (.services|keys|map(select(test("collector|dispatcher|agent")|not))) as $selected |
       .name=$name | .services |= with_entries(
         select((.key|test("collector|dispatcher|agent"))|not) |
+        .key as $service |
         .value |= (del(.ports,.network_mode,.external_links,.links,.restart) |
           # A Compose file from before bounded logs still gets them in the restored copy.
           (if has("logging") then . else .logging={driver:"json-file",options:{"max-size":"10m","max-file":"3"}} end) |
           (if has("depends_on") then .depends_on |= (if type=="array" then map(select(. as $name|$selected|index($name)!=null)) else with_entries(select(.key as $name|$selected|index($name)!=null)) end) else . end) |
           .environment=((.environment // {}) + {HIVE_REHEARSAL:"true",SECURITY_FUSION_DISPATCH_ENABLED:"false",SECURITY_FUSION_COLLECTOR_ENABLED:"false",SECURITY_DISPATCH_ENABLED:"false",SECURITY_INGEST_ENABLED:"false",SECURITY_RETENTION_ENABLED:"false",SECURITY_NOTIFICATIONS_ENABLED:"false",SECURITY_WRITES_ENABLED:"false",MAGNUS_AUTO_MIGRATE:"false"}) |
-          .volumes |= map(if .source|startswith($base+"/") then .source=($restored+.source[($base|length):]) else error("Unowned restore mount") end) |
+          .volumes |= map(
+            if .source|startswith($base+"/") then .source=($restored+.source[($base|length):])
+            elif $opsCA!="" and $service=="ingress" and .source==$opsCA and
+              .target=="/run/hive-ops-ca.pem" and .type=="bind" and .read_only==true then .source=($restored+"/ops-ca.pem")
+            else error("Unowned restore mount") end) |
           if has("env_file") then .env_file |= map(if type=="string" and startswith($base+"/") then $restored+.[($base|length):] else error("Unowned restore environment") end) else . end)) |
       # Read-only in rehearsals, at the mount as well as in the service.
       (if .services["hive-registry"] then .services["hive-registry"].volumes |= map(if .target=="/data" then .read_only=true else . end) else . end) |

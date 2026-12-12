@@ -16,6 +16,30 @@
 # Only these go. Anything else, including files a later release adds, is kept.
 hive_rehearsal_copy_members=(data config releases agents agent-profiles native-profiles)
 
+# Agent ingress may mount its public Ops CA from outside the installation. Accept only the
+# configured read-only certificate mount and never give the rehearsal the original host path.
+hive_rehearsal_external_ops_ca() { # COMPOSE
+  local file
+  file=$(jq -er 'if .kind=="agents" then .opsCaFile // "" else "" end' <<< "$input") || return 1
+  [[ -n "$file" && "$file" != "$directory/"* ]] || return 0
+  [[ -f "$file" && ! -L "$file" && "$file" == "$(realpath -e -- "$file")" ]] || return 1
+  (( $(stat -c %s -- "$file") <= 49152 )) || return 1
+  jq -e --arg file "$file" '
+    [.services.ingress.volumes[]? | select(.target=="/run/hive-ops-ca.pem")] |
+    length==1 and .[0].type=="bind" and .[0].read_only==true and .[0].source==$file
+  ' "$1" >/dev/null || return 1
+  if LC_ALL=C grep -qE '^-----BEGIN .*PRIVATE KEY-----' "$file"; then return 1; fi
+  openssl x509 -in "$file" -noout >/dev/null 2>&1 || return 1
+  openssl crl2pkcs7 -nocrl -certfile "$file" -out /dev/null 2>/dev/null || return 1
+  printf '%s\n' "$file"
+}
+
+hive_rehearsal_copy_ops_ca() { # APPROVED_CA COPY
+  # Extract only certificates, even when the input bundle contains comments or other text.
+  openssl crl2pkcs7 -nocrl -certfile "$1" | openssl pkcs7 -print_certs > "$2" || return 1
+  chmod 0444 "$2"
+}
+
 # Rehearsal containers that still exist (for example after an interrupted rehearsal) keep it:
 # their bind mounts are its files. The next upgrade's staging releases them.
 containers_remain() {
