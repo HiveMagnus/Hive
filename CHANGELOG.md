@@ -6,6 +6,13 @@ All notable changes to this project are documented in this file. The format is b
 
 ## [Unreleased]
 
+## [4.0.7] - 2026-12-11
+
+- Upgrade previously linked Agent installations in place after verifying the approved Ops link.
+  Keep the existing installation, data and link identity through backup, rehearsal and activation.
+  Copy the approved external Ops CA into the isolated rehearsal when Agent ingress needs it.
+- Run the same-kind release round trip automatically after publishing.
+
 ## [4.0.6] - 2026-12-11
 
 - Pin HiveXUI 0.24.0 for the Ops and Agents editions. The UI has a calmer default look, a home

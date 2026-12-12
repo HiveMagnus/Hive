@@ -1,0 +1,190 @@
+{
+  "schema": 1,
+  "version": "4.0.7",
+  "user": "1000:1000",
+  "products": {
+    "hive-registry": {
+      "version": "1.9.0",
+      "image": "ghcr.io/hivemagnus/hive-registry:2.0.26",
+      "platforms": [
+        "linux/amd64",
+        "linux/arm64"
+      ]
+    },
+    "ingress": {
+      "version": "2.0.12",
+      "image": "ghcr.io/hivemagnus/hive-ingress:2.0.12",
+      "platforms": [
+        "linux/amd64",
+        "linux/arm64"
+      ]
+    },
+    "oathweave": {
+      "version": "2.11.0",
+      "image": "ghcr.io/hivemagnus/oathweave:2.11.0",
+      "platforms": [
+        "linux/amd64",
+        "linux/arm64"
+      ]
+    },
+    "emberpath": {
+      "version": "2.15.0",
+      "image": "ghcr.io/hivemagnus/emberpath:2.15.0",
+      "platforms": [
+        "linux/amd64",
+        "linux/arm64"
+      ]
+    },
+    "hivemem": {
+      "version": "1.16.0",
+      "image": "ghcr.io/hivemagnus/hivemem:1.16.0",
+      "platforms": [
+        "linux/amd64",
+        "linux/arm64"
+      ]
+    },
+    "hiveskills": {
+      "version": "1.14.0",
+      "image": "ghcr.io/hivemagnus/hiveskills:1.14.0",
+      "platforms": [
+        "linux/amd64",
+        "linux/arm64"
+      ]
+    },
+    "hivexui": {
+      "version": "0.24.0",
+      "image": "ghcr.io/hivemagnus/hivexui-ops:0.24.0",
+      "platforms": [
+        "linux/amd64",
+        "linux/arm64"
+      ]
+    },
+    "magnus": {
+      "version": "4.6.0",
+      "image": "ghcr.io/hivemagnus/magnus-server:4.6.0",
+      "platforms": [
+        "linux/amd64",
+        "linux/arm64"
+      ],
+      "embermendProtocol": 1
+    },
+    "magnus-gateway": {
+      "version": "4.6.0",
+      "image": "ghcr.io/hivemagnus/magnus-fleet-gateway:4.6.0",
+      "platforms": [
+        "linux/amd64",
+        "linux/arm64"
+      ]
+    },
+    "cindertrace": {
+      "version": "0.14.0",
+      "image": "ghcr.io/hivemagnus/cindertrace:0.14.0",
+      "platforms": [
+        "linux/amd64",
+        "linux/arm64"
+      ]
+    },
+    "chattermost": {
+      "version": "0.14.0",
+      "image": "ghcr.io/hivemagnus/chattermost:0.14.0",
+      "platforms": [
+        "linux/amd64",
+        "linux/arm64"
+      ]
+    },
+    "chat-migrator": {
+      "version": "0.14.0",
+      "image": "ghcr.io/hivemagnus/chattermost-migrator:0.14.0",
+      "platforms": [
+        "linux/amd64",
+        "linux/arm64"
+      ]
+    },
+    "emberfold": {
+      "version": "0.9.0",
+      "image": "ghcr.io/hivemagnus/emberfold:0.9.0-node26.15.0",
+      "platforms": [
+        "linux/amd64",
+        "linux/arm64"
+      ]
+    },
+    "ardentstudio": {
+      "image": "ghcr.io/hivemagnus/ardent-studio:0.14.0",
+      "version": "0.14.0",
+      "platforms": [
+        "linux/amd64",
+        "linux/arm64"
+      ]
+    },
+    "embermend": {
+      "version": "0.9.0",
+      "image": "ghcr.io/hivemagnus/embermend:0.9.0",
+      "platforms": [
+        "linux/amd64",
+        "linux/arm64"
+      ]
+    },
+    "hivexui-agents": {
+      "version": "0.24.0",
+      "image": "ghcr.io/hivemagnus/hivexui-agents:0.24.0",
+      "platforms": [
+        "linux/amd64",
+        "linux/arm64"
+      ]
+    }
+  },
+  "magnusAgent": {
+    "name": "@hivemagnus/magnus-agent",
+    "version": "4.6.0",
+    "integrity": "sha512-NqWDzRpVHLWs+bHfm5rNZXET73K30kapiM4aoHYQsFk9ZLepsVqkkeoJE7T+qoKdLsDTPW/CdAlldY9YIYwApw=="
+  },
+  "datastoreProfile": "runtime-2026-12-wolfi",
+  "storageRecovery": "embermend-postgres-runtime2-unversioned",
+  "withdrawn": [
+    {
+      "version": "3.2.1",
+      "action": "refuse",
+      "reason": "Tagged but never published: a fresh image scan rejected its PostgreSQL libxslt dependency before publication",
+      "replacement": "3.2.2"
+    },
+    {
+      "version": "3.12.8",
+      "action": "refuse",
+      "reason": "Tagged but never published: the release image gate found CVE-2026-121707 in the effect package",
+      "replacement": "3.12.9"
+    },
+    {
+      "version": "3.14.0",
+      "action": "warn",
+      "reason": "Magnus 3.3.0 host agents hold native backups and upgrades of Ardent 3.2.0 profiles, and agent-definition installs fail with 500",
+      "replacement": "3.14.3"
+    },
+    {
+      "version": "3.14.1",
+      "action": "warn",
+      "reason": "Agent-definition installs fail with 500 (Magnus 3.3.3)",
+      "replacement": "3.14.3"
+    },
+    {
+      "version": "3.17.0",
+      "action": "refuse",
+      "reason": "Its upgrade refuses an environment value written double-quoted and escaped (as administrator access publication writes JSON) after the one-way migrations have run, and so does a rollback to it",
+      "replacement": "3.17.1"
+    },
+    {
+      "version": "3.21.2",
+      "action": "refuse",
+      "reason": "Tagged but never published: the release image gate found CVE-2026-140009 (ws) in ChatterMost and CVE-2026-107494 (OpenSSL) in HiveXUI and the Redis image",
+      "replacement": "3.21.3"
+    }
+  ],
+  "link": {
+    "protocol": 1,
+    "accepts": [
+      1
+    ]
+  },
+  "upgrade": {
+    "minSuiteFrom": "3.25.9"
+  }
+}

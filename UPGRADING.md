@@ -34,6 +34,14 @@ holds its transaction for recovery, as described in
 delete transaction or runtime receipts to force another attempt. See also
 [the upgrade procedure](deployment/QUICKSTART.md#8-upgrade).
 
+## Suite 4.0.7: Linked Agent upgrades
+
+This release keeps the 4.0.6 product pins and adds in-place upgrades for linked Agent servers.
+On existing Hive 4 deployments, upgrade Ops first, then upgrade each Agent using its existing
+configuration. Agent installations from 4.0.1 through 4.0.6 can upgrade with their active link
+and the existing storage formats. Review the resulting Ops Registry inventory after each upgrade.
+See [Upgrading an existing Agent server](deployment/AGENT_SERVERS.md#upgrading-an-existing-agent-server).
+
 ## Suite 4.0.6: refreshed UI
 
 Only the HiveXUI pin changes, to 0.24.0 on Ops and Agent servers. An upgrade from 4.0.5 has no
