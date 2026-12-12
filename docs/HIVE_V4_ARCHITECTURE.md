@@ -1,9 +1,7 @@
 # Hive 4: one Ops server, many Agent servers
 
-> **Status: planned.** This document records the design decided on 2026-12-10 for the next major
-> release, Hive 4.0.0. Nothing here is released yet. Every 3.x release installs and upgrades as
-> the [README](../README.md), [the architecture](HIVE_ARCHITECTURE.md) and the
-> [deployment guides](../deployment/README.md) describe.
+**Released in 4.0.1.** This page describes Hive through 4.0.9. See the
+[release notes](../CHANGELOG.md) and the [Suite 3 architecture](HIVE_ARCHITECTURE.md).
 
 ## Why Hive 4 splits the suite
 
@@ -32,7 +30,7 @@ separately:
 │ Oathweave      identity for the whole tenant           │◄──┤ Emberpath     model gateway      │
 │ Hive Registry  inventory of every installation         │   │ HiveMem       memory (+ Qdrant)  │
 │ Magnus         fleet management (+ terminal gateway)   ├──►│ HiveSkills    skills             │
-│ Cindertrace    security events (+ collector)           │   │ Emberfold     context engine     │
+│ Cindertrace    optional security events               │   │ Emberfold     context engine     │
 │ Embermend      optional                                │   │ ChatterMost   chat               │
 │ Ardent Project Studio   optional                       │   │ agent profiles (through Magnus)  │
 └────────────────────────────────────────────────────────┘   └──────────────────────────────────┘
@@ -47,7 +45,7 @@ separately:
 | Oathweave with its Redis: the tenant's only identity service | Emberpath |
 | Hive Registry: the tenant's only one | HiveMem with its Qdrant |
 | Magnus with its PostgreSQL and Redis, and the optional web terminal gateway | HiveSkills |
-| Cindertrace with its collector and stores | Emberfold |
+| Cindertrace with its collector and stores (optional) | Emberfold |
 | Embermend with its worker and PostgreSQL (optional) | ChatterMost with its PostgreSQL |
 | Ardent Project Studio (optional) | |
 
@@ -61,20 +59,21 @@ bound to it. It must not be able to mint identity, command nodes bound elsewhere
 another Agent server.
 
 The Ops server is the trust root: whoever controls it controls the fleet. It therefore carries
-as little as possible and is reachable by operators only.
+as little as possible and restricts management access to operators.
 
 ## The rules the design holds to
 
 1. **Oathweave runs on the Ops server only.** An Agent server can never issue identity.
 2. **Ardent Project Studio runs on the Ops server**, because it holds a Magnus credential.
-3. **Cindertrace and its collector run on the Ops server.** The collector pulls audit records
-   from Agent servers; nothing on an Agent server pushes to it.
+3. **Cindertrace and its collector run on the Ops server.** The managed collector
+   can ingest external sources. [Linked audit collection](../deployment/OPS.md#cindertrace-and-agent-server-audit)
+   is still missing.
 4. **An Agent server calls the Ops server for three things only**, all on one HTTPS origin:
    Oathweave's public endpoints and the server's own link endpoints; the server's own record in
    the Registry; and the Magnus link of the server's own host agent. It never calls the Magnus
    API, Cindertrace, Embermend, Studio or a database.
 5. **Everything else flows from Ops to the Agent server**: the Ops ingress, Magnus (agent
-   identities and skills), Studio (memory) and the Cindertrace collector.
+   identities and skills), and Studio (memory).
 6. **Agent nodes** use the product ports of their own Agent server, and reach the Ops server
    only over the Magnus agent link.
 7. **The Ops server never runs agents.** Magnus refuses agent profiles on the Ops node. An Agent
@@ -83,24 +82,23 @@ as little as possible and is reachable by operators only.
    Profiles are created from Hive:Magnus Ops.
 8. **The Ops controller never runs from an Agent server.** An Agent server's installer holds
    only that server's own credentials.
-9. **The Ops server is reachable by operators only.** An installation may add a second source
+9. **The Ops server restricts management access to operators.** An installation may add a second source
    class that reaches only the sign-in and token paths, for people who use an Agents UI but do
    not operate the fleet. The firewall rules behind rules 4 to 6 are written at install and
    checked by `doctor`.
 
-Two calls that exist in 3.x break rule 4 and are removed: Emberpath's administrative client in
-Oathweave, and the HiveSkills executor's call into Magnus. In Hive 4, Magnus fetches pending
-skill deployments from each Agent server instead.
+The Agent installer disables Emberpath’s Oathweave admin bridge and sets HiveSkills to
+pull mode. Magnus fetches pending deployments from the Agent server.
 
 ### What the split does not protect against
 
 - **A compromised Ops server.** It is the trust root.
 - **Two kinds on one machine.** An Ops server and an Agent server may share a machine, and a
   converted 3.x installation starts that way. The software boundaries apply, but a shared kernel
-  is not isolation; `doctor` says so until the Agent server has a machine of its own.
-- **Agents beside their own services.** Profiles on an Agent server share that machine with its
-  products. Their account stays unprivileged, without Docker or sudo rights, and `doctor` checks
-  it.
+  provides no host isolation.
+- **Agents beside their own services.** Profiles share the host with its products. Keep
+  the profile owner unprivileged and check its group membership and sudo access yourself.
+
 - **A compromised Agent server acting within its own reach.** It can act as the people signed in
   to it, show them a false sign-in page (passkeys resist this, passwords do not), and hand crafted
   content to Ops features that read from it.
@@ -121,8 +119,8 @@ Joining follows the ceremony Magnus already uses to enroll a node:
 4. The Agent server reads its link document from the Ops server and configures its products
    from it.
 
-An Agent server can rotate its key and secrets, leave, or be suspended or revoked by an
-operator. Its tokens stop working within fifteen minutes of a revocation.
+An Agent server can leave. An operator can suspend or revoke it. Existing short-lived
+access tokens can remain valid until expiry.
 
 ## Identity across servers
 
@@ -139,9 +137,9 @@ operator. Its tokens stop working within fifteen minutes of a revocation.
 
 The tenant has one Hive Registry, on the Ops server. It holds one record for the Ops
 installation and one per Agent server: installed products, history, setup items and
-observations. An Agent server may write only its own record. When the Ops server cannot be
-reached, an Agent server's commands still run locally and the record is brought up to date
-afterwards; only joining, leaving gracefully and adding a product need the Ops server.
+observations. An Agent server may write only its own record. If Ops is unreachable,
+inventory and observations queue locally. Use `hive.sh link sync` to retry delivery.
+Operations such as joining and upgrading require a live connection.
 
 ## The two UIs
 
@@ -151,52 +149,36 @@ HiveXUI remains one code base and is built in two editions:
 |---|---|
 | Installation, setup and installed software | Its own installation, setup and installed software |
 | Fleet (Magnus) and Ardent Project Studio | Model gateway (Emberpath) |
-| Identity (Oathweave) and actors | Memory (HiveMem) |
-| Security (Cindertrace) and incidents | Skills (HiveSkills) |
+| Identity (Oathweave) | Memory (HiveMem) |
+| Security (Cindertrace) and Oathweave incidents | Skills (HiveSkills) |
 | Embermend | Chat (ChatterMost) |
 | Agent servers: list, approve, suspend, revoke | |
 
-Agent 360, search and the inbox are in both, each over the data its own server holds. In 4.0 a
-record that lives on another server opens there through a link, with single sign-on. Merged
-views in Hive:Magnus Ops are planned for 4.1.
+Agent 360 shows local data. Open the appropriate console for records on another server.
 
-## Installing
+## Installing and upgrading
 
-Each release carries two signed manifests under one version number, one per kind, and the site
-offers one script for each:
-
-- `install-ops.sh` installs the Ops server. A tenant runs it once.
-- `install-agents.sh` installs an Agent server and joins it to an Ops server with a join token.
-  The token is read from a file or typed at the prompt, never passed on the command line.
-
-Each kind is then upgraded, backed up and restored on its own schedule with the same `hive`
-commands as today. An Ops server accepts Agent servers of the same major version. In 4.0 each
-kind lives on one host.
+Each release carries two signed manifests under one version number. Follow the
+[Ops guide](../deployment/OPS.md) once per tenant and the
+[Agent guide](../deployment/AGENT_SERVERS.md) once per Agent server.
+Each kind occupies one host. The link requires compatible protocols.
+Starting with 4.0.7, a linked Agent server can upgrade in place.
+For [native profile backups](../deployment/BACKUPS.md), the coordinator needs the Ops configuration.
 
 ## Coming from 3.x
 
-An existing installation is converted in place:
+Follow the [upgrade paths](../UPGRADING.md) to 3.25.9 and the
+[split procedure](../deployment/SPLIT_MIGRATION.md). Rehearse on a restored copy before
+promoting the two installations on the same machine. Ops retains identity and signing keys.
+Retarget native clients and verify their new routes before retiring compatibility routes.
+Keep the original controller and verified backup for recovery.
 
-1. Upgrade to the last 3.x release. It is the only release 4.0 converts from.
-2. Run the conversion. It takes a full backup, rehearses on a restored copy, and then turns the
-   installation into an Ops server plus an Agent server on the same machine, already joined. The
-   data of Emberpath, HiveMem, HiveSkills, Emberfold and ChatterMost moves to the Agent server.
-3. Agent profiles on the machine keep running and belong to the Agent server.
+## Not yet in a release
 
-The console address, sign-ins and node agents do not change. Addresses that agents already use
-keep working through compatibility routes until the agents are pointed at the Agent server.
-From the first start of 4.0 the way back is the backup taken in step 2.
-
-Moving that Agent server to a machine of its own, which is what gives a converted installation
-real isolation, is planned as the first addition in 4.1.
-
-## What is planned when
-
-| Stage | Content |
-|---|---|
-| Groundwork, in 3.x-compatible product releases | Configurable token audiences; run-time registration in Oathweave; Agent-server bindings in Magnus; pulled skill deployments; multi-source audit collection, with new audit exports in ChatterMost and Emberfold; UI editions; the multi-installation Registry; two manifests |
-| 4.0.0 | The two installation kinds and their installers; joining and leaving; the firewall checks; redirect sign-in for the Agents UI; in-place conversion of 3.x; removal of the two calls that break rule 4 |
-| 4.1 | Moving an Agent server to another machine; merged views in Hive:Magnus Ops; multi-host kinds |
-
-This document is updated as the stages land. Until 4.0.0 is released, the
-[3.x architecture](HIVE_ARCHITECTURE.md) is the description of what runs.
+- Managed collection of Agent audit records on Ops.
+- A standing `doctor` warning for shared machines and checks of profile account privileges.
+- Removal of the legacy Emberpath admin bridge and HiveSkills push implementation.
+- Agent key and secret rotation from the controller.
+- An Actors page in either split edition, consistent links to remote records and merged views.
+- Moving an Agent server to a separate host through the controller and distributing one
+  installation across multiple hosts.
