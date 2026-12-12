@@ -272,6 +272,19 @@ hive_setup_next_steps() {
   local origin directory
   origin=$(jq -r '.origin // empty' "$HIVE_CONFIG")
   directory=$(jq -r '(.console.host // "control") as $host | .hosts[$host].directory? // empty' "$HIVE_CONFIG")
+  if jq -e '.kind=="agents"' "$HIVE_CONFIG" >/dev/null; then
+    printf '  - Sign in through Ops at %s with an account assigned to this Agent server.\n' "$(jq -r .ops.url "$HIVE_CONFIG")"
+    printf '  - Install the Magnus host agent if needed with ./hive.sh magnus-agent install. Check ./hive.sh magnus-agent status.\n'
+    return
+  fi
+  if jq -e '.kind=="ops"' "$HIVE_CONFIG" >/dev/null; then
+    local product
+    for product in cindertrace embermend ardentstudio; do
+      if jq -e --arg product "$product" '.components[$product]==null' "$HIVE_CONFIG" >/dev/null; then
+        printf '  - Optional Ops product: ./hive.sh add %s\n' "$product"
+      fi
+    done
+  fi
   if [[ -n "$origin" && -n "$directory" ]]; then
     printf '  - Sign in at %s with SEED_ADMIN_USERNAME and SEED_ADMIN_PASSWORD from %s/config/initial-credentials.env.\n' "$origin" "$directory"
   fi
