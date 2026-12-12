@@ -1,26 +1,36 @@
 # Deployment reference
 
-> **New installation?** Start with [Install Hive on one host](QUICKSTART.md): prerequisites,
-> console certificate, setup answers, first sign-in, backups and upgrades, step by step. This page
-> is the reference for what the controller assembles.
+Start with [Install Hive 4](QUICKSTART.md). Install Ops and the Agent server on
+separate hosts. Ops holds identity, fleet control and the Registry. Each Agent
+server runs its own model routing, memory and skills services. Both have an
+ingress and their own edition of HiveXUI.
 
-The shell controller assembles ingress and the static UI (HiveXUI) in the console
-host's Compose project. The signed manifest identifies their `ingress` and
-`static-ui` service kinds; installation JSON supplies the console host, explicit
-bind address/port and public runtime file. See `examples/installation.schema.json`
-and `examples/installation.json`. `console.compose.json` remains a standalone
-reference fragment. The local `candidate` image checks below change no installation.
+## Inspect a release pair
+
+Use the verified 4.0.9 controller for the [Ops example](../examples/ops.json)
+and [Agent example](../examples/agents.json). Run each command on its intended host
+with a local copy of the example.
+
+```sh
+./hive.sh plan --config examples/ops.json --non-interactive
+./hive.sh plan --config examples/agents.json --non-interactive
+```
+
+These examples use documentation addresses. Replace the DNS names, addresses,
+[firewall ranges](FIREWALL.md), certificate paths and administrator details before
+installation. For a separate management origin, configure `managementOperators`.
+The Agent host needs the public Ops CA certificate. Keep private keys on their own
+hosts. Follow [Agent enrollment](AGENT_SERVERS.md) to join and approve the link.
 
 ## Published releases
 
-Each suite release is a tag `vX.Y.Z` (2.0.0 and later) whose tree holds the signed manifest
-`releases/X.Y.Z.json`, its detached Ed25519 signature `releases/X.Y.Z.json.sig` and the publisher
-key `trust/publisher.pub`; the same three files are attached to its
-[GitHub release](https://github.com/HiveMagnus/Hive/releases). The manifest pins every product,
-datastore and initialization image by multi-architecture digest (linux/amd64 and linux/arm64),
-lists the `core` and `full` profiles, the mandatory Hive Registry and the optional
-`magnus-gateway`, Ardent Project Studio and [Embermend](EMBERMEND.md), and pins the controller source with `controllerSHA256`, so install it from a
-checkout of the same tag. The launcher downloads that checkout for you:
+The tag `vX.Y.Z` includes signed manifests for Ops (`releases/X.Y.Z.json`) and
+Agents (`releases/agents/X.Y.Z.json`), their detached Ed25519 signatures and
+`trust/publisher.pub`. Suite 3 has one manifest and uses the
+[older installation example](../examples/installation.json). Each manifest pins
+images by digest and the controller source by `controllerSHA256`.
+Use the matching [release](https://github.com/HiveMagnus/Hive/releases).
+The launcher downloads that checkout for you:
 
 ```bash
 git clone https://github.com/HiveMagnus/Hive.git hive && cd hive
