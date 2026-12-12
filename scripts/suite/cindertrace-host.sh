@@ -38,17 +38,27 @@ done
 get() {
   hive_env_get "$environment" "$1" || die "$1 cannot be read as Docker Compose reads it; fix it by hand first"
 }
+# Keep external collector credentials scoped to their configured sources. Only
+# the in-suite collector can read the separate directory client credential.
+linked_products='[]'
+if jq -e '.kind=="ops"' <<< "$input" >/dev/null; then
+  linked_products='["hivemem","hiveskills","chattermost","emberfold"]'
+fi
 records() {
   local file
   for file in "$store"/*.json; do
     [[ -e "$file" ]] || continue
     [[ -f "$file" && ! -L "$file" ]] || die 'Unsafe collector record'
     jq -ce 'select(.schema==1 and (.id|type=="string") and (.allowedSources|type=="array"))' "$file" || die "Invalid collector record $file"
-  done | jq -s 'sort_by(.id)'
+  done | jq -s --argjson linked "$linked_products" '
+    map(if .runs==true then .allowedSources=((.allowedSources+$linked)|unique) else . end) | sort_by(.id)'
 }
 secret_file() { printf '%s/%s\n' "$store" "$1"; }
 
 case "$action" in
+  refresh-linked)
+    [[ "$linked_products" != '[]' ]] || die 'Linked collection requires Ops'
+    records | jq -e 'any(.[]; .runs==true)' >/dev/null || die 'No managed collector credential. Review hive.sh cindertrace-collector list.';;
   add)
     id=$(jq -er .cindertrace.id <<< "$input")
     sources=$(jq -ce .cindertrace.sources <<< "$input")
@@ -91,6 +101,13 @@ esac
 # The environment Cindertrace should have: its credential registry, and ingestion on while any
 # collector exists.
 all=$(records)
+linked_secret=''
+if [[ "$linked_products" != '[]' ]] && jq -e 'any(.[];.runs==true)' <<< "$all" >/dev/null; then
+  linked_secret="$config/cindertrace/linked-audit-client-secret"
+  [[ -f "$linked_secret" && ! -L "$linked_secret" && "$linked_secret" == "$(realpath -e "$linked_secret")" &&
+     $(stat -c %a "$linked_secret") == 600 && $(cat "$linked_secret") =~ ^[a-f0-9]{64}$ ]] ||
+    die 'The Ops linked audit credential is missing or unsafe. Restore the matching Cindertrace configuration.'
+fi
 credentials=$(jq -c 'map({key:.id,value:{secret:"",allowedSources,displayName:.id}})|from_entries' <<< "$all")
 while IFS= read -r collector; do
   value=$(cat -- "$(secret_file "$collector")")
@@ -161,6 +178,14 @@ if [[ -n "$running" ]]; then
     NODE_ENV:"production",NODE_EXTRA_CA_CERTS:"/config/authority.pem",CINDERTRACE_API_URL:"https://cindertrace:4101",
     SECURITY_FUSION_COLLECTOR_ID:$id,SECURITY_FUSION_INGEST_SECRET:($secret|rtrimstr("\n")),SECURITY_FUSION_STATE_DIR:"/data",
     SECURITY_FUSION_UDP_ENABLED:"false",TAILSCALE_LOCAL_ENABLED:"false"} + $settings' <<< "$settings")
+  if [[ -n "$linked_secret" ]]; then
+    wanted=$(jq -c --argjson linked "$linked_products" '.+{
+      SECURITY_COLLECTOR_AUDIT_LINKED_PRODUCTS:($linked|join(",")),
+      SECURITY_COLLECTOR_AUDIT_OATHWEAVE_URL:"https://oathweave:4200/api/v1",
+      SECURITY_COLLECTOR_AUDIT_CLIENT_ID:"cindertrace-audit-linked",
+      SECURITY_COLLECTOR_AUDIT_CLIENT_SECRET_FILE:"/config/linked-audit-client-secret"
+    }' <<< "$wanted")
+  fi
   temporary=$(mktemp "$config/.cindertrace-collector.XXXXXX")
   jq -r --arg sq "'" 'to_entries[]|.key+"="+$sq+.value+$sq' <<< "$wanted" > "$temporary"
   collector_changed=false
@@ -172,6 +197,19 @@ if [[ -n "$running" ]]; then
     authority=$(mktemp "$collector_config/.authority.XXXXXX"); cat -- "$config/cindertrace/authority.pem" > "$authority"
     chown --reference="$config/cindertrace/authority.pem" -- "$authority"; chmod 600 -- "$authority"; mv -T -- "$authority" "$collector_config/authority.pem"
     collector_changed=true
+  fi
+  if [[ -n "$linked_secret" ]]; then
+    destination="$collector_config/linked-audit-client-secret"
+    [[ ! -L "$destination" && ( ! -e "$destination" || -f "$destination" ) ]] || die 'Unsafe linked collector credential'
+    if ! cmp -s "$linked_secret" "$destination" || [[ $(stat -c '%u:%g:%a' "$destination") != "$(stat -c '%u:%g:%a' "$linked_secret")" ]]; then
+      copy=$(mktemp "$collector_config/.linked.XXXXXX")
+      cat "$linked_secret" > "$copy"
+      chown --reference="$linked_secret" "$copy"
+      chmod 600 "$copy"
+      sync -f "$copy"
+      mv -T "$copy" "$destination"
+      collector_changed=true
+    fi
   fi
   if [[ "$collector_changed" == true ]]; then
     inputs="$directory/deployment-inputs.$plan.json" definition="$directory/candidate.$plan.json" repin=false

@@ -76,6 +76,16 @@ the token at the protected prompt. Compare the fingerprint from the Agent
 terminal with the pending request on Ops before approving it. Continue the
 Agent installation. In **Access** assign the intended users a role on this server.
 
+A role can allow sign-in without granting product access. To test a read-only
+view, create a role in **Oathweave → Roles** with `router:providers:read`, assign
+it to the user under **Agent servers → Access**, and open **Providers** on the
+Agent server after a fresh sign-in. For HiveMem the 4.0.9 browser client accepts
+only `hivemem:admin:all`. Reserve that permission for memory administrators.
+
+After approving in the browser, [reconcile the Ops directory](OPS.md#reconcile-the-directory)
+so Registry can accept the Agent inventory. A pending inventory can remain queued
+even while the link is active. The Agent timer retries automatically.
+
 ## 5. Check the installation
 
 On each host substitute its own installation ID for `ID`.
