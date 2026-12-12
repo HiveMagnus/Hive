@@ -5,84 +5,32 @@ products (Oathweave, Emberpath, HiveMem, HiveSkills, HiveXUI, Magnus and the oth
 release manifests. It holds no product code; each product lives in its own repository and is
 pinned here by image digest. See [docs/HIVE_ARCHITECTURE.md](docs/HIVE_ARCHITECTURE.md).
 
-These instructions apply to AI coding agents (Claude Code, Codex, Copilot and others) and to human
-contributors. This is a **public repository**: everything committed, including commit messages, is
-published.
+## Public repository safeguards
 
-## Local context
-
-If an `AGENTS.local.md` exists in the repository root or in the directory you are working in, read it
-too. It holds the maintainer's private operational context, such as hosts and deployment notes.
-**Never commit it, quote it, or copy its contents into tracked files or commit messages.** The same
-applies to `CLAUDE.local.md`.
-
-## Privacy and secrets: hard rules
-
-1. **Never commit secrets.** This includes `.env` and `.env.*` (except `.env.example`), `.npmrc`,
-   private keys, certificates, `certs/`, databases (`*.db`, `*.sqlite`), backups, `.hive-dev/`,
-   tokens, passwords, and API keys. Each of these is already covered by `.gitignore`. Never force-add
-   them (`git add -f`).
-2. **Never commit private infrastructure details.** This includes real hostnames, private network
-   domains (for example Tailscale MagicDNS names), IP addresses of real machines, SSH users, home
-   directory paths (`/home/<user>`), TLS fingerprints of real hosts, account IDs, and personal email
-   addresses. Use placeholders instead:
-   - hosts: `hive.example.com`, `memory.example.com`, `client.example.com`
-   - IPs: the documentation ranges `192.0.2.0/24`, `198.51.100.0/24` and `203.0.113.0/24`, or RFC 1918
-     addresses in tests
-   - users: `admin` for application logins, `deploy` for SSH
-   - paths: `/opt/<service>`, `~`, `$HOME`
-3. **Configuration comes from the environment.** Scripts and code read hosts, users, and secrets
-   from environment variables. They never ship personal defaults or fallback secret values. A
-   required secret that is missing must fail fast. Generating a strong random secret on first
-   install is fine.
-4. **Keep commit messages and PR text generic.** Describe what changed in the code. Don't mention
-   private machines, private projects, customers, or internal program names.
-5. **Test fixtures use fake data only**, such as `example.com`, `alice@example.com`, and obviously fake
-   tokens. Never use values copied from a real environment, even expired ones.
-6. **When in doubt, leave it out** and ask the maintainer.
-
-## Enforcement
-
-Run `npm run hooks:install` once per clone (`npm run bootstrap` does it for you). The hooks in
-`.githooks/` run on every commit and push:
-
-| Hook | Checks |
-|---|---|
-| `pre-commit` | `scripts/check-private-data.sh --staged` (forbidden files and private terms), `scripts/scan-secrets.sh` and `scripts/gitleaks.sh --staged` |
-| `commit-msg` | private terms in the commit message |
-| `pre-push` | private data in all tracked files, Gitleaks over every outgoing commit range, and private terms in their messages |
-
-The Gitleaks hooks need the pinned CLI: `bash scripts/install-gitleaks.sh` (see
-[CONTRIBUTING.md](CONTRIBUTING.md#secret-scanning)). A missing binary fails the hook.
-
-Private terms come from an optional, gitignored `.private-terms` file in the repository root. It
-holds one case-insensitive extended regex per line, such as personal hostnames, private domains, or
-usernames, so the denylist itself is never published. CI runs `npm run scan:secrets` and
-`npm run check:private` on every push and pull request.
-
-**Never bypass the hooks** (`--no-verify`) or edit them to make a commit pass. If a check fails,
-remove or genericize the data. If the check itself is wrong, fix the check in a separate, reviewed
-change.
+- Read applicable `AGENTS.local.md` privately. Never commit, quote or copy local instructions
+  (including `CLAUDE.local.md`), secrets, environment files except `.env.example`, keys,
+  certificates, databases, backups, credentials or local state into public material.
+- Keep real hosts, IPs, domains, user paths, account IDs, fingerprints, personal emails and
+  private project names out of code, examples, fixtures, commits and PRs. Use synthetic data,
+  `example.com`, documentation addresses and `$HOME`. Ask if unsure.
+- Read configuration from the environment. Fail on missing required secrets. First installs
+  may generate strong random secrets. Never ship fallbacks or force-add ignored files.
+- Install hooks once with `npm run hooks:install` and pinned Gitleaks with
+  `bash scripts/install-gitleaks.sh`. Keep optional private regexes in ignored `.private-terms`.
+  Hooks check staged files, messages and outgoing history for private data and secrets.
+  Never bypass or weaken them. Remove sensitive data or fix a faulty check in separate review.
 
 ## Repository layout
 
-| Path | Contents |
-|---|---|
-| `hive.sh` | The suite controller's entry point |
-| `scripts/suite` | The controller (`controller.sh`, `lifecycle.sh`, the host scripts it runs over SSH), the release contracts and catalog, and their tests and round trips |
-| `scripts/release` | Suite manifest build, release checks and image scans |
-| `scripts/` | Host preparation (`install-prerequisites.sh`, `console-certificate.sh`, `prepare-terminal.sh`) and repository checks (secret and private-data scans, CI helpers) |
-| `releases/`, `trust/` | Signed suite release manifests, their signatures and inputs, and the publisher key |
-| `deployment/` | The ingress and datastore images, the Caddyfile, `images.json`, and the deployment guides |
-| `services/hive-registry` | Hive Registry: the mandatory install catalog and lookup API of one installation, written by `hive.sh`. Not the Skills registry |
-| `examples/` | Installation JSON example and schemas |
-| `docs/` | Architecture, release process, Registry API and runbooks; `docs/acceptance/` holds dated release evidence (JSON) |
-| `.github/workflows/` | `hive-ci.yml` (gates on Node 24 and 26), `recovery.yml` (backup and restore acceptance, see [docs/ci-recovery.md](docs/ci-recovery.md)), `suite-release.yml` (suite images and tagged releases), `image-rescan.yml` (daily re-scan of the newest published release), `release-upgrade.yml` (real-image install-upgrade-rollback round trip into a release from the one before it; called by `suite-release.yml` after publishing, and weekly), `ci-images.yml` (the digest-pinned disposable host image of the recovery job, `scripts/ci-image/`), `gitleaks.yml` |
-| `README.md`, `UPGRADING.md`, `CHANGELOG.md` | Install overview, per-release upgrade notes (newest first) and the change log |
-
-The products (Oathweave, Emberpath, HiveMem, HiveSkills, HiveXUI, Magnus and the others) live in
-their own repositories. The retired npm 1.x packages remain at the `v1.2.2` tag. Install the
-Registry's dependencies and the git hooks with `npm run bootstrap`.
+- `hive.sh` launches the strict Bash controller in `scripts/suite/`. The TypeScript
+  installation catalog lives in `services/hive-registry/`. HiveSkills has its own registry.
+- For Hive 4 distinguish Ops and linked Agent servers. See [Agent operations](deployment/AGENT_SERVERS.md),
+  [split migration](deployment/SPLIT_MIGRATION.md) and [upgrade paths](UPGRADING.md).
+  Keep both kinds’ configurations, backup evidence and signed manifests distinct.
+- `scripts/release/` builds and checks releases. Treat signed artifacts under `releases/`,
+  including `agents/`, as immutable. Publisher trust lives in `trust/`.
+- `deployment/` contains images, ingress and runbooks. See `examples/` for schemas and
+  `docs/acceptance/` for dated evidence. Run `npm run bootstrap` for Registry dependencies and hooks.
 
 ## Engineering conventions
 
@@ -92,8 +40,6 @@ Registry's dependencies and the git hooks with `npm run bootstrap`.
 - Changing a file listed in `hive_runtime_files` (`scripts/suite/controller.sh`) changes the
   controller digest that the next signed release pins.
 - Note user-facing changes in `CHANGELOG.md`, and upgrade steps in a new `UPGRADING.md` section.
-- Signed release files (`releases/X.Y.Z.json`, `.json.sig`, `.inputs.json`) are immutable once
-  committed. Never edit or reformat them.
 - Use Conventional Commits (`feat:`, `fix(suite):`, `docs:` and so on).
 
 ## Fresh-install end-to-end testing
@@ -144,14 +90,8 @@ touches.
 - `npm run check:release-docs` requires the install examples in `README.md`,
   `deployment/README.md` and `deployment/QUICKSTART.md` to name the newest release in `releases/`.
   A release commit updates them.
-- Changing any file in `hive_runtime_files` (including `hive.sh` and the `--help` text in
-  `scripts/suite/controller.sh`) changes the controller digest; the published manifests stay
-  verifiable only from their own tags.
-- The recovery CI job uses the small corpus only for pull requests that change nothing but prose
-  (root Markdown, `docs/**/*.md`, `deployment/*.md`), and does not run for suite release pull
-  requests that only add signed `releases/X.Y.Z.*` files with prose and `deployment/upgrade-matrix.json`
-  (the tag workflow runs it before publishing); any other change runs the full corpus and takes
-  longer.
+- Update `deployment/upgrade-matrix.json` and run `node scripts/release/upgrade-matrix.mjs --write`.
+  Keep release headings stable for links. See [recovery CI](docs/ci-recovery.md) for test scope.
 - `scripts/test-suite.json` entries with `"seconds"` start first, longest first. Give a new test
   that takes over a minute on CI its typical duration there.
 - `npm run test:suite` runs the commands listed in `scripts/test-suite.json` in parallel

@@ -308,11 +308,19 @@ declined, enable it later from 3.9.4, and check it at any time:
 
 ## 8. Upgrade
 
-Return to the original launcher checkout (from step 1). It can select and retain the new release
-controller for you; older tagged controllers may not support `latest`:
+Start with [the upgrade path for your installation](../UPGRADING.md#choose-the-upgrade-path).
+Suite 3 to Hive 4 requires a [split](SPLIT_MIGRATION.md). On Hive 4 upgrade Ops first,
+then [each linked Agent](AGENT_SERVERS.md#upgrading-an-existing-agent-server).
+
+For an in-place upgrade, find the source and destination below. Review all intervening
+migration requirements and the linked release notes. Use the original launcher checkout,
+the installation’s existing configuration and an exact signed target version.
+Run the plan first. If a migration is required, review it and add `--allow-migrations`
+to both commands once approved.
 
 ```bash
-./hive.sh upgrade --config ~/.config/hive/hive/installation.json --release latest
+./hive.sh plan --config ~/.config/hive/ID/installation.json --release VERSION
+./hive.sh upgrade --config ~/.config/hive/ID/installation.json --release VERSION
 ```
 
 After a successful interactive upgrade, Hive offers guided product access setup for an existing
@@ -321,8 +329,8 @@ upgrade unattended, run `./hive.sh admin-access setup --release latest` when rea
 checklist keeps the product-access step pending until it is completed. See
 [administrator product access](#administrator-product-access).
 
-Whether an upgrade needs `--allow-migrations`, by release (older ones below the table; an upgrade
-across several releases needs the flag when any release it crosses does):
+<details>
+<summary>Upgrade matrix by destination, source and migration requirement</summary>
 
 <!-- upgrade-matrix:start (generated from deployment/upgrade-matrix.json by scripts/release/upgrade-matrix.mjs --write) -->
 | To | From | `--allow-migrations` | Notes |
@@ -398,32 +406,10 @@ across several releases needs the flag when any release it crosses does):
 | [4.0.8](../UPGRADING.md#suite-408-separate-ops-and-agent-management-origins) | 4.0.7 Ops and Agents, or 3.25.9 | Only when splitting from Suite 3.25.9. | Upgrade Ops first, then each linked Agent. See the management origins procedure for the optional second hostname. |
 <!-- upgrade-matrix:end -->
 
-Use an exact version instead of `latest` to review and apply upgrades within the installed kind.
-Suite 3 moves to Hive 4 through [the split migration](SPLIT_MIGRATION.md). Existing
-PostgreSQL stores need explicit migration approval when moving from 2.x to 3.6.0, and so do
-existing Emberpath and HiveSkills stores when moving from a release before 3.4.0 (see
-[UPGRADING](../UPGRADING.md#suite-34-emberpath-and-hiveskills-data-formats)) and an existing
-Embermend store when moving from a release before 3.6.0 (see
-[UPGRADING](../UPGRADING.md#suite-36-the-setup-checklist-and-an-embermend-migration)), and an
-installation that runs Magnus when moving from a release before 3.8.0 (see
-[UPGRADING](../UPGRADING.md#suite-380-magnus-node-credentials-and-product-security-updates)),
-every installation when moving to 3.14.0 or later from an earlier release, and every
-installation when moving from a release before 3.23.0 to 3.23.0 or later (see
-[UPGRADING](../UPGRADING.md#suite-3230-product-security-releases-the-oathweave-key-store-and-signed-backups)).
-Use the target version from the table when upgrading within the installed kind.
+</details>
 
-```bash
-./hive.sh plan --config ~/.config/hive/ID/installation.json --release VERSION --allow-migrations
-./hive.sh upgrade --config ~/.config/hive/ID/installation.json --release VERSION --allow-migrations
-```
-
-An installation that runs Magnus moves from 3.8.1 to 3.9.0 or later, which pin Magnus 3 or later
-(node keys only), without an additional flag. Later upgrades through 3.14.0 also need no flag
-for this change. First give every Magnus node its key. The upgrade checks the running Magnus
-before it changes anything and stops while a node would be locked out, naming the blockers
-and the ways out; see
-[UPGRADING](../UPGRADING.md#suite-390-magnus-301-node-keys-only) for the order, server first, then
-agents.
+For early Suite 3 releases and the mandatory Magnus bridge versions, see
+[older upgrade prerequisites](../UPGRADING.md#older-upgrade-prerequisites).
 
 The upgrade prints its plan, takes a verified pre-change backup and rehearses data changes on a
 copy. From 3.9.3, `./hive.sh backups list` shows the kept backup and rehearsal pairs and why, and
