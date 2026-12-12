@@ -25,6 +25,8 @@
 # A Suite 3 to Ops pair takes a stopped backup of the core or full bridge profile, rehearses
 # the target core stores with both signed manifests, and restores the bridge with its own controller.
 # An Ops to Ops pair installs the signed Ops profile with its own tenant and console trust anchor.
+# For full promotion set HIVE_SPLIT_PROMOTION=finish or rollback and HIVE_SPLIT_ADDRESS to
+# the disposable Docker bridge gateway. Both example names must resolve there inside each project.
 set -Eeuo pipefail
 umask 077
 ROOT=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd)
@@ -91,13 +93,20 @@ esac
 installation="$output/installation"
 port=$(python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1",0)); print(s.getsockname()[1]); s.close()' 2>/dev/null || shuf -i 20000-60000 -n 1)
 name="$id.localhost"
+bind=127.0.0.1
+if [[ "$split" == true && -n "${HIVE_SPLIT_PROMOTION:-}" ]]; then
+  [[ "$HIVE_SPLIT_PROMOTION" =~ ^(finish|rollback)$ ]] || die 'Choose finish or rollback'
+  bind=${HIVE_SPLIT_ADDRESS:?Set the private runner address}
+  [[ "$bind" =~ ^172\.(1[6-9]|2[0-9]|3[01])\.[0-9]+\.[0-9]+$ ]] || die 'Use a private Docker runner address'
+  name=ops.example.com
+fi
 mkdir -m 700 "$output/tls"
 openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 7 -subj "/CN=$name" -addext "subjectAltName=DNS:$name" \
   -keyout "$output/tls/console.key" -out "$output/tls/console.crt" >/dev/null 2>&1
 chmod 600 "$output/tls/console.key" "$output/tls/console.crt"
 config="$output/config/$id/installation.json"
 mkdir -p -m 700 "$(dirname -- "$config")"
-jq --arg id "$id" --arg release "$from" --arg kind "$from_kind" --arg profile "$profile" --slurpfile release_manifest "$old/releases/$from.json" --arg base "$installation" --arg origin "https://$name:$port" --argjson port "$port" \
+jq --arg bind "$bind" --arg id "$id" --arg release "$from" --arg kind "$from_kind" --arg profile "$profile" --slurpfile release_manifest "$old/releases/$from.json" --arg base "$installation" --arg origin "https://$name:$port" --argjson port "$port" \
   --arg certificate "$output/tls/console.crt" --arg key "$output/tls/console.key" '
   def placements:
     map({key:., value:({host:"control"}
@@ -113,7 +122,7 @@ jq --arg id "$id" --arg release "$from" --arg kind "$from_kind" --arg profile "$
   (if $profile=="embermend" then .profile="custom" else . end) |
   .components|=with_entries(.value|=(if .envFile then .envFile=($base+"/config/"+(.envFile|split("/")[-1])) else . end |
     if .configDirectory then .configDirectory=($base+"/config/"+(.configDirectory|split("/")[-1])) else . end)) |
-  .console.bindAddress="127.0.0.1" | .console.httpsPort=$port | .console.runtimeFile=($base+"/config/runtime.json") |
+  .console.bindAddress=$bind | .console.httpsPort=$port | .console.runtimeFile=($base+"/config/runtime.json") |
   .bootstrap={adminUsername:"admin",adminEmail:"admin@example.com",certificateFile:$certificate,privateKeyFile:$key} |
   if $kind=="ops" then .bootstrap.opsLinkCaFile=$certificate else . end' \
   "$old/examples/installation.json" > "$config"
@@ -123,7 +132,7 @@ cleanup() {
   local status=$?
   if [[ "$keep" != true ]]; then
     local compose
-    for compose in "$installation/compose.json" "$installation"/candidate.*.json "$installation"/rehearsals/*/isolated.json; do
+    for compose in "$output/agent-installation/compose.json" "$installation/compose.json" "$installation"/candidate.*.json "$installation"/rehearsals/*/isolated.json; do
       [[ -f "$compose" ]] && docker compose -f "$compose" down --volumes --remove-orphans >/dev/null 2>&1 || true
     done
     # Containers of this run that a definition above no longer names.
@@ -149,10 +158,11 @@ if [[ "$split" == true ]]; then
   identity_keys='/api/oathweave/oauth/jwks'
   origin="https://$name:$port"
   console_curl=(curl --fail --silent --show-error --max-time 15 --noproxy '*' --cacert "$output/tls/console.crt")
-  "${console_curl[@]}" --resolve "$name:$port:127.0.0.1" "$origin$identity_keys" |
+  "${console_curl[@]}" --resolve "$name:$port:$bind" "$origin$identity_keys" |
     jq -ceS '.keys|select(type=="array" and length>0)|sort_by(.kid)' > "$output/bridge-identity-keys.json"
   agent_port=$(python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1",0)); print(s.getsockname()[1])')
   agent_name="$id-agents.localhost"
+  [[ "$bind" == 127.0.0.1 ]] || agent_name=agents.example.com
   agent_certificate="$output/tls/agents.crt" agent_key="$output/tls/agents.key"
   openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 7 -subj "/CN=$agent_name" \
     -addext "subjectAltName=DNS:$agent_name" -keyout "$agent_key" -out "$agent_certificate" >/dev/null 2>&1
@@ -160,14 +170,14 @@ if [[ "$split" == true ]]; then
   # The public bridge certificate is also the external CA file bind for the Agent fixture.
   chmod 644 "$output/tls/console.crt"
   jq --arg release "$to" --slurpfile signed "$new/releases/$to.json" '
-    .kind="ops" | .tenant=.installation | .release=$release | .profile="custom" | del(.bootstrap) |
+    .kind="ops" | .tenant=.installation | .firewall={operators:["172.16.0.0/12"],links:["172.16.0.0/12"]} | .release=$release | .profile="custom" | del(.bootstrap) |
     .components |= with_entries(select(.key as $name | $signed[0].components[$name]!=null))
   ' "$config" > "$ops"
   jq --arg id "$id-agents" --arg release "$to" --arg base "$output/agent-installation" \
     --arg origin "https://$agent_name:$agent_port" --argjson port "$agent_port" --arg certificate "$agent_certificate" \
     --arg key "$agent_key" --slurpfile signed "$new/releases/agents/$to.json" '
     {url:.origin,installation:.installation,linkProtocol:$signed[0].link.protocol,caFile:.bootstrap.certificateFile} as $link |
-    .kind="agents" | .tenant=.installation | .installation=$id | .release=$release |
+    .kind="agents" | .tenant=.installation | .firewall={operators:["172.16.0.0/12"],ops:["172.16.0.0/12"]} | .installation=$id | .release=$release |
     .profile="custom" | .origin=$origin | .ops=$link |
     .bootstrap.certificateFile=$certificate | .bootstrap.privateKeyFile=$key |
     .hosts.control.directory as $source | .hosts.control.directory=$base |
@@ -294,6 +304,38 @@ PY
   jq -e --slurpfile hold "$output/bridge-hold.json" '
     .qualified==true and del(.qualified)==$hold[0]
   ' "$output/bridge-qualified.json" >/dev/null || die 'The held bridge did not record the exact archive qualification'
+  if [[ -n "${HIVE_SPLIT_PROMOTION:-}" ]]; then
+    step 'Promote the exact held archive and join the Agent server'
+    "$new/hive.sh" migrate-split apply "${split_args[@]}" --workspace "$held_workspace" --yes > "$output/ops-live.json"
+    node "$ROOT/scripts/suite/split-promote-join.mjs" "$output" "$new" "$to"
+    "$new/hive.sh" migrate-split apply "${split_args[@]}" --workspace "$held_workspace" --yes > "$output/agents-live.json"
+    for site in "$ops" "$agents"; do "$new/hive.sh" doctor --config "$site" --release "$to" --non-interactive; done
+    "${console_curl[@]}" "$origin$identity_keys" | jq -ceS '.keys|sort_by(.kid)' > "$output/live-identity-keys.json"
+    cmp -s "$output/bridge-identity-keys.json" "$output/live-identity-keys.json" || die 'Signing keys changed on promotion'
+    route_status() {
+      curl --silent --show-error --max-time 15 --noproxy '*' --cacert "$output/tls/console.crt" -o /dev/null -w '%{http_code}' "$origin/v1/models"
+    }
+    [[ $(route_status) == 401 ]] || die 'The legacy model route did not reach the protected Agent API'
+    if [[ "$HIVE_SPLIT_PROMOTION" == finish ]]; then
+      for receipt in first retry; do
+        "$new/hive.sh" migrate-split finish "${split_args[@]}" --yes > "$output/finish-$receipt.json"
+      done
+      cmp "$output/finish-first.json" "$output/finish-retry.json"
+      jq -e '.stage=="split-complete"' "$output/finish-first.json" >/dev/null
+      # The console handles unknown paths on releases with SPA fallback.
+      case $(route_status) in
+        404) ;;
+        200)
+          "${console_curl[@]}" "$origin/" > "$output/console.html"
+          grep -qi '<html' "$output/console.html" || die 'Missing Ops console'
+          "${console_curl[@]}" "$origin/v1/models" | cmp -s - "$output/console.html" || die 'The retired route did not return the console'
+          ;;
+        *) die 'The old model route remained after finish' ;;
+      esac
+      step 'Verified retained keys, product reach and idempotent finish'
+      exit 0
+    fi
+  fi
   "$new/hive.sh" migrate-split rollback "${split_args[@]}" --yes > "$output/bridge-resume.out"
   jq -e '.phase=="complete" and .operation=="migrate-split"' "$installation/transaction.json" >/dev/null ||
     die 'The bridge hold did not close after rollback'
