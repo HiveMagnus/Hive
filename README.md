@@ -123,6 +123,11 @@ trusting a checkout, and with the fingerprint in the release notes. A rotated ke
 statement signed by the key it replaces; see
 [rotating the key](docs/RELEASING.md#rotating-the-key).
 
+## Community
+
+Ask usage questions and share examples in [Hive Discussions](https://github.com/HiveMagnus/Hive/discussions).
+For a reproducible bug, [open an issue in Hive](https://github.com/HiveMagnus/Hive/issues/new/choose).
+
 ## Contributing
 
 Contributions are welcome. See [CONTRIBUTING.md](CONTRIBUTING.md) and the
