@@ -1,5 +1,16 @@
 # Hive Architecture
 
+## Hive 4
+
+[Ops and Agent servers](HIVE_V4_ARCHITECTURE.md) have separate origins, storage,
+signed manifests and consoles. Ops provides identity and fleet management. Each
+Agent server accepts scoped access to its own products. The approved link carries
+inventory and observations back to Ops. See the [deployment reference](../deployment/README.md)
+for a sample of each installation and the [migration guide](../deployment/SPLIT_MIGRATION.md)
+for the transition from Suite 3.
+
+## Suite 3 single installation
+
 Hive is the suite controller of the Hive:Magnus product line. This repository holds no product
 code. It holds the controller that installs the products, the signed releases that say exactly
 what to install, and the few images the suite builds for itself.
