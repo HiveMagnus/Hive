@@ -104,7 +104,8 @@ npm run check:private  # private-data check (also runs in CI)
 `npm run test:suite` runs only the controller tests. The `test:suite:*` scripts run the slower
 container round trips, such as `npm run test:suite:core`; they need Docker.
 See the [Hive 4 architecture](docs/HIVE_V4_ARCHITECTURE.md) for the two server kinds
-and their trust boundaries.
+and their trust boundaries. The [compatibility table](docs/COMPATIBILITY.md) lists
+the product versions in each release pair.
 
 ## Security
 
