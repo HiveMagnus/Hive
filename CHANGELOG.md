@@ -6,6 +6,7 @@ All notable changes to this project are documented in this file. The format is b
 
 ## [Unreleased]
 
+- Report live Agent link, queue, TLS, isolation and profile checks in doctor and doctor --json. The private Agent Registry response now includes the Ops release version.
 - Warn when the latest verified Agent backup excludes native profiles. Rehearsal
   and restore report the selected archive’s profile coverage before confirmation.
 - Rotate Agent link credentials with retry after an interrupted request and manage per-server access mode from Ops.

@@ -29,17 +29,18 @@ const [command, ...args] = process.argv.slice(2);
 switch (command) {
   case 'agent-link': {
     const [action, directory] = args;
-    if (!directory?.startsWith('/') || args.length !== 2 || !['join', 'leave', 'read', 'sync', 'describe', 'flush', 'rotate-key', 'rotate-secret'].includes(action ?? '')) {
-      console.error('Usage: agent-link join|leave|read|sync|describe|flush|rotate-key|rotate-secret STATE_DIRECTORY');
+    if (!directory?.startsWith('/') || args.length !== 2 || !['join', 'leave', 'read', 'sync', 'doctor', 'describe', 'flush', 'rotate-key', 'rotate-secret'].includes(action ?? '')) {
+      console.error('Usage: agent-link join|leave|read|sync|doctor|describe|flush|rotate-key|rotate-secret STATE_DIRECTORY');
       process.exit(2);
     }
-    const { InstallationLinkError, flushAgentRegistry, joinAgentServer, leaveAgentServer, readAgentBootstrapLink, readAgentLinkStatus, rotateAgentLink, syncAgentRegistry } = await import('./installation-link.js');
+    const { InstallationLinkError, inspectAgentConnection, flushAgentRegistry, joinAgentServer, leaveAgentServer, readAgentBootstrapLink, readAgentLinkStatus, rotateAgentLink, syncAgentRegistry } = await import('./installation-link.js');
     try {
       if (action === 'join') {
         const input = JSON.parse(await stdin(128 * 1024)) as Parameters<typeof joinAgentServer>[1] & { joinToken: string };
         const { joinToken, ...configuration } = input;
         console.log(JSON.stringify(await joinAgentServer(directory, configuration, joinToken)));
       } else if (action === 'sync') console.log(JSON.stringify(await syncAgentRegistry(directory, JSON.parse(await stdin(1024 * 1024)) as unknown)));
+      else if (action === 'doctor') console.log(JSON.stringify(await inspectAgentConnection(directory)));
       else if (action === 'rotate-key' || action === 'rotate-secret') console.log(JSON.stringify(await rotateAgentLink(directory, action)));
       else if (action === 'leave') console.log(JSON.stringify(await leaveAgentServer(directory)));
       else if (action === 'describe') console.log(JSON.stringify(await readAgentBootstrapLink(directory)));

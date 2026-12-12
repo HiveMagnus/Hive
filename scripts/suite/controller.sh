@@ -176,7 +176,7 @@ hive_runtime_files() {
     scripts/suite/post-upgrade.sh scripts/suite/setup-checklist.sh \
     scripts/suite/retention.sh scripts/suite/retention-host.sh scripts/suite/retention-schedule.sh scripts/suite/rehearsal-copy-host.sh \
     scripts/suite/add-product.sh scripts/suite/add-product-host.sh scripts/suite/product-files-host.sh scripts/suite/remove-product-host.sh \
-    scripts/suite/diagnostics.sh scripts/suite/diagnostics-host.sh \
+    scripts/suite/diagnostics.sh scripts/suite/diagnostics-host.sh scripts/suite/link-doctor-host.sh \
     scripts/suite/backup-transfer.sh scripts/suite/backup-transfer-host.sh scripts/suite/backup-signing.sh scripts/suite/backup-signing-host.sh \
     scripts/suite/uninstall.sh scripts/suite/uninstall-host.sh
 }
@@ -1729,7 +1729,12 @@ hive_main() {
     doctor)
       if [[ "$HIVE_JSON" == true ]]; then hive_doctor_json; return; fi
       hive_profile_coverage_notice >&2
-      hive_registry_preflight; hive_firewall_doctor; hive_registry_doctor; hive_agent_dependencies_doctor; return;;
+      hive_registry_preflight; hive_firewall_doctor; hive_registry_doctor; hive_agent_dependencies_doctor
+      local link_checks
+      link_checks=$(hive_link_checks)
+      jq -r '.[] | "[\(.status)] \(.check) — \(.detail)"' <<< "$link_checks"
+      jq -e 'all(.[];.status!="failed")' <<< "$link_checks" >/dev/null || return 1
+      return;;
     logs) hive_logs "${registry_arguments[@]}"; return;;
     support-bundle) hive_support_bundle; return;;
     registry) hive_registry_command "${registry_arguments[@]}"; return;;
