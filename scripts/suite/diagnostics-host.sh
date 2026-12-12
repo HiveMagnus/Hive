@@ -11,6 +11,27 @@ directory=$(jq -r .directory <<< "$input")
 request=$(jq -c '.diagnostics // {}' <<< "$input")
 compose="$directory/compose.json"
 case "$(jq -r '.action // empty' <<< "$request")" in
+  profile-coverage)
+    archive=$(jq -r '.archive // ""' <<< "$request")
+    [[ -z "$archive" || "$archive" =~ ^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$ ]] || refuse 'Invalid backup name'
+    [[ ! -L "$directory/backups" ]] || refuse 'Unsafe backup root'
+    uuid=$(jq -er '.uuid | strings | select(length>0)' "$directory/installation.json")
+    result=unknown
+    newest=''
+    for backup in "$directory"/backups/*; do
+      [[ -z "$archive" || "${backup##*/}" == "$archive" ]] || continue
+      receipt="$backup/receipt.json"
+      [[ -d "$backup" && ! -L "$backup" && -f "$receipt" && ! -L "$receipt" ]] || continue
+      [[ -z "$newest" || "$receipt" -nt "$newest" ]] || continue
+      coverage=$(jq -er --arg uuid "$uuid" --arg id "$(jq -r .installation <<< "$input")" --arg host "$(jq -r .host <<< "$input")" '
+        select(.uuid==$uuid and .installation==$id and .host==$host and .verified==true and (.sha256|test("^[a-f0-9]{64}$"))) |
+        if .nativeProfiles.included==true then "included" elif .nativeProfiles.included==false then "omitted" else "unknown" end
+      ' "$receipt" 2>/dev/null) || continue
+      newest=$receipt
+      result=$coverage
+    done
+    printf '%s\n' "$result"
+    ;;
   logs)
     service=$(jq -r .service <<< "$request")
     [[ "$service" =~ ^[a-z][a-z0-9-]{0,47}$ ]] || refuse 'Invalid component name'

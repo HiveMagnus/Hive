@@ -25,8 +25,8 @@ export async function agentServerOperation(input, transport = fetch) {
   const { operation, id, fingerprint, operatorToken } = input;
   if (typeof operatorToken !== 'string' || !/^[A-Za-z0-9_.-]{1,16384}$/.test(operatorToken))
     throw new OperationError('A protected Ops operator access token is required');
-  const call = async (suffix = '', content) => {
-    const response = await transport(base + suffix, { method: content === undefined ? 'GET' : 'POST',
+  const call = async (suffix = '', content, method = content === undefined ? 'GET' : 'POST') => {
+    const response = await transport(base + suffix, { method,
       headers: { authorization: 'Bearer ' + operatorToken, ...(content === undefined ? {} : { 'content-type': 'application/json' }) },
       redirect: 'error', signal: AbortSignal.timeout(15_000),
       ...(content === undefined ? {} : { body: JSON.stringify(content) }) });
@@ -34,8 +34,19 @@ export async function agentServerOperation(input, transport = fetch) {
       await response.body?.cancel();
       throw new OperationError(`Ops installation endpoint returned HTTP ${response.status}`);
     }
+    if (method === 'PUT') {
+      if (response.status !== 204) throw new OperationError('Ops did not confirm the access mode');
+      return;
+    }
     return response.json();
   };
+  if (operation === 'access-mode') {
+    const accessMode = input.accessMode;
+    if (typeof id !== 'string' || !serverId.test(id) || !['explicit', 'tenant-wide'].includes(accessMode))
+      throw new OperationError('Supply an Agent server ID and explicit or tenant-wide');
+    await call('/' + id + '/access-mode', { accessMode }, 'PUT');
+    return { output: { id, accessMode }, records: [] };
+  }
   if (operation === 'token') {
     const receipt = await call('/join-tokens', {});
     if (!receipt || typeof receipt.token !== 'string' || !/^hjt_[A-Za-z0-9._-]{1,512}$/.test(receipt.token) ||

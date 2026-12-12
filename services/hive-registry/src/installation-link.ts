@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { z } from 'zod';
 import { parseJsonBytes, readBodyBounded } from '@hivemagnus/hive-common/fetch';
 import {
-  createLinkJoinRequest, generateLinkKey, isLinkCa, isLinkOrigin, isLinkPublicKey, isServerId,
+  createLinkJoinRequest, generateLinkKey, linkPublicKeyOf, linkRequestBodySha256, signLinkProof, isLinkCa, isLinkOrigin, isLinkPublicKey, isServerId,
   linkCertificateSha256, linkKeyFingerprint, linkKeyId, parseLinkJoinToken, signLinkRequest, validateLinkDocument,
 } from '@hivemagnus/hive-common/link';
 import { createCaFetch } from '@hivemagnus/hive-common/registry';
@@ -36,10 +36,10 @@ function privateDirectory(directory: string): void {
     throw new InstallationLinkError('Agent link state needs an operator-owned private directory');
 }
 
-function readState(directory: string): LinkState | null {
+function readState(directory: string, file = 'agent-link.json'): LinkState | null {
   let descriptor: number;
   try {
-    descriptor = openSync(join(directory, 'agent-link.json'), constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+    descriptor = openSync(join(directory, file), constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null;
     throw new InstallationLinkError('Agent link state is not a readable regular file');
@@ -90,10 +90,52 @@ function stateWithoutKeys(state: LinkState): LinkConfiguration {
   return { serverId, opsOrigin, origin, opsCa, ca, products };
 }
 
+// Never interpolate response bodies or transport messages. They may echo credentials.
+// Oathweave deliberately gives revoked, suspended and unknown callers the same 401.
+export function linkHttpFailure(status: number, joining = false): InstallationLinkError {
+  const steps: Record<number, string> = {
+    202: 'Approval is pending. Compare the Agent fingerprint and approve it in Ops.',
+    400: 'Ops rejected the link settings. Check the Agent origin and product selection.',
+    401: joining
+      ? 'The join token may be expired or already used. Issue a new one with hive.sh agent-servers token on Ops.'
+      : 'Ops could not authenticate this link. Check the tenant and run hive.sh agent-servers list on Ops. Resume a suspended server or join with a new ID after revocation.',
+    403: 'Access denied. Check the Ops tenant and the allowed Agent source network.',
+    404: 'Link record or route missing. Check the tenant and run hive.sh agent-servers list on Ops. If the link is active but missing from Registry, run hive.sh agent-servers reconcile on Ops.',
+    409: 'Conflicting registration or link state. Run hive.sh agent-servers list before retrying with a unique ID and origin.',
+    413: 'The link request is too large. Check the certificate and product configuration.',
+    429: 'Ops rate limit reached. Wait before retrying hive.sh link status.',
+  };
+  return new InstallationLinkError(`HTTP ${status}. ${steps[status] ?? 'Check Ops availability with hive.sh doctor and retry hive.sh link status.'}`);
+}
+
+export function linkTransportMessage(error: unknown, ca?: string): string {
+  const code = (error as NodeJS.ErrnoException | undefined)?.code;
+  switch (code) {
+    case 'ENOTFOUND': case 'EAI_AGAIN': return 'Cannot resolve the Ops name. Check DNS and the configured Ops origin.';
+    case 'ECONNREFUSED': return 'Ops refused the connection. Check the HTTPS listener and firewall.';
+    case 'ETIMEDOUT': case 'ABORT_ERR': return 'Ops timed out. Check routing and retry hive.sh link status.';
+    case 'ERR_TLS_CERT_ALTNAME_INVALID': return 'Ops certificate name mismatch. Check the configured HTTPS origin.';
+    case 'CERT_HAS_EXPIRED': case 'CERT_NOT_YET_VALID': return 'Ops certificate is outside its validity period. Check the clock and renew the certificate.';
+    case 'DEPTH_ZERO_SELF_SIGNED_CERT': case 'SELF_SIGNED_CERT_IN_CHAIN': case 'UNABLE_TO_VERIFY_LEAF_SIGNATURE':
+    case 'UNABLE_TO_GET_ISSUER_CERT': case 'UNABLE_TO_GET_ISSUER_CERT_LOCALLY': {
+      const pin = ca ? ' Expected CA SHA-256 ' + linkCertificateSha256(ca) + '.' : '';
+      return 'Ops certificate chain does not match the trusted CA.' + pin + ' Confirm the public CA with the Ops operator.';
+    }
+  }
+  if (error instanceof Error && error.name === 'TimeoutError') return 'Ops timed out. Check routing and retry hive.sh link status.';
+  return 'Agent link request failed. Check the link files and run hive.sh link status.';
+}
+
+function opsFetch(state: LinkState, url: URL, options: RequestInit): Promise<Response> {
+  return createCaFetch({ ca: state.opsCa })(url, options).catch((error: unknown) => {
+    throw new InstallationLinkError(linkTransportMessage(error, state.opsCa));
+  });
+}
+
 async function body(response: Response, status: number): Promise<unknown> {
   if (response.status !== status) {
     await response.body?.cancel().catch(() => {});
-    throw new InstallationLinkError(`The Ops installation link returned HTTP ${response.status}`);
+    throw linkHttpFailure(response.status, status === 202);
   }
   return parseJsonBytes(await readBodyBounded(response, 128 * 1024));
 }
@@ -110,8 +152,11 @@ export async function joinAgentServer(directory: string, input: LinkConfiguratio
   const config = configuration.parse(input);
   // Trust the one certificate named by the token, even if the supplied file is a bundle.
   const pinnedCa = new X509Certificate(config.opsCa).toString();
-  if (!token.ok || token.value.origin !== config.opsOrigin || token.value.caSha256 !== linkCertificateSha256(pinnedCa))
-    throw new InstallationLinkError('The join token does not match the Ops origin and its certificate');
+  if (!token.ok) throw new InstallationLinkError('Invalid join token. Issue a new one with hive.sh agent-servers token on Ops.');
+  if (token.value.origin !== config.opsOrigin)
+    throw new InstallationLinkError('The join token does not match the Ops origin. Confirm the tenant and request a new token.');
+  if (token.value.caSha256 !== linkCertificateSha256(pinnedCa))
+    throw new InstallationLinkError(`The CA does not match the join token. Expected CA SHA-256 ${token.value.caSha256}. Confirm the public CA with Ops.`);
   privateDirectory(directory);
   const state = prepare(directory, { ...config, opsCa: pinnedCa, products: [...config.products].sort() });
   const request = createLinkJoinRequest(createPrivateKey(state.privateKey), {
@@ -119,7 +164,7 @@ export async function joinAgentServer(directory: string, input: LinkConfiguratio
     clientSecretHashes: Object.fromEntries(Object.entries(state.clientSecrets).map(([product, secret]) => [product, sha256Hex(secret)])),
   });
   try {
-    const response = await createCaFetch({ ca: state.opsCa })(new URL('/api/oathweave/installations/join', state.opsOrigin), {
+    const response = await opsFetch(state, new URL('/api/oathweave/installations/join', state.opsOrigin), {
       method: 'POST', redirect: 'error', signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
       headers: { 'content-type': 'application/json' }, body: JSON.stringify(request),
     });
@@ -148,7 +193,7 @@ function signedAgentRequest(state: LinkState, method: 'GET' | 'POST', pathWithQu
   const headers = signLinkRequest(createPrivateKey(state.privateKey), {
     method, pathWithQuery, audience: state.opsOrigin, serverId: state.serverId,
   });
-  return createCaFetch({ ca: state.opsCa })(url, { method, headers, redirect: 'error', signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS) });
+  return opsFetch(state, url, { method, headers, redirect: 'error', signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS) });
 }
 
 function ownLinkDocument(value: unknown, state: LinkState) {
@@ -205,6 +250,70 @@ export async function readAgentLinkStatus(directory: string): Promise<LinkStatus
   return fetchAgentLinkStatus(state);
 }
 
+// The host holds the same exclusive lock used by leave and Registry delivery.
+// A durable replacement survives a crash on either side of the Ops transaction.
+export async function rotateAgentLink(directory: string, action: 'rotate-key' | 'rotate-secret'): Promise<LinkStatus> {
+  const state = requireState(directory);
+  if (left(directory, state)) throw new InstallationLinkError('A departed Agent server cannot rotate credentials');
+  const file = 'rotation.json';
+  let next = readState(directory, file);
+  if (!next) {
+    const current = await fetchAgentLinkStatus(state);
+    if (current.status !== 'active') throw new InstallationLinkError('Approve the Agent server in Ops before rotating credentials');
+    if (action === 'rotate-key') {
+      const key = generateLinkKey();
+      next = { ...state, publicKey: key.publicKey, privateKey: key.privateKey.export({ type: 'pkcs8', format: 'pem' }).toString() };
+    } else {
+      next = { ...state, clientSecrets: Object.fromEntries(state.products.map(name => [name, randomBytes(32).toString('base64url')])) };
+    }
+    writeLinkReceipt(directory, file, next);
+  }
+  const rotatingKey = next.publicKey !== state.publicKey;
+  if (rotatingKey !== (action === 'rotate-key'))
+    throw new InstallationLinkError('Finish the pending rotation with hive.sh link ' + (rotatingKey ? 'rotate-key' : 'rotate-secret'));
+  if (JSON.stringify(stateWithoutKeys(next)) !== JSON.stringify(stateWithoutKeys(state)) ||
+      linkPublicKeyOf(createPrivateKey(next.privateKey)) !== next.publicKey ||
+      (rotatingKey && JSON.stringify(next.clientSecrets) !== JSON.stringify(state.clientSecrets)) ||
+      (!rotatingKey && (next.privateKey !== state.privateKey ||
+        JSON.stringify(Object.keys(next.clientSecrets).sort()) !== JSON.stringify([...state.products].sort()))))
+    throw new InstallationLinkError('Pending rotation does not match this Agent installation');
+  const path = '/installations/self/' + action;
+  const send = async (value: object, expected: number) => {
+    const contents = JSON.stringify(value);
+    const headers = signLinkRequest(createPrivateKey(state.privateKey), {
+      method: 'POST', pathWithQuery: path, audience: state.opsOrigin, serverId: state.serverId, body: contents,
+    });
+    const response = await opsFetch(state, new URL('/api/oathweave' + path, state.opsOrigin), {
+      method: 'POST', headers: { ...headers, 'content-type': 'application/json' }, body: contents,
+      redirect: 'error', signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+    });
+    await response.body?.cancel().catch(() => {});
+    if (response.status !== expected)
+      throw new InstallationLinkError(`Ops refused ${action} (HTTP ${response.status}). Retry hive.sh link ${action}.`);
+  };
+  if (rotatingKey) {
+    // A successful signed read with the replacement proves a lost reply was committed.
+    const recovered = await fetchAgentLinkStatus(next).catch(() => null);
+    if (!recovered) {
+      const proposal = { publicKey: next.publicKey };
+      const proof = signLinkProof(createPrivateKey(next.privateKey), {
+        purpose: 'rotate', serverId: state.serverId, origin: state.origin, requestSha256: linkRequestBodySha256(proposal),
+      });
+      await send({ ...proposal, proof }, 200);
+    }
+  } else {
+    // Reapplying a hash is idempotent even after a partial multi-product update.
+    for (const product of state.products)
+      await send({ product, sha256: sha256Hex(next.clientSecrets[product]!) }, 204);
+  }
+  const verified = await fetchAgentLinkStatus(next);
+  if (verified.status !== 'active') throw new InstallationLinkError('Ops did not confirm the active link after rotation');
+  renameSync(join(directory, file), join(directory, 'agent-link.json'));
+  const fd = openSync(directory, constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW);
+  try { fsyncSync(fd); } finally { closeSync(fd); }
+  return verified;
+}
+
 /** Leave over the pinned link. A second signed request confirms an already completed leave. */
 export async function leaveAgentServer(directory: string) {
   const state = requireState(directory);
@@ -213,7 +322,7 @@ export async function leaveAgentServer(directory: string) {
   const response = await signedAgentRequest(state, 'POST', path, new URL('/api/oathweave' + path, state.opsOrigin));
   if (response.status !== 204) {
     await response.body?.cancel().catch(() => {});
-    throw new InstallationLinkError(`Ops did not confirm leave (HTTP ${response.status})`);
+    throw linkHttpFailure(response.status);
   }
   const result = { serverId: state.serverId, status: 'left' as const };
   writeLinkReceipt(directory, 'left.json', result);
@@ -272,31 +381,40 @@ export function flushAgentRegistry(directory: string) {
   return deliverAgentRegistry(state, outbox);
 }
 
+async function openAgentRegistry(state: LinkState) {
+  const link = await readLinkDocument(await fetchAgentLink(state), state);
+  const endpoint = link.endpoints['registry_token'];
+  const registry = link.registry.url;
+  const expectedRegistry = new URL('/api/registry/v1/agent-servers/' + state.serverId, state.opsOrigin).href;
+  const path = '/installations/self/registry-token';
+  if (!endpoint || new URL(endpoint).href !== new URL('/api/oathweave' + path, state.opsOrigin).href || registry !== expectedRegistry)
+    throw new InstallationLinkError('The signed link does not name this Agent installation’s Registry routes');
+  const issued = z.object({ access_token: z.string().min(1).max(16384).regex(/^[A-Za-z0-9_.-]+$/), token_type: z.literal('Bearer') });
+  const { access_token: token } = issued.parse(await body(await signedAgentRequest(state, 'POST', path, new URL(endpoint)), 200));
+  const request = (method: string, suffix: string, contents?: string) => opsFetch(state, new URL(registry + '/' + suffix), {
+    method, redirect: 'error', signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+    headers: { authorization: 'Bearer ' + token, ...(contents === undefined ? {} : { 'content-type': 'application/json' }) },
+    ...(contents === undefined ? {} : { body: contents }),
+  });
+  const view = z.object({ id: serverId, origin: linkOrigin, link: linkCounter, opsRelease: z.string().regex(/^[0-9A-Za-z][0-9A-Za-z._+-]{0,63}$/).nullish() }).parse(await body(await request('GET', 'installation'), 200));
+  if (view.id !== state.serverId || view.origin !== state.origin || view.link.status !== 'active')
+    throw new InstallationLinkError('The Ops Registry record needs the current active Agent installation');
+  return { request, record: view.link, linkProtocol: link.linkProtocol, opsRelease: view.opsRelease ?? null };
+}
+
+export async function inspectAgentConnection(directory: string) {
+  const state = requireState(directory);
+  if (left(directory, state)) throw new InstallationLinkError('This server left Ops. Join with a new ID.');
+  const { linkProtocol, opsRelease } = await openAgentRegistry(state);
+  return { status: 'active', serverId: state.serverId, linkProtocol, opsRelease };
+}
+
 async function deliverAgentRegistry(state: LinkState, outbox: AgentRegistryOutbox) {
   if (!outbox.hasPending()) return { status: 'synchronized', remaining: 0 };
-  let link: Awaited<ReturnType<typeof readLinkDocument>>;
   let record: z.infer<typeof linkCounter>;
   let request: (method: string, suffix: string, contents?: string) => Promise<Response>;
   try {
-    link = await readLinkDocument(await fetchAgentLink(state), state);
-    const endpoint = link.endpoints['registry_token'];
-    const registry = link.registry.url;
-    const expectedRegistry = new URL('/api/registry/v1/agent-servers/' + state.serverId, state.opsOrigin).href;
-    const path = '/installations/self/registry-token';
-    if (!endpoint || new URL(endpoint).href !== new URL('/api/oathweave' + path, state.opsOrigin).href || registry !== expectedRegistry)
-      throw new InstallationLinkError('The signed link does not name this Agent installation’s Registry routes');
-    const issued = z.object({ access_token: z.string().min(1).max(16384).regex(/^[A-Za-z0-9_.-]+$/), token_type: z.literal('Bearer') });
-    const { access_token: token } = issued.parse(await body(await signedAgentRequest(state, 'POST', path, new URL(endpoint)), 200));
-    const pinned = createCaFetch({ ca: state.opsCa });
-    request = (method, suffix, contents) => pinned(new URL(registry + '/' + suffix), {
-      method, redirect: 'error', signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
-      headers: { authorization: 'Bearer ' + token, ...(contents === undefined ? {} : { 'content-type': 'application/json' }) },
-      ...(contents === undefined ? {} : { body: contents }),
-    });
-    const view = z.object({ id: serverId, origin: linkOrigin, link: linkCounter }).parse(await body(await request('GET', 'installation'), 200));
-    if (view.id !== state.serverId || view.origin !== state.origin || view.link.status !== 'active')
-      throw new InstallationLinkError('The Ops Registry record needs the current active Agent installation');
-    record = view.link;
+    ({ record, request } = await openAgentRegistry(state));
   } catch (error) {
     return { status: 'queued', reason: error instanceof InstallationLinkError ? error.message : 'Cannot reach the linked Registry' };
   }

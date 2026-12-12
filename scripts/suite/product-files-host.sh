@@ -78,7 +78,7 @@ runtime_entry() { # RUNTIME PRODUCT [CLIENT]
     pending=$(jq --arg product "$product" 'del(.products[$product], .identity.clients[$product])' "$runtime")
   fi
   printf '%s\n' "$pending" > "$state/runtime.json"
-  hive_check_public_runtime "$state/runtime.json" || die 'The new runtime.json would not be a valid public console configuration'
+  hive_check_public_runtime "$state/runtime.json" "${installation_kind:-suite}" || die 'The new runtime.json would not be a valid public console configuration'
   cat -- "$state/runtime.json" > "$runtime"; sync -f "$runtime"; rm -f -- "$state/runtime.json"
   rerecord "$runtime"
   changed+=("${runtime#"$config"/}")

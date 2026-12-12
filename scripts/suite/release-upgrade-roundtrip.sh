@@ -30,9 +30,10 @@
 set -Eeuo pipefail
 umask 077
 ROOT=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd)
-from='' to='' output='' rollback=true keep=false profile=core to_checkout=''
+from='' to='' output='' rollback=true keep=false profile=core to_checkout='' kind=auto
 while (($#)); do
   case $1 in
+    --kind) kind=$2; shift 2;;
     --from) from=$2; shift 2;;
     --to) to=$2; shift 2;;
     --output) output=$2; shift 2;;
@@ -49,6 +50,11 @@ die() { printf 'release-upgrade-roundtrip: %s\n' "$*" >&2; exit 1; }
 [[ -n "$output" && ! -e "$output" ]] || die 'Choose a new --output directory; existing evidence is never overwritten'
 [[ $(id -u) != 0 ]] || die 'Run as an unprivileged account with Docker access'
 for tool in docker jq openssl git curl; do command -v "$tool" >/dev/null || die "$tool is required"; done
+if [[ "$kind" == agents ]]; then
+  [[ "$profile" == core && -z "$to_checkout" ]] || die 'Agent round trips use the signed core pair from release tags'
+  exec node "$ROOT/scripts/suite/agent-upgrade-roundtrip.mjs" "$output" "$from" "$to" "${HIVE_SPLIT_ADDRESS:?Set the private runner address}" "$rollback" "$keep"
+fi
+[[ "$kind" == auto ]] || die 'Use --kind agents for a linked Agent upgrade'
 mkdir -p -- "$output"; output=$(realpath -e -- "$output")
 id="rt-$(openssl rand -hex 3)"
 log="$output/steps.log"
