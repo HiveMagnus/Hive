@@ -1,13 +1,17 @@
 # Hive
 
-[Project site: UI previews and installation walkthroughs](https://hivemagnus.com/).
+Hive helps operators install, link and upgrade self-hosted services for AI agents.
+
+![Installation overview and product health in the Hive console](https://hivemagnus.com/captures/hive-overview.webp)
+
+**Try it on its own.** From a verified 4.0.9 checkout, run `./hive.sh --release 4.0.9` on the Ops host first. Bring a second host for the Agent server and an HTTPS name for each.
+
+**In Hive 4.** Ops manages sign-in and fleet administration. Agent servers host model routing, memory and skills. Each server has its own console, signed manifest, data and upgrade schedule.
+
+[Hive:Magnus](https://hivemagnus.com/) · [Hive guide](https://hivemagnus.com/guides/hive.md)
 
 [![CI](https://github.com/HiveMagnus/Hive/actions/workflows/hive-ci.yml/badge.svg)](https://github.com/HiveMagnus/Hive/actions/workflows/hive-ci.yml)
 [![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
-
-**Hive is a self-hosted control plane for teams running AI agents.** Hive 4 separates
-fleet administration from the services agents use. Each server has its own HTTPS console,
-signed manifest, data and upgrade schedule.
 
 ## Start here
 
@@ -37,9 +41,8 @@ HiveSkills and optional Emberfold and ChatterMost run. Supply your own model end
 ```
 
 Compare the fingerprint printed on the Agent host with the pending request before
-approving it in Ops. Assign a role in **Access** and follow the
-[native node enrollment steps](deployment/AGENT_SERVERS.md). To create a profile,
-open **Magnus → New Agent** in Ops and select the node bound to that Agent server.
+approving it in Ops. After browser approval, [reconcile the directory](deployment/OPS.md#reconcile-the-directory). Assign a role in **Access** and follow the
+[native node enrollment steps](deployment/AGENT_SERVERS.md). **Magnus → New Agent** in Ops needs a node bound to that server, a reviewed Ardent claim and an installed package. Node enrollment alone does not grant the claim.
 
 Each launcher verifies the matching manifest and detached signature with `trust/publisher.pub`.
 The installation saves a protected configuration for later commands. To review a saved Hive 4
