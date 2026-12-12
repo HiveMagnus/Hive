@@ -10,6 +10,10 @@ All notable changes to this project are documented in this file. The format is b
   Agent consoles can keep their issuer while using that origin for browser authorization.
 - During a guided Tailscale installation, use a verified public root as the Agent link trust anchor.
 - Enforce the Docker bridge's ingress policy before Tailscale or Docker filter-table rules.
+- Document that an Ops server's Cindertrace does not yet collect Agent server audit exports: the
+  linked-audit settings go to `config/cindertrace.env`, which the managed collector does not read.
+- Correct the suite audit collection guide: no release turns it on yet, because
+  `hive_audit_collection_releases` names no product version.
 
 ## [4.0.7] - 2026-12-11
 
