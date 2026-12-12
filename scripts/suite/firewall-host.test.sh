@@ -19,8 +19,9 @@ cat > "$temporary/iptables" <<'EOF'
 #!/usr/bin/env bash
 set -eu
 case "$*" in
-  '-w -S FORWARD') cat "$HIVE_TEST_FIREWALL/forward";;
-  '-w -S DOCKER-USER') printf '%s\n' '-N DOCKER-USER' '-A DOCKER-USER -j RETURN';;
+  '-w -t mangle -S FORWARD') cat "$HIVE_TEST_FIREWALL/forward";;
+  '-w -S DOCKER-USER') cat "$HIVE_TEST_FIREWALL/legacy-user";;
+  '-w -S HIVE-'*) [[ -f "$HIVE_TEST_FIREWALL/legacy-user" ]];;
   *) exit 9;;
 esac
 EOF
@@ -35,13 +36,14 @@ chmod +x "$temporary"/{docker,iptables,iptables-restore}
 ln -s iptables "$temporary/ip6tables"
 ln -s iptables-restore "$temporary/ip6tables-restore"
 export PATH="$temporary:$PATH"
-printf '%s\n' '-A FORWARD -j DOCKER-USER' > "$temporary/forward"
+printf '%s\n' '-P FORWARD ACCEPT' > "$temporary/forward"
 policy='{"action":"firewall-apply","installation":"example","host":"control","console":{"bindAddress":"0.0.0.0"},"firewallNodePort":4400,"firewall":{"console":["192.0.2.0/24","2001:db8::/64"],"nodeAgent":["198.51.100.12/32"]}}'
 apply() { bash "$root/scripts/suite/firewall-host.sh" <<< "$1"; }
 apply "$policy"
 for tool in iptables-restore ip6tables-restore; do
   cmp "$temporary/$tool.test" "$temporary/$tool.apply"
-  grep -Eq '^-I DOCKER-USER 1 ! -i br-000000000000 -o br-000000000000 -j HIVE-[0-9a-f]{16}$' "$temporary/$tool.apply"
+  grep -Fxq '*mangle' "$temporary/$tool.apply"
+  grep -Eq '^-I FORWARD 1 ! -i br-000000000000 -o br-000000000000 -j HIVE-[0-9a-f]{16}$' "$temporary/$tool.apply"
   grep -Fq -- '-m conntrack --ctdir REPLY --ctstate ESTABLISHED,RELATED -j RETURN' "$temporary/$tool.apply"
   grep -Eq '^-A HIVE-[0-9a-f]{16} -j DROP$' "$temporary/$tool.apply"
   if grep -q '^-F DOCKER-USER' "$temporary/$tool.apply"; then exit 1; fi
@@ -51,9 +53,16 @@ grep -Fq -- '--dport 4400 -s 198.51.100.12/32 -j RETURN' "$temporary/iptables-re
 grep -Fq -- '--dport 8443 -s 2001:db8::/64 -j RETURN' "$temporary/ip6tables-restore.apply"
 if grep -Fq -- '192.0.2.0/24' "$temporary/ip6tables-restore.apply"; then exit 1; fi
 if grep -Fq -- '2001:db8::/64' "$temporary/iptables-restore.apply"; then exit 1; fi
-printf '%s\n' '-A FORWARD -j ACCEPT' '-A FORWARD -j DOCKER-USER' > "$temporary/forward"
-if apply "$policy" > "$temporary/error" 2>&1; then exit 1; fi
-grep -Fq 'before other forwarding rules' "$temporary/error"
+chain=$(printf 'example-control' | sha256sum | cut -c1-16)
+printf '%s\n' "-A DOCKER-USER ! -i br-000000000000 -o br-000000000000 -j HIVE-$chain" \
+  '-A DOCKER-USER -j RETURN' > "$temporary/legacy-user"
+printf '%s\n' '-A FORWARD -j ACCEPT' > "$temporary/forward"
+apply "$policy"
+awk '/^\*mangle$/ { table="mangle" } /^\*filter$/ { table="filter" }
+  /^COMMIT$/ && table=="mangle" { committed=1 }
+  /^-D DOCKER-USER / && table=="filter" && committed { removed=1 }
+  END { exit !removed }' "$temporary/iptables-restore.apply"
+if grep -Fxq -- '-D DOCKER-USER -j RETURN' "$temporary/iptables-restore.apply"; then exit 1; fi
 if apply "$(jq -c '.firewall.console=["192.0.2.0/24 -j ACCEPT"]' <<< "$policy")" > "$temporary/error" 2>&1; then exit 1; fi
 grep -Fq 'Invalid installation firewall inputs' "$temporary/error"
-printf '%s\n' 'Passed: firewall rules are scoped to one bridge and preserve Docker forwarding order.'
+printf '%s\n' 'Passed: firewall rules are scoped to one bridge and precede accepting filter-table rules.'

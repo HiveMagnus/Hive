@@ -6,11 +6,21 @@ hive_v4_sources() {
   jq -nc --arg ranges "$ranges_input" '$ranges|split(",")|map(gsub("^ +| +$";"")|select(length>0))'
 }
 
+hive_v4_link_trust_anchor() (
+  local target=$1 certificate=$2 hostname=${3#https://} pending
+  [[ ${HIVE_SETUP_TAILSCALE:-false} == true ]] || { printf '%s\n' "$certificate"; return; }
+  pending=$(mktemp "$target.XXXXXX") || return
+  trap 'rm -f -- "$pending"' EXIT
+  "$HIVE_ROOT/scripts/console-certificate.sh" trust-anchor --cert "$certificate" --name "${hostname%%:*}" > "$pending" &&
+    chmod 0644 "$pending" && mv -Tf -- "$pending" "$target" || return
+  printf '%s\n' "$target"
+)
+
 # hive_configure has verified the initial manifest and publisher key before calling this.
 hive_configure_v4() {
   local kind=${HIVE_INSTALL_KIND:-} manifest_kind id tenant saved resume directory origin bind port
   local architecture profile selected certificate private_key authority username email operators clients links nodes
-  local ops_origin='' ops_id='' ops_link_port='' temporary output
+  local ops_origin='' ops_id='' ops_link_port='' temporary output authority_default
   manifest_kind=$(jq -er '.kind|select(IN("ops","agents"))' "$HIVE_MANIFEST") ||
     hive_die 'This release does not contain Hive 4 installation kinds'
   if [[ -z "$kind" && "$manifest_kind" == ops ]]; then
@@ -66,7 +76,8 @@ hive_configure_v4() {
   nodes=$(hive_v4_sources 'Managed node source CIDRs (blank for none)')
   if [[ "$kind" == ops ]]; then
     profile=core
-    hive_prompt_valid authority 'Public CA certificate to pin for this Ops console' "$certificate" 'Enter an absolute file path.' hive_valid_directory
+    authority_default=$(hive_v4_link_trust_anchor "$directory/ops-link-ca.pem" "$certificate" "$origin") || authority_default=''
+    hive_prompt_valid authority 'Public CA certificate to pin for this Ops console' "$authority_default" 'Enter an absolute file path.' hive_valid_directory
     clients=$(hive_v4_sources 'Additional browser sign-in source CIDRs (blank for none)')
     links=$(hive_v4_sources 'Linked Agent server source CIDRs (blank for none)')
     hive_prompt ops_link_port 'Magnus API listener port for Agent nodes (blank for none)'
@@ -115,10 +126,14 @@ hive_configure_v4() {
 }
 
 hive_guided_agent_join() {
-  local status ca
+  local status ca authority_default directory origin certificate
   if ! status=$(hive_agent_link read 2>/dev/null); then
+    directory=$(jq -er '.hosts[.console.host].directory' "$HIVE_CONFIG")
+    origin=$(jq -er '.origin' "$HIVE_CONFIG")
+    certificate=$(jq -er '.bootstrap.certificateFile' "$HIVE_CONFIG")
+    authority_default=$(hive_v4_link_trust_anchor "$directory/agent-link-ca.pem" "$certificate" "$origin") || authority_default=''
     hive_prompt_valid ca 'Agent console public CA certificate to register with Ops' \
-      "$(jq -er '.bootstrap.certificateFile' "$HIVE_CONFIG")" 'Enter an absolute certificate file path.' hive_valid_directory
+      "$authority_default" 'Enter an absolute certificate file path.' hive_valid_directory
     status=$(HIVE_AGENT_LINK_INTERACTIVE=true HIVE_AGENT_JOIN_CA_FILE=$ca hive_agent_link join) ||
       hive_die 'Join request failed. The saved configuration can resume guided setup.'
   fi

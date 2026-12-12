@@ -34,6 +34,14 @@ holds its transaction for recovery, as described in
 delete transaction or runtime receipts to force another attempt. See also
 [the upgrade procedure](deployment/QUICKSTART.md#8-upgrade).
 
+## Separate Ops and Agent management origins
+
+Deploy the compatible Oathweave and HiveXUI runtimes on Ops before upgrading each linked Agent.
+The signed release keeps existing configuration working. To introduce a dedicated Ops origin, use
+the [management origin procedure](deployment/MANAGEMENT_ORIGINS.md). Keep the existing Agent
+installation, link keys, enrolled origin and callback while registering the new callback via the
+operator-authorized Oathweave endpoint.
+
 ## Suite 4.0.7: Linked Agent upgrades
 
 This release keeps the 4.0.6 product pins and adds in-place upgrades for linked Agent servers.

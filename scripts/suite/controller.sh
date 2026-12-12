@@ -103,10 +103,13 @@ hive_magnus_removed_environment() {
 # installation still reads the original file. Magnus 3 and newer use node keys on the agent port.
 hive_ingress_template() {
   local caddyfile=$HIVE_ROOT/deployment/Caddyfile line=$'\t\theader_up X-Node-Token {http.request.header.X-Node-Token}'
-  local kind=suite
-  if [[ -n "${HIVE_CONFIG:-}" ]]; then kind=$(jq -er '.kind // "suite"' "$HIVE_CONFIG"); fi
+  local kind=suite management=false
+  if [[ -n "${HIVE_CONFIG:-}" ]]; then
+    kind=$(jq -er '.kind // "suite"' "$HIVE_CONFIG")
+    management=$(jq -r '.console.managementOrigin != null' "$HIVE_CONFIG")
+  fi
   if [[ "$kind" == ops || "$kind" == agents ]]; then
-    awk -v kind="$kind" -v caddyfile="$caddyfile" -v legacy="$line" '
+    awk -v kind="$kind" -v management="$management" -v caddyfile="$caddyfile" -v legacy="$line" '
       /^# @hive-kind begin (ops|agents)$/ {
         if (section != "") exit 1
         section = $4
@@ -118,9 +121,9 @@ hive_ingress_template() {
         section = ""
         next
       }
-      /^# @hive-kind (agents-identity|ops-access)$/ {
+      /^# @hive-kind (agents-identity|ops-access|ops-management)$/ {
         if (section != "" || ++insertions[$3] != 1) exit 1
-        if (index($3, kind "-") == 1) {
+        if (index($3, kind "-") == 1 && ($3 != "ops-management" || management == "true")) {
           path = caddyfile "." $3
           while ((line_read = getline fragment < path) > 0) print fragment
           if (line_read < 0) exit 1
@@ -130,7 +133,7 @@ hive_ingress_template() {
       }
       /^# @hive-kind/ { exit 1 }
       (section == "" || section == kind) && $0 != legacy { print }
-      END { if (section != "" || !seen["ops"] || !seen["agents"] || insertions["ops-access"] != 1 || insertions["agents-identity"] != 1) exit 1 }
+      END { if (section != "" || !seen["ops"] || !seen["agents"] || insertions["ops-access"] != 1 || insertions["agents-identity"] != 1 || insertions["ops-management"] != 1) exit 1 }
     ' "$caddyfile" | base64 -w0 || hive_die 'Cannot render the signed ingress routes for this installation kind'
     return
   fi
@@ -149,7 +152,7 @@ hive_cleanup() {
 }
 # Keep this a literal printf list: the launcher parses it without executing downloaded code.
 hive_runtime_files() {
-  printf '%s\n' LICENSE hive.sh deployment/Caddyfile deployment/Caddyfile.agents-identity deployment/Caddyfile.ops-access \
+  printf '%s\n' LICENSE hive.sh deployment/Caddyfile deployment/Caddyfile.agents-identity deployment/Caddyfile.ops-access deployment/Caddyfile.ops-management deployment/Caddyfile.management-edge \
     scripts/suite/controller.sh scripts/suite/host-request.jq scripts/suite/entry-point.sh scripts/suite/hive-entry.sh scripts/suite/release-launcher.sh scripts/suite/lifecycle.sh scripts/suite/linked-native-backup.sh scripts/suite/linked-native-fence-host.sh scripts/suite/host-runtime.sh scripts/suite/firewall-host.sh \
     scripts/suite/guided-setup.sh scripts/suite/guided-v4.sh scripts/suite/console-certificate-service.sh scripts/install-prerequisites.sh scripts/console-certificate.sh scripts/prepare-terminal.sh \
     scripts/suite/skills-integration.sh scripts/suite/skills-integration-host.sh scripts/suite/skills-preparation-host.sh scripts/suite/skills-executor.sh scripts/suite/skills-executor-host.sh \
@@ -827,7 +830,7 @@ hive_validate() {
       . as $config |
       (.kind|IN("ops","agents")) and .console!=null and .bootstrap.productEndpoints==null and
       (.firewall|type=="object" and
-        (keys-(if $config.kind=="ops" then ["operators","signIn","links","nodes"] else ["operators","clients","ops","nodes"] end)|length==0) and
+        (keys-(if $config.kind=="ops" then ["operators","signIn","links","nodes","managementOperators"] else ["operators","clients","ops","nodes"] end)|length==0) and
         (.operators|type=="array" and length>0) and
         all(.[];type=="array" and length<=64 and (unique|length)==length and
           all(.[];type=="string" and length<=49 and test("^[0-9a-fA-F:.]+/[0-9]{1,3}$"))))
@@ -870,7 +873,13 @@ hive_validate() {
     jq -e '
       def path: type=="string" and test("^/[A-Za-z0-9_./-]+$") and (split("/")|all(.!=".."));
       . as $c | .console as $ui |
-      ($ui|type=="object" and (keys-["host","bindAddress","httpsPort","runtimeFile","nativeListeners","networkSubnet","edgeSubnet","trustedProxies"]|length==0)) and
+      ($ui|type=="object" and (keys-["host","bindAddress","httpsPort","runtimeFile","nativeListeners","networkSubnet","edgeSubnet","trustedProxies","managementOrigin"]|length==0)) and
+      (if $ui|has("managementOrigin") then
+        $c.kind=="ops" and ($c.firewall.managementOperators|type=="array" and length>0) and
+        ($ui.managementOrigin|type=="string" and test("^https://[a-z0-9]+([.-][a-z0-9]+)*(:[1-9][0-9]{0,4})?$")) and
+        (($ui.managementOrigin | capture("^https://[^:]+(?::(?<port>[0-9]+))?$").port // "443")|tonumber)==$ui.httpsPort and
+        (($ui.managementOrigin|split(":")[1]|ascii_downcase)!=($c.origin|split(":")[1]|ascii_downcase))
+      else $c.firewall.managementOperators==null end) and
       (($ui.trustedProxies // [])|type=="array" and length<=16 and all(.[]; type=="string" and test("^(([0-9]{1,3}\\.){3}[0-9]{1,3}(/([0-9]|[12][0-9]|3[0-2]))?|[0-9A-Fa-f:]*:[0-9A-Fa-f:]*(/([0-9]{1,2}|1[01][0-9]|12[0-8]))?)$"))) and
       ($c.hosts[$ui.host]!=null) and $c.components.hivexui.host==$ui.host and $c.components.ingress.host==$ui.host and
       ($c.components.hivexui|has("envFile") or has("configDirectory")|not) and
@@ -1044,7 +1053,9 @@ hive_plan() {
     authLimits:{relaxed:$relax,products:(if $relax then [.components|keys[]|select(IN("oathweave","cindertrace","chattermost"))] else [] end)},
     magnusTerminal:{gatewaySelected:(.components["magnus-gateway"]!=null),grantedToInitialOperator:(.bootstrap.magnusGateway.grantTerminalToInitialOperator==true)},
     hosts:(.hosts|map_values({target,directory})),
-    console:(if .console then {host:.console.host,bindAddress:.console.bindAddress,httpsPort:.console.httpsPort,publicRuntimeConfigured:true} + (if .nativeMigration==null and .console.nativeListeners then {magnusAgentPort:.console.nativeListeners[0].port} else {} end) else null end),
+    console:(if .console then {host:.console.host,bindAddress:.console.bindAddress,httpsPort:.console.httpsPort,publicRuntimeConfigured:true}
+      + (if .console.managementOrigin then {managementOrigin:.console.managementOrigin,managementOperatorSources:.firewall.managementOperators} else {} end)
+      + (if .nativeMigration==null and .console.nativeListeners then {magnusAgentPort:.console.nativeListeners[0].port} else {} end) else null end),
     components:(.components|with_entries(.key as $name|.value=({host:.value.host,environmentConfigured:(.value|has("envFile")),configurationMounted:(.value|has("configDirectory"))}+($released[$name] // {})))),
     productEndpoints:((.bootstrap.productEndpoints // {})|map_values({origin,inferenceOrigin,bindAddress,certificateConfigured:true}|with_entries(select(.value!=null)))),
     agents:(.agents|map({host,runtime})),inference:(.inference|map({host,engine,protocol:(.protocol // "openai"),endpoint,model,credentialConfigured:has("authHeaderFile"),registrationConfigured:has("registration")}))} +
@@ -1351,7 +1362,11 @@ hive_render() {
         HIVE_OPS_LINKS:(if ($c.firewall.links // [])|length>0 then cidrs("links") else "\"192.0.2.255/32\"" end),
         HIVE_OPS_LEGACY_MAGNUS_ENABLED:($legacyMagnus|tostring),
         HIVE_OPS_LEGACY_MAGNUS_NODES:(if $legacyMagnus then cidrs("nodes") else "\"192.0.2.255/32\"" end)
-      })
+      } + (if $c.console.managementOrigin then {
+        HIVE_OPS_MANAGEMENT_HOST:($c.console.managementOrigin|capture("^https://(?<host>[^:]+)").host),
+        HIVE_OPS_MANAGEMENT_OPERATORS:cidrs("managementOperators"),
+        HIVE_OPS_OPERATORS:(($c.firewall.operators + $c.firewall.managementOperators)|unique|map(@json)|join(","))
+      } else {} end))
     else . end |
     .services|=with_entries(.value+=limits(.key))'
 }

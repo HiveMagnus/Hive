@@ -8,6 +8,8 @@
 #       In guided mode the installer provides the next steps.
 #   ./scripts/console-certificate.sh check --cert FILE --key FILE [--name NAME]
 #       Check a certificate and key the way hive.sh does before it uses them.
+#   ./scripts/console-certificate.sh trust-anchor --cert FILE --name NAME [--ca-bundle FILE]
+#       Print the trusted root certificate for the console chain.
 #   sudo ./scripts/console-certificate.sh renew --config FILE [--hive DIR] [--no-tailscale]
 #       After installation: refresh the Tailscale certificate at the configured paths (skipped
 #       with --no-tailscale, for a certificate you renew some other way), then run
@@ -30,12 +32,14 @@ usage() { awk 'NR > 1 && /^#/ { sub(/^# ?/, ""); print; next } NR > 1 { exit }' 
 
 command=${1:-}; [[ -n "$command" ]] || { usage >&2; exit 2; }; shift
 dir=/etc/hive/tls owner=${SUDO_USER:-} name='' cert='' key='' config='' use_tailscale=true hive='' refresh_existing=false guided=false
+ca_bundle=/etc/ssl/certs/ca-certificates.crt
 while (($#)); do
   case "$1" in
     --dir) dir=${2:?--dir needs a value}; shift;;
     --owner) owner=${2:?--owner needs a value}; shift;;
     --name) name=${2:?--name needs a value}; shift;;
     --cert) cert=${2:?--cert needs a value}; shift;;
+    --ca-bundle) ca_bundle=${2:?--ca-bundle needs a value}; shift;;
     --key) key=${2:?--key needs a value}; shift;;
     --config) config=${2:?--config needs a value}; shift;;
     --hive) hive=${2:?--hive needs a value}; shift;;
@@ -69,6 +73,31 @@ check_pair() {
      "$(openssl pkey -in "$private_key" -pubout -outform DER 2>/dev/null | sha256sum)" ]] || die "$certificate and $private_key are not a key pair"
 }
 expiry() { openssl x509 -in "$1" -noout -enddate | cut -d= -f2; }
+trust_anchor() (
+  local work candidate subject issuer
+  local -a verify=(openssl verify -no-CAfile -no-CApath -no-CAstore)
+  [[ -n "$name" && -r "$cert" && -r "$ca_bundle" ]] ||
+    die 'trust-anchor needs a readable console chain, hostname and CA bundle'
+  work=$(mktemp -d)
+  trap 'rm -rf -- "$work"' EXIT
+  awk -v work="$work" '
+    /^-----BEGIN CERTIFICATE-----$/ { file = work "/" ++n ".pem" }
+    file { print > file }
+    /^-----END CERTIFICATE-----$/ && file { close(file); file = "" }
+  ' "$ca_bundle"
+  for candidate in "$work"/*.pem; do
+    [[ -f "$candidate" ]] || break
+    "${verify[@]}" -purpose sslserver -verify_hostname "$name" -trusted "$candidate" \
+      -untrusted "$cert" "$cert" >/dev/null 2>&1 || continue
+    subject=$(openssl x509 -in "$candidate" -noout -subject -nameopt RFC2253)
+    issuer=$(openssl x509 -in "$candidate" -noout -issuer -nameopt RFC2253)
+    [[ "${subject#subject=}" == "${issuer#issuer=}" ]] || continue
+    "${verify[@]}" -check_ss_sig -trusted "$candidate" "$candidate" >/dev/null 2>&1 || continue
+    cat "$candidate"
+    return
+  done
+  die "No self-signed root in the CA bundle verifies the console chain for $name"
+)
 need_root() { [[ $(id -u) == 0 ]] || die "$command needs root: run it with sudo"; }
 resolve_owner() {
   [[ -n "$owner" ]] || die 'name the account that runs hive.sh with --owner USER'
@@ -145,6 +174,8 @@ case "$command" in
     [[ -n "$cert" && -n "$key" ]] || die 'check needs --cert FILE and --key FILE'
     check_pair "$cert" "$key" "$name"
     say "OK: $cert${name:+ is valid for $name,} matches $key and is valid until $(expiry "$cert").";;
+  trust-anchor)
+    trust_anchor;;
   renew)
     need_root; installation; release_checkout
     account=$(stat -c %U "$config")

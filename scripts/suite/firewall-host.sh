@@ -50,43 +50,52 @@ write_rules() {
 
 prepare_rules() {
   local firewall=$1 family=$2 previous rule
-  [[ $("$firewall" -w -S FORWARD | awk '/^-A FORWARD / { print; exit }') == '-A FORWARD -j DOCKER-USER' ]] ||
-    firewall_die "$family Docker does not filter through DOCKER-USER before other forwarding rules"
-  "$firewall" -w -S DOCKER-USER > "$rule_dir/user.$family" ||
-    firewall_die "$family Docker is missing the DOCKER-USER chain"
+  # The mangle table sees the routed Docker bridge after DNAT and before filter-table rules.
+  # Overlay network services may insert an accepting jump before DOCKER-USER in the filter table.
+  "$firewall" -w -t mangle -S FORWARD > "$rule_dir/forward.$family" ||
+    firewall_die "$family pre-filter forwarding rules are unavailable"
   write_rules "$family" > "$rule_dir/rules.$family"
   {
-    printf '*filter\n:%s - [0:0]\n-F %s\n' "$chain" "$chain"
+    printf '*mangle\n:%s - [0:0]\n-F %s\n' "$chain" "$chain"
     while IFS= read -r previous; do
-      [[ "$previous" == '-A DOCKER-USER '*" -j $chain" ]] || continue
+      [[ "$previous" == '-A FORWARD '*" -j $chain" ]] || continue
       printf '%s\n' "-D ${previous#-A }"
-    done < "$rule_dir/user.$family"
-    printf '%s\n' "-I DOCKER-USER 1 ! -i $bridge -o $bridge -j $chain"
+    done < "$rule_dir/forward.$family"
+    printf '%s\n' "-I FORWARD 1 ! -i $bridge -o $bridge -j $chain"
     while IFS= read -r rule; do printf '%s\n' "-A $chain $rule"; done < "$rule_dir/rules.$family"
     printf 'COMMIT\n'
+    # The earlier gate is active before dropping the retired filter-table rules.
+    if "$firewall" -w -S "$chain" >/dev/null 2>&1; then
+      printf '*filter\n'
+      while IFS= read -r previous; do
+        [[ "$previous" == '-A DOCKER-USER '*" -j $chain" ]] || continue
+        printf '%s\n' "-D ${previous#-A }"
+      done < <("$firewall" -w -S DOCKER-USER)
+      printf '%s\n' "-F $chain" "-X $chain" 'COMMIT'
+    fi
   } > "$rule_dir/restore.$family"
 }
 
 check_rules() {
   local firewall=$1 family=$2 current line
   local -a option_words
-  current=$("$firewall" -w -S "$chain") || firewall_die "$family installation chain is missing"
+  current=$("$firewall" -w -t mangle -S "$chain") || firewall_die "$family installation chain is missing"
   [[ $(grep -c "^-A $chain " <<< "$current") == "$(wc -l < "$rule_dir/rules.$family")" &&
      $(tail -n1 <<< "$current") == "-A $chain -j DROP" ]] || firewall_die "$family installation chain differs from its policy"
   while IFS= read -r line; do
     read -r -a option_words <<< "$line"
-    "$firewall" -w -C "$chain" "${option_words[@]}" ||
+    "$firewall" -w -t mangle -C "$chain" "${option_words[@]}" ||
       firewall_die "$family installation chain differs from its policy"
   done < "$rule_dir/rules.$family"
   # Earlier Hive filters for other output bridges do not affect this bridge. Require the jump to
   # precede unmanaged rules, in particular an unconditional ACCEPT or RETURN.
   while IFS= read -r line; do
-    [[ "$line" == '-A DOCKER-USER '* ]] || continue
-    [[ "$line" == "-A DOCKER-USER ! -i $bridge -o $bridge -j $chain" ]] && return 0
-    [[ "$line" =~ ^-A\ DOCKER-USER\ !\ -i\ (br-[0-9a-f]{12})\ -o\ (br-[0-9a-f]{12})\ -j\ HIVE-[0-9a-f]{16}$ &&
+    [[ "$line" == '-A FORWARD '* ]] || continue
+    [[ "$line" == "-A FORWARD ! -i $bridge -o $bridge -j $chain" ]] && return 0
+    [[ "$line" =~ ^-A\ FORWARD\ !\ -i\ (br-[0-9a-f]{12})\ -o\ (br-[0-9a-f]{12})\ -j\ HIVE-[0-9a-f]{16}$ &&
        "${BASH_REMATCH[1]}" == "${BASH_REMATCH[2]}" && "${BASH_REMATCH[2]}" != "$bridge" ]] || break
-  done < "$rule_dir/user.$family"
-  firewall_die "$family installation filter is missing or follows an unmanaged Docker rule"
+  done < "$rule_dir/forward.$family"
+  firewall_die "$family installation filter is missing or follows an unmanaged pre-filter forwarding rule"
 }
 
 families=(ipv4)
@@ -258,7 +267,7 @@ UNIT
 
 hive_firewall_remove() (
   set -Eeuo pipefail
-  local configuration=$1 project key base unit firewall rule current
+  local configuration=$1 project key base unit firewall table parent rule current
   project=$(jq -r '.installation+"-"+.host' <<< "$configuration")
   key=$(printf '%s' "$project" | sha256sum | cut -c1-16)
   base=/etc/hive/firewall
@@ -274,15 +283,19 @@ hive_firewall_remove() (
     rm -f -- "/etc/systemd/system/$prefix.timer" "/etc/systemd/system/$prefix.service" "/etc/hive/agent-registry/$key.sh"
   fi
   for firewall in iptables ip6tables; do
-    if ! "$firewall" -w -S "HIVE-$key" >/dev/null 2>&1; then continue; fi
-    current=$("$firewall" -w -S DOCKER-USER)
-    {
-      printf '*filter\n'
-      while IFS= read -r rule; do
-        if [[ "$rule" == '-A DOCKER-USER '*" -j HIVE-$key" ]]; then printf '%s\n' "-D ${rule#-A }"; fi
-      done <<< "$current"
-      printf '%s\n' "-F HIVE-$key" "-X HIVE-$key" 'COMMIT'
-    } | "$firewall-restore" -w --noflush
+    for table in filter mangle; do
+      if ! "$firewall" -w -t "$table" -S "HIVE-$key" >/dev/null 2>&1; then continue; fi
+      parent=DOCKER-USER
+      [[ "$table" != mangle ]] || parent=FORWARD
+      current=$("$firewall" -w -t "$table" -S "$parent")
+      {
+        printf '*%s\n' "$table"
+        while IFS= read -r rule; do
+          if [[ "$rule" == "-A $parent "*" -j HIVE-$key" ]]; then printf '%s\n' "-D ${rule#-A }"; fi
+        done <<< "$current"
+        printf '%s\n' "-F HIVE-$key" "-X HIVE-$key" 'COMMIT'
+      } | "$firewall-restore" -w --noflush
+    done
   done
   rm -f -- "/etc/systemd/system/$unit" "$base/$key.sh" "$base/$key.json"
   systemctl daemon-reload

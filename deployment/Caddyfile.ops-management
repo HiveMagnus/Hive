@@ -1,0 +1,7 @@
+# Optional direct Ops console. Its own operator source policy runs before product routing.
+{$HIVE_OPS_MANAGEMENT_HOST} {
+	tls /config/management.crt /config/management.key
+	@management_denied not client_ip {$HIVE_OPS_MANAGEMENT_OPERATORS}
+	rewrite @management_denied /_hive/refused
+	import hive_console_routes
+}
