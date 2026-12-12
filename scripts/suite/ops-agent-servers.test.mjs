@@ -58,3 +58,18 @@ test('Ops reconciliation validates all pages and projects revoked links as termi
       : Response.json({ nextCursor: first.id, data: [first] })), /HTTP 503/);
   } finally { rmSync(work, { recursive: true, force: true }); }
 });
+
+test('access mode requires an exact server and updates only its Oathweave grant mode', async () => {
+  for (const accessMode of ['explicit', 'tenant-wide']) {
+    const input = { operation: 'access-mode', operatorToken, id: 'agents-one', accessMode };
+    const answer = await agentServerOperation(input, async (url, options) => {
+      assert.equal(new URL(url).pathname, '/api/v1/installations/agents-one/access-mode');
+      assert.equal(options.method, 'PUT');
+      assert.deepEqual(JSON.parse(options.body), { accessMode });
+      return new Response(null, { status: 204 });
+    });
+    assert.deepEqual(answer, { output: { id: input.id, accessMode }, records: [] });
+    await assert.rejects(agentServerOperation({ ...input, accessMode: 'all' }), /explicit/);
+    await assert.rejects(agentServerOperation({ ...input, id: '../other' }), /Agent server ID/);
+  }
+});
