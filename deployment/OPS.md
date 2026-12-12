@@ -28,9 +28,31 @@ from the Ops controller using a private file containing the recent operator toke
 
 See [Agent servers](AGENT_SERVERS.md) for the join and native node setup.
 
+## Optional Ops products
+
+The placement and runtime fixes for these commands are unreleased. On 4.0.9,
+adding a product can stop at console validation or a local HiveMem requirement.
+
+The Ops controller manages three optional applications. Choose the ones you need.
+
+| Product | Add on Ops | Remove on Ops |
+|---|---|---|
+| Cindertrace for security events | `./hive.sh add cindertrace` | `./hive.sh remove cindertrace` |
+| Embermend for security assessments | `./hive.sh add embermend` | `./hive.sh remove embermend` |
+| Ardent Project Studio for team projects | `./hive.sh add ardentstudio` | `./hive.sh remove ardentstudio` |
+
+Pass `--config PATH` for the Ops installation. Review the backup and change plan
+before confirming. Studio uses Magnus on Ops and the linked Agent directory for
+memory. Keep the Cindertrace collector separate and remove it before Cindertrace.
+See [product removal](FULL.md#removing-a-product) for retention and purge options.
+
+An Agent server's approved link names its products. Select the full Agent profile
+when joining to include Emberfold and ChatterMost. Local add and remove commands
+cannot change an approved product list.
+
 ## Cindertrace and Agent server audit
 
-Cindertrace is an optional Ops component (`./hive.sh add cindertrace`). On an Ops server it
+Cindertrace is an optional Ops component. On an Ops server it
 does not yet collect the audit exports of Agent servers. The installer writes the linked-audit
 settings (`SECURITY_COLLECTOR_AUDIT_LINKED_PRODUCTS` and the `cindertrace-audit-linked`
 Oathweave client) to `config/cindertrace.env`, but only Cindertrace's collector reads them.

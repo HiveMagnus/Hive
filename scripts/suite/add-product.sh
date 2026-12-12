@@ -89,6 +89,22 @@ hive_add_candidate() { # ENTRY OPTIONS
 }
 
 # What the installation and the release must offer before anything is changed.
+# A linked Agent advertises an approved product set. Changing that set needs a
+# new approval and matching scoped clients before host configuration can change.
+hive_check_product_kind() {
+  local kind
+  kind=$(jq -r '.kind // "suite"' "$HIVE_CONFIG")
+  case "$kind:$1" in
+    suite:*) ;;
+    ops:chattermost|ops:emberfold) hive_die "$1 belongs on an Agent server. Choose the full Agent profile when joining.";;
+    ops:magnus) hive_die 'Magnus is part of the Ops core and must stay installed.';;
+    ops:*) ;;
+    agents:chattermost|agents:emberfold) hive_die "The approved link fixes this Agent server’s products. Choose the Agent profile when joining.";;
+    agents:*) hive_die "$1 belongs on Ops. Run this command on the Ops controller.";;
+    *) hive_die 'Unknown installation kind';;
+  esac
+}
+
 hive_add_check() { # ENTRY [OPTIONS]
   local entry=$1 name
   jq -e --argjson entry "$entry" '. as $r | all($entry.components[]; $r.components[.]!=null) and ($entry.initialization==false or $r.components[$entry.components[0]].initialization!=null)' "$HIVE_MANIFEST" >/dev/null ||
@@ -120,6 +136,10 @@ hive_add_product() {
   (($# == 1)) || hive_die "Use: add PRODUCT [--yes]; PRODUCT is one of: $(hive_add_catalog | jq -r 'keys|join(", ")')"
   entry=$(hive_add_catalog | jq -ce --arg product "$product" '.[$product] // empty') ||
     hive_die "add supports $(hive_add_catalog | jq -r 'keys|join(", ")'). See deployment/FULL.md#adding-a-product-to-an-existing-installation"
+  hive_check_product_kind "$product"
+  if [[ "$product" == ardentstudio ]] && jq -e '.kind=="ops"' "$HIVE_CONFIG" >/dev/null; then
+    entry=$(jq -c '.requires=["magnus"] | .prepares="Studio on Ops with its Magnus identity and the linked Agent directory for memory"' <<< "$entry")
+  fi
   name=$(jq -r .name <<< "$entry")
   options=$(hive_add_options "$product")
   # The gateway's terminal permission joins the Magnus console client, as fresh setup grants it.
