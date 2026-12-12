@@ -226,6 +226,7 @@ const PRODUCT_FORMATS = Object.freeze({
     { since: '2.10.0', storageFormat: 'oathweave-managed-format-3', from: 'oathweave-managed-format-2' },
     // Linked installations and runtime policies add migrations that previous images cannot read.
     { since: '2.11.0', storageFormat: 'oathweave-managed-format-4', from: 'oathweave-managed-format-3' },
+    { since: '2.13.0', storageFormat: 'oathweave-managed-format-5', from: 'oathweave-managed-format-4' },
   ]),
 });
 const PRODUCT_MIGRATION = Object.freeze(['migrate', '--backup-dir', '/data/migration-backups']);

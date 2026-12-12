@@ -57,6 +57,53 @@ async function apiProcesses() {
   return processes.sort((a, b) => a.pid - b.pid);
 }
 
+/** The tenant is the Ops installation whose private directory is queried here. */
+export function assertLinkedBinding(input, node, credential, links, now = Date.now()) {
+  const { linked, issuedAt } = input;
+  assert(Number.isSafeInteger(issuedAt) && issuedAt * 1000 <= now + 5000 && now - issuedAt * 1000 <= 120000,
+    'Review expired. Inspect the Agent again.');
+  assert.match(linked.keyId, /^[a-f0-9]{64}$/);
+  assert.match(linked.linkKey, /^[a-f0-9]{64}$/);
+  assert.equal(node.id, linked.nodeId);
+  assert.equal(node.status, 'ONLINE', 'Wait for a healthy Agent heartbeat');
+  assert.equal(node.agentServerId, linked.serverId);
+  assert.equal(node.hostname, new URL(linked.origin).hostname);
+  assert.notEqual(node.hostname, new URL(linked.opsOrigin).hostname, 'The Ops node cannot host profiles');
+  assert.equal(credential.nodeId, node.id);
+  assert.equal(credential.status, 'ACTIVE');
+  assert.equal(credential.revokedAt, null);
+  assert.equal(credential.keyId, linked.keyId);
+  assert.equal(credential.boundFqdn, node.hostname);
+  const matches = links.filter(link => link.id === linked.serverId);
+  assert.equal(matches.length, 1, 'Expected exactly one current registration in this Ops directory');
+  const [link] = matches;
+  assert.equal(link.status, 'active');
+  assert.equal(link.origin, linked.origin);
+  assert.equal(link.keyId, linked.linkKey);
+}
+
+async function linkedNode(base, db, input) {
+  const { createRequire } = await import('node:module');
+  const resolve = createRequire(base + '/index.js').resolve;
+  const { createInstallationDirectory } = await import(resolve('@hivemagnus/hive-common/link'));
+  const { createServiceTokenProvider } = await import(resolve('@hivemagnus/hive-common/oathweave'));
+  const { opsAgentDirectoryUrl, linkedAgentProduct } = await import(base + '/services/agent-server-directory.js');
+  const baseUrl = opsAgentDirectoryUrl();
+  assert(baseUrl, 'Only Ops may review a linked Agent');
+  const tokens = createServiceTokenProvider({ tokenUrl: baseUrl + '/oauth/token',
+    clientId: process.env.MAGNUS_AGENT_DIRECTORY_CLIENT_ID,
+    clientSecret: process.env.MAGNUS_AGENT_DIRECTORY_CLIENT_SECRET,
+    clientAuth: 'client_secret_basic', audience: 'oathweave', scope: 'iam:installations:read' });
+  const links = await createInstallationDirectory({ baseUrl, token: tokens.token }).list();
+  const { nodeId, keyId } = input.linked;
+  const route = await linkedAgentProduct(nodeId, 'emberpath');
+  assert(route && route.id === input.linked.serverId && route.origin === input.linked.origin, 'Unexpected Agent route');
+  const node = await db.node.findUniqueOrThrow({ where: { id: nodeId } });
+  const credential = await db.nodeCredential.findUniqueOrThrow({ where: { keyId } });
+  assertLinkedBinding(input, node, credential, links);
+  return node;
+}
+
 export async function prepareArdentScope(input) {
   const base = '/opt/magnus-server/node_modules/@hivemagnus/magnus-server/dist';
   const { getDb, disconnectDb } = await import(`${base}/db/index.js`);
@@ -68,7 +115,9 @@ export async function prepareArdentScope(input) {
   const sha = (value) => createHash('sha256').update(service.canonical(value)).digest('hex');
   try {
     assert(['inspect', 'apply'].includes(input.mode));
-    const node = await db.node.findFirstOrThrow({ where: { hostname: input.hostFqdn } });
+    const ops = process.env.MAGNUS_INSTALLATION_KIND === 'ops';
+    assert.equal(Boolean(input.linked), ops, 'Ops requires a linked owner review');
+    const node = ops ? await linkedNode(base, db, input) : await db.node.findFirstOrThrow({ where: { hostname: input.hostFqdn } });
     const current = await scope.inspectArdentScope(node.id);
     if (current.scope.state === 'active') return { state: 'active', nodeId: node.id, changed: false };
     // Check the separate authority before starting any irreversible drain.
@@ -79,7 +128,7 @@ export async function prepareArdentScope(input) {
       participantWork: await db.resourceParticipantWork.count({ where: { nodeId: node.id } }),
       schedulerDefinitions: await db.managedCronDefinition.count({ where: { nodeId: node.id } }),
     };
-    const review = { nodeId: node.id, nodeFqdn: node.hostname, createdAt: node.createdAt,
+    const review = { ...(ops && { linked: input.linked, issuedAt: input.issuedAt }), nodeId: node.id, nodeFqdn: node.hostname, createdAt: node.createdAt,
       freshInstallation: input.freshInstallation, initializerSHA256: input.initializerSHA256,
       owner: input.owner, counts, apiProcesses: await stableServiceProcesses(apiProcesses), gatewayProcesses: input.gatewayProcesses };
     assertFreshArdentReview(review);
@@ -109,6 +158,7 @@ export async function prepareArdentScope(input) {
       nodeId: node.id, nodeFqdn: node.hostname, epoch: evidence.epoch, barrierId: evidence.barrierId,
       decisionId: randomUUID(), approvalRef, reviewSha256: reviewSHA256,
       schedulerSnapshotSha256: evidence.schedulerSnapshotSha256, receiptSha256: evidence.receiptSha256, expiresAt: Date.now() + 60_000 };
+    if (ops) await linkedNode(base, db, input);
     const result = await scope.activateArdentScope(node.id, sign(assertion, scope.ardentScopeSigningPayload));
     await logAuditEvent({ action: 'resource.enrollment.ardent-scope.activate', actorId: actor.localUserId,
       targetType: 'node', targetId: node.id, details: { decisionId: assertion.decisionId, approvalRef, reviewSHA256,

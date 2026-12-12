@@ -157,6 +157,38 @@ hive_magnus_agent_credential_plan() { # INSPECT IDENTITY
   fi
 }
 
+hive_linked_ardent_review() {
+  local node=$1 server=$2 directory=$3 ops_directory=$4 mode request evidence review sha='' issued
+  [[ "$node" =~ ^[a-zA-Z0-9_-]{1,200}$ && "$server" =~ ^[a-z][a-z0-9-]{0,47}$ &&
+     "$directory" =~ ^/[a-zA-Z0-9_./-]+$ && -n "$HIVE_AGENT_TARGET" ]] ||
+    hive_die 'Supply NODE-ID SERVER-ID AGENT-DIRECTORY and --host for the enrolled Agent'
+  issued=$(date +%s)
+  for mode in inspect apply; do
+    request=$(jq -nc --arg node "$node" --arg server "$server" --arg config "$directory/config" \
+      --arg ops "$(jq -er .origin "$HIVE_CONFIG")" '{nodeId:$node,serverId:$server,opsOrigin:$ops,configurationDirectory:$config}')
+    evidence=$(HIVE_HOST_REMOTE_SUDO=true hive_magnus_agent_action "$HIVE_AGENT_HOST" magnus-agent-ardent-owner "$request" true) ||
+      hive_die 'The Agent owner could not be verified. No scope was granted.'
+    # Pick only evidence fields. An Agent cannot supply code, a Compose path or an approval.
+    request=$(jq -nec --argjson remote "$evidence" --argjson expected "$request" --arg mode "$mode" --arg sha "$sha" \
+      --argjson issued "$issued" --arg compose "$ops_directory/compose.json" --argjson gateway "$(jq '.components["magnus-gateway"]!=null' "$HIVE_CONFIG")" \
+      --arg script "$(base64 -w0 "$HIVE_ROOT/scripts/suite/ardent-enrollment.mjs")" '
+      $remote | select(.linked.nodeId==$expected.nodeId and .linked.serverId==$expected.serverId and .linked.opsOrigin==$expected.opsOrigin) |
+      {owner,initializerSHA256,linked,issuedAt:$issued,compose:$compose,gatewaySelected:$gateway,reviewScript:$script,mode:$mode,reviewSHA256:$sha}') ||
+      hive_die 'Agent evidence does not match this review'
+    review=$(HIVE_HOST_REMOTE_SUDO=true hive_magnus_agent_action "$HIVE_MAGNUS_HOST" magnus-agent-ardent-linked "$request" true) ||
+      hive_die 'Linked review failed. Inspect the node and any existing drain before retrying.'
+    jq . <<< "$review"
+    if [[ "$mode" == inspect ]]; then
+      [[ $(jq -r .state <<< "$review") != active ]] || return 0
+      sha=$(jq -er '.reviewSHA256 | select(test("^[0-9a-f]{64}$"))' <<< "$review") || hive_die 'Missing review digest'
+      hive_magnus_agent_confirm "${HIVE_CONFIRMED:-false}" 'Approve only managed Ardent actions for this empty node? Web terminals, general commands and cron stay disabled.' ||
+        hive_die 'Review declined. No scope was granted.'
+    else
+      jq -e '.state=="active"' <<< "$review" >/dev/null || hive_die 'Activation is not confirmed'
+    fi
+  done
+}
+
 hive_magnus_agent_prepare_ardent() {
   local request=$1 review
   [[ "$HIVE_AGENT_HOST" == "$HIVE_MAGNUS_HOST" && "$HIVE_AGENT_ON_CONSOLE" == true ]] || hive_die 'Fresh Ardent preparation is for the single-host installation; other nodes use Magnus independent enrollment review'
@@ -386,6 +418,11 @@ hive_magnus_agent() {
   origin=$(jq -r .origin "$HIVE_CONFIG"); console_name=${origin#https://}; console_name=${console_name%%:*}
   magnus_directory=$(jq -r --arg host "$(jq -r .components.magnus.host "$HIVE_CONFIG")" '.hosts[$host].directory' "$HIVE_CONFIG")
   hive_magnus_agent_target "$HIVE_AGENT_TARGET"
+  if [[ "$subcommand" == prepare-ardent ]] && jq -e '.kind=="ops"' "$HIVE_CONFIG" >/dev/null; then
+    [[ $# == 4 ]] || hive_die 'Use magnus-agent prepare-ardent NODE-ID SERVER-ID AGENT-DIRECTORY --host USER@HOST'
+    hive_linked_ardent_review "$2" "$3" "$4" "$magnus_directory"
+    return
+  fi
   preflight=$(hive_magnus_agent_action "$HIVE_AGENT_HOST" magnus-agent-preflight '{}') || hive_die "Host $HIVE_AGENT_HOST could not be checked; see above"
   if [[ "$HIVE_AGENT_ON_CONSOLE" == true ]]; then fqdn=$console_name; else fqdn=$(jq -r .tailnetName <<< "$preflight"); fi
 

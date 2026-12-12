@@ -77,21 +77,8 @@ function trustAgent(ops, agent, output) {
 // Use the installer’s own fresh-node inspection. Never approve an existing
 // workload or activate the broader full-node scheduler scope in this fixture.
 function prepareArdent(ops, agent, output, node) {
-  const file = name => join(output, 'controller/scripts/suite', name);
-  const host = ['env-file-host.sh', 'magnus-environment-host.sh', 'magnus-agent-host.sh']
-    .map(name => readFileSync(file(name), 'utf8')).join('\n');
-  const review = (mode, reviewSHA256) => {
-    const magnusAgent = { mode, reviewSHA256, hostFqdn: new URL(agent.origin).hostname, nodeKeysOnly: true,
-      configurationDirectory: join(agent.directory, 'config'), compose: join(ops.directory, 'compose.json'),
-      reviewScript: readFileSync(file('ardent-enrollment.mjs')).toString('base64') };
-    const input = JSON.stringify({ action: 'magnus-agent-ardent-review', magnusAgent }) + '\n';
-    return JSON.parse(checked('sudo', ['-n', 'bash', '-c', host], input));
-  };
-  const { state, reviewSHA256, evidence } = review('inspect');
-  requireResult(state === 'review' && evidence.nodeId === node && evidence.owner.username === 'hive-agent'
-    && evidence.owner.profileCount === 0 && Object.values(evidence.counts).every(n => n === 0)
-    && /^[a-f0-9]{64}$/.test(reviewSHA256), 'Expected a fresh empty Agent node');
-  requireResult(review('apply', reviewSHA256).state === 'active', 'Ardent scope was not activated');
+  const result = ops.hive('magnus-agent', 'prepare-ardent', node, agent.id, agent.directory, '--host', 'control', '--yes');
+  requireResult(/"state":\s*"active"/.test(result), 'Ardent scope was not activated');
   const uid = checked('id', ['-u', 'hive-agent']).trim();
   const ca = '/run/hive-split-agent-ca.crt';
   checked('sudo', ['-n', 'install', '-m644', agent.ca, ca]);

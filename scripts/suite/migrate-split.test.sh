@@ -271,7 +271,8 @@ printf 'fixture memory\n' > "$restored/data/hivemem/record"
 printf 'fixture identity\n' > "$restored/data/oathweave/record"
 printf 'fixture fleet\n' > "$restored/data/magnus/record"
 printf '# fixture setting\nFIXTURE_VALUE=archive\n' > "$restored/config/hivemem.env"
-printf 'HIVE_ROUTER_AUTH_MODE=iam-oidc\nHIVE_ROUTER_IAM_CLIENT_SECRET=synthetic-bridge-secret\n' >> "$restored/config/emberpath.env"
+printf 'HIVE_SKILLS_MAGNUS_EXECUTOR_JSON={}\nHIVE_SKILLS_DEPLOY_SCRIPT=/old-worker\nHIVE_SKILLS_DEPLOYMENT_WORKER_ENABLED=true\n' >> "$restored/config/hiveskills.env"
+printf 'EMBERPATH_PASSWORD_RELAY=true\nHIVE_ROUTER_AUTH_MODE=iam-oidc\nHIVE_ROUTER_IAM_CLIENT_SECRET=synthetic-bridge-secret\n' >> "$restored/config/emberpath.env"
 printf 'CHATTERMOST_ENV_FILE=/config/runtime.env\nCOOKIE_SECRET=synthetic-chat-cookie\n' >> "$restored/config/chattermost.env"
 printf 'COOKIE_SECRET=synthetic-runtime-cookie\n' > "$restored/config/chattermost/runtime.env"
 printf 'EMBERFOLD_API_TOKEN=synthetic-context-token\n' >> "$restored/config/emberfold.env"
@@ -584,6 +585,10 @@ source "$ROOT/scripts/suite/env-file-host.sh"
    $(hive_env_get "$linked_workspace/agents/config/hivemem.env" OATHWEAVE_AUDIENCE) == hivemem@fixture-agents &&
    $(hive_env_get "$linked_workspace/agents/config/hiveskills.env" HIVE_SKILLS_EXECUTOR_MODE) == pull &&
    $(hive_env_get "$linked_workspace/agents/config/hivemem.env" FIXTURE_VALUE) == archive ]]
+[[ $(hive_env_get "$linked_workspace/agents/config/emberpath.env" EMBERPATH_PASSWORD_RELAY) == false ]]
+for retired in HIVE_SKILLS_MAGNUS_EXECUTOR_JSON HIVE_SKILLS_DEPLOY_SCRIPT HIVE_SKILLS_DEPLOYMENT_WORKER_ENABLED; do
+  if hive_env_has "$linked_workspace/agents/config/hiveskills.env" "$retired"; then exit 1; fi
+done
 ! hive_env_has "$linked_workspace/agents/config/emberpath.env" HIVE_ROUTER_IAM_CLIENT_SECRET
 cmp "$linked_workspace/agents/config/hivemem/authority.pem" "$temporary/ops-fixture.pem"
 [[ $(stat -c '%u:%g' "$linked_config/emberfold/service.json" "$linked_config/chattermost/runtime.env") == "$config_owners" ]]

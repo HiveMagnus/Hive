@@ -123,7 +123,9 @@ else {} end)
     .components.hiveskills!=null and .components.oathweave!=null and
     .components.hiveskills.host==.components.oathweave.host
    then {skillsExecutorOathweave:true} else {} end)
-| if $action=="linked-native-fence" then
+| if $action=="magnus-agent-ardent-owner" then
+    {action,magnusAgent}
+  elif $action=="linked-native-fence" then
     {directory,host,installation,version,digest,kind,hasMagnus:(.placements.magnus!=null),hasConsole:(.console!=null),
      nativeBackupTool,nativeFence,nativeFenceImage}
   else . end

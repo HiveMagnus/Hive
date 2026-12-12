@@ -348,7 +348,8 @@ key through a one-time Magnus enrollment token (with a Magnus that has per-node 
 first accepted heartbeat, and the web terminal approval. magnus-agent enroll reviews the installer-owned
 single-host node and, with approval, enables commands, managed cron and selected restricted
 web terminals. It retains completed Ardent history and restores paused profile units.
-magnus-agent prepare-ardent remains available for deliberately limited Ardent-only nodes.
+On Ops use magnus-agent prepare-ardent NODE-ID SERVER-ID AGENT-DIRECTORY --host USER@HOST
+to review a fresh, empty linked node for Ardent only. See deployment/AGENT_SERVERS.md.
 A release that pins a signed reviewed-extension list (releases/X.Y.Z.reviewed-extensions.json)
 installs it with the agent; magnus-agent reviewed-extensions [--host TARGET] installs only the list
 on an agent that is current. The agent verifies its signature and keeps a higher list version.
@@ -1673,6 +1674,9 @@ hive_main() {
   if [[ -n "${HIVE_INSTALL_KIND:-}" ]]; then
     jq -e --arg kind "$HIVE_INSTALL_KIND" '.kind==$kind' "$HIVE_CONFIG" >/dev/null ||
       hive_die 'The configuration kind differs from --kind'
+  fi
+  if [[ "$command" == skills-executor || "$command" == skills-prepare ]] && jq -e '.kind=="ops" or .kind=="agents"' "$HIVE_CONFIG" >/dev/null; then
+    hive_die 'Hive 4 uses linked pull leases. Review the Agent link with hive.sh doctor and approve deployments in HiveSkills.'
   fi
   case "$command" in
     init|install|adopt|upgrade|rollback|restore)

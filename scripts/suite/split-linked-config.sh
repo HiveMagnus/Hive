@@ -6,7 +6,7 @@ hive_split_configure_agents() (
   set -Eeuo pipefail
   set +x +v
   umask 077
-  local verified=$1 workspace=$2 spec approved stage product file config ca origin audience auxiliary runtime='' relay_ca='' server
+  local verified=$1 workspace=$2 retired spec approved stage product file config ca origin audience auxiliary runtime='' relay_ca='' server
   local ingress='' ingress_env='' ingress_data ingress_owner
   python3 "$HIVE_ROOT/scripts/suite/split-archive.py" verify-preparation "$verified/plan.json" "$workspace" > "$verified/prepared.json"
   workspace=$(realpath -e -- "$workspace")
@@ -119,6 +119,7 @@ hive_split_configure_agents() (
       hive_split_agent_identity "$stage" "$approved" "$audience"
     fi
     if [[ "$product" == emberpath ]]; then
+      hive_split_env_setting "$stage" EMBERPATH_PASSWORD_RELAY false
       hive_split_env_setting "$stage" EMBERPATH_IAM_BRIDGE off
       hive_split_env_setting "$stage" HIVE_ROUTER_AUTH_MODE os
       hive_env_render_unset "$stage" HIVE_ROUTER_IAM_CLIENT_SECRET > "$stage.next"
@@ -127,6 +128,10 @@ hive_split_configure_agents() (
       hive_split_env_setting "$stage" PUBLIC_ADMIN_URL "$origin"
       hive_split_env_setting "$stage" EMBERPATH_STEP_UP_AUDIENCES "$(jq -er '.link.clientIds.browser' "$approved")"
     elif [[ "$product" == hiveskills ]]; then
+      for retired in HIVE_SKILLS_MAGNUS_EXECUTOR_JSON HIVE_SKILLS_DEPLOY_SCRIPT HIVE_SKILLS_DEPLOYMENT_WORKER_ENABLED; do
+        hive_env_render_unset "$stage" "$retired" > "$stage.next"
+        mv -T -- "$stage.next" "$stage"
+      done
       hive_split_env_setting "$stage" HIVE_SKILLS_EXECUTOR_MODE pull
       hive_split_env_setting "$stage" HIVE_SKILLS_PUBLIC_URL "$origin/api/hiveskills"
     elif [[ "$product" == chattermost ]]; then

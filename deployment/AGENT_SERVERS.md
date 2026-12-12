@@ -44,6 +44,22 @@ issue the token into a new owner-only file. Deliver it securely to the Agent hos
 ./hive.sh magnus-agent status --config installation.json
 ```
 
+### Approve managed Ardent actions
+
+After the first healthy heartbeat, run this from the Ops controller. Use the SSH operator
+of the Agent host and its installation directory. Verify the SSH host key before connecting.
+The operator needs sudo on the Agent host to inspect the installation and native account.
+Use `--ssh-config FILE` and `--sudo-password-file FILE` for the Agent host if needed.
+
+```sh
+./hive.sh magnus-agent prepare-ardent NODE-ID SERVER-ID /opt/agents --host deploy@agent.example.com --config installation.json
+```
+
+Check the server origin, node ID, account and empty history before confirming. Ops checks
+the directory and both keys, then repeats the host inspection after approval. Restart the
+review if it expires after two minutes. Existing work or unexpected owner privileges require
+independent review. This grant leaves general commands, cron and web terminals disabled.
+
 `hive.sh link sync` retries delivery of queued inventory and observations. To leave the tenant,
 run `hive.sh leave --config installation.json` and confirm the prompt. Ops ends the link, and
 the host retains its local product data.
