@@ -21,6 +21,12 @@ HIVE_ARDENT_MODEL=${TEST_MODEL-$model_default}
 HIVE_ARDENT_INTERACTIVE=${TEST_INTERACTIVE:-true}
 HIVE_ARDENT_RETRY_INSTALL=${TEST_RETRY_INSTALL:-false}
 hive_die() { printf '%s\n' "$*" >&2; exit 1; }
+hive_magnus_agent_action() {
+  [[ "$2" == magnus-agent-bound-nodes ]] || exit 2
+  printf 'directory\n' >> "$TEST_CASE/directory.calls"
+  [[ -n ${TEST_NODES:-} ]] || return 1
+  printf '%s\n' "$TEST_NODES"
+}
 hive_magnus_agent_target() { HIVE_MAGNUS_HOST=control; }
 hive_magnus_agent_node_record() { printf '{"id":"fixture-node","status":"ONLINE"}\n'; }
 hive_magnus_agent_confirm() {
@@ -547,3 +553,18 @@ grep -qF -- '-- https://models.example.com/v1/models' "$TEST_CURL_LOG" || fail '
 [[ -z $(advertised '{"data":[{"id":"x"}]}' 'https://user:secret@models.example.com/v1') ]] || fail 'A URL with credentials was read'
 [[ ! -s "$TEST_CURL_LOG" ]] || fail 'A URL with credentials reached curl'
 printf 'Passed: Ardent setup offers the endpoint'"'"'s only advertised model as the default and ignores lists it cannot use.\n'
+
+fixture split-agent
+jq '.kind="agents" | del(.components.magnus,.components.oathweave)' "$case_directory/installation.json" > "$temporary/agent"
+mv "$temporary/agent" "$case_directory/installation.json"
+refused 'Hive:Magnus Ops.*New Agent.*this Agent server' TEST_PROFILE=INVALID -- setup
+[[ ! -e "$case_directory/directory.calls" ]] || fail 'Agent contacted Ops'
+no_calls
+
+fixture split-ops
+jq '.kind="ops" | del(.components.hivemem)' "$case_directory/installation.json" > "$temporary/ops"
+mv "$temporary/ops" "$case_directory/installation.json"
+refused 'New Agent' -- setup
+refused 'No bound nodes' TEST_NODES='[]' -- setup
+refused 'Agent server west.*Worker.*node-one' 'TEST_NODES=[{"id":"node-one","name":"Worker","server":"west"}]' -- setup
+no_calls

@@ -127,9 +127,32 @@ hive_ardent_check() {
   [[ -z "${HIVE_ARDENT_STATE:-}" ]] || hive_ardent_phase complete
 }
 
+hive_ardent_split_setup() {
+  local kind=$1 host request nodes
+  if [[ "$kind" == agents ]]; then
+    hive_die "Create the profile in Hive:Magnus Ops under Magnus → New Agent. Choose this Agent server’s node."
+  fi
+  printf '%s\n' 'Create the profile in Hive:Magnus Ops under Magnus → New Agent. Choose a node bound to an Agent server.' >&2
+  host=$(jq -er '.components.magnus.host' "$HIVE_CONFIG") || exit 1
+  request=$(jq -nc --arg compose "$(jq -er --arg host "$host" '.hosts[$host].directory' "$HIVE_CONFIG")/compose.json" '{compose:$compose}')
+  if nodes=$(hive_magnus_agent_action "$host" magnus-agent-bound-nodes "$request" 2>/dev/null); then
+    jq -r 'if length==0 then "No bound nodes yet. Enroll the Magnus host agent on an Agent server first."
+      else .[] | "Agent server \(.server) — node \(.name|@json) (\(.id))" end' <<< "$nodes" >&2
+  else
+    printf '%s\n' 'The node directory is unavailable. Check Nodes in Magnus.' >&2
+  fi
+  exit 1
+}
+
 hive_ardent() (
   umask 077
   local subcommand=${1:-setup} requested_operation=${2:-} record inventory existing original parent lock phase plan operation result installation dependencies code
+  if [[ "$subcommand" == setup ]]; then
+    case $(jq -r '.kind // "suite"' "$HIVE_CONFIG") in
+      agents) hive_ardent_split_setup agents;;
+      ops) hive_ardent_split_setup ops;;
+    esac
+  fi
   case "$subcommand" in setup|status|check|resume) ;; *) hive_die 'Use: ardent setup|status|check|resume OPERATION_ID [--profile NAME] [--model-url URL --model MODEL] [--retry-install]';; esac
   [[ "$subcommand" == setup || ( -z "$HIVE_ARDENT_MODEL_URL" && -z "$HIVE_ARDENT_MODEL" ) ]] || hive_die 'Model settings apply only to ardent setup'
   [[ "$subcommand" == setup || "${HIVE_ARDENT_RETRY_INSTALL:-false}" != true ]] || hive_die '--retry-install applies only to ardent setup'
