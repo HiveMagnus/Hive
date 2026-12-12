@@ -91,6 +91,11 @@ jobs:
       - name: Build
         run: npm run build
 
+      - name: Require both archive collation orders for split recovery
+        run: |
+          if ! locale -a | grep -iEx "en_US[.](utf8|utf-8)"; then sudo locale-gen en_US.UTF-8; fi
+          locale -a | grep -iEx "en_US[.](utf8|utf-8)"
+
       - name: Repository, release document, Registry and suite controller tests
         run: npm run test
 

@@ -73,7 +73,7 @@ SQLite integrity, immutable blob bytes, store write order, Redis expiry and reta
 The recovery job and the developer rehearsals run in a disposable root host, built from
 `scripts/ci-image/sudo-host.Dockerfile` (`scripts/suite/sudo-host.sh`). The
 [CI images workflow](../.github/workflows/ci-images.yml) builds it once per recipe (the Dockerfile
-and `scripts/ci-apt-install.sh`) and publishes it as `ghcr.io/cheftaco/hive-ci-sudo-host`.
+and `scripts/ci-apt-install.sh`) and publishes it as `ghcr.io/hivemagnus/hive-ci-sudo-host`.
 `scripts/ci-image/sudo-host.json` pins it by digest for that recipe, so routine runs pull it and
 run no apt at all. Pull requests that change the recipe build and smoke-test it without
 publishing. After such a change merges, the workflow publishes the image and prints the pin

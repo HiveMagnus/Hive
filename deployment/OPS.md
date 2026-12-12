@@ -36,12 +36,22 @@ the account a role on that server.
 
 ### Reconcile the directory
 
-If a link operation succeeded in Oathweave while the Registry was unavailable, reconcile it
-from the Ops controller using a private file containing the recent operator token.
+After approving a link in the Ops console, run this command on the Ops controller.
+The browser updates Oathweave. Only the controller writes the corresponding Registry
+record. Also reconcile after a browser suspension, resumption or revocation, or if
+Registry was unavailable during a command-line change.
+
+Use a recent Ops operator access token in a file readable only by its owner. The
+one-time Agent join token cannot perform this operation.
 
 ```sh
 ./hive.sh agent-servers reconcile --config installation.json --operator-token-file /run/hive/operator-token
 ```
+
+Check the reconciled count. The installed timer on each active Agent server
+retries queued inventory. To check immediately, run `./hive.sh link sync --config
+installation.json` on that server with its own configuration. A synchronized
+result confirms delivery.
 
 See [Agent servers](AGENT_SERVERS.md) for the join and native node setup.
 

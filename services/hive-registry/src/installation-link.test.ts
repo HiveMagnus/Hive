@@ -9,7 +9,7 @@ import {
   createLinkJoinToken, linkCertificateSha256, linkRequestBodySha256, verifyLinkProof, readLinkRequestHeaders, verifyLinkJoinRequest, verifyLinkRequest,
   type LinkJoinRequest,
 } from '@hivemagnus/hive-common/link';
-import { joinAgentServer, readAgentLinkStatus, rotateAgentLink } from './installation-link.js';
+import { joinAgentServer, readAgentLinkStatus, linkHttpFailure, linkTransportMessage, rotateAgentLink } from './installation-link.js';
 
 test('an Agent join pins Ops TLS, preserves its private credentials on retry, and authenticates link reads', async () => {
   const work = mkdtempSync(join(tmpdir(), 'hive-agent-link-'));
@@ -96,7 +96,9 @@ test('an Agent join pins Ops TLS, preserves its private credentials on retry, an
     origin = `https://localhost:${address.port}`;
     const settings = { serverId: 'fixture-agent', opsOrigin: origin, origin: 'https://agents.example.com', ca, opsCa: ca, products: ['hivemem'] as ['hivemem'] };
     const bad = createLinkJoinToken({ origin, caSha256: '0'.repeat(64) });
-    await assert.rejects(joinAgentServer(state, settings, bad), /does not match/);
+    await assert.rejects(joinAgentServer(state, settings, bad), /Expected CA SHA-256 0{64}/);
+    assert.match(linkTransportMessage({ code: 'DEPTH_ZERO_SELF_SIGNED_CERT' }, ca), new RegExp(linkCertificateSha256(ca)));
+    await assert.rejects(joinAgentServer(state, { ...settings, opsOrigin: 'https://other.example.com' }, bad), /Confirm the tenant/);
     assert.equal(existsSync(state), false);
 
     const good = createLinkJoinToken({ origin, caSha256: linkCertificateSha256(ca) });
@@ -137,4 +139,23 @@ test('an Agent join pins Ops TLS, preserves its private credentials on retry, an
     await new Promise<void>((resolve) => { server.close(() => resolve()); });
     rmSync(work, { recursive: true, force: true });
   }
+});
+
+test('link failures name the next step without including the transport diagnostic', () => {
+  for (const [code, pattern] of [
+    ['ENOTFOUND', /DNS/], ['EAI_AGAIN', /DNS/], ['ECONNREFUSED', /listener/],
+    ['ETIMEDOUT', /timed out/], ['ABORT_ERR', /timed out/], ['CERT_HAS_EXPIRED', /renew/],
+    ['ERR_TLS_CERT_ALTNAME_INVALID', /origin/], ['UNABLE_TO_VERIFY_LEAF_SIGNATURE', /public CA/],
+    ['unknown', /link files/],
+  ] as const) {
+    const message = linkTransportMessage(Object.assign(new Error('private-fixture'), { code }));
+    assert.match(message, pattern);
+    assert.doesNotMatch(message, /private-fixture/);
+  }
+  for (const [status, pattern] of [
+    [202, /pending/], [400, /product selection/], [401, /suspended.*revocation/],
+    [403, /tenant/], [404, /agent-servers list.*agent-servers reconcile/], [409, /unique ID/],
+    [413, /too large/], [429, /Wait/], [503, /doctor/],
+  ] as const) assert.match(linkHttpFailure(status).message, pattern);
+  assert.match(linkHttpFailure(401, true).message, /expired or already used.*agent-servers token/);
 });

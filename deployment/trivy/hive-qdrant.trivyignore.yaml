@@ -1,4 +1,4 @@
-# Scoped to ghcr.io/cheftaco/hive-qdrant only. Both packages appear in /qdrant/qdrant.spdx.json,
+# Scoped to ghcr.io/hivemagnus/hive-qdrant only. Both packages appear in /qdrant/qdrant.spdx.json,
 # the upstream SBOM of the whole Cargo workspace, but neither crate is linked into the shipped
 # /qdrant/qdrant binary: of the 218 crate source paths embedded in the 1.18.3 binary, none is
 # pyo3 or quinn-proto. The SBOM is kept unmodified. See deployment/README.md.
