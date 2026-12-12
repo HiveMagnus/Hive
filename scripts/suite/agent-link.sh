@@ -3,10 +3,13 @@
 hive_agent_upgrade_preflight() {
   local status description
   status=$(hive_agent_link read) ||
-    hive_die 'Agent upgrade requires a live approved link to Ops'
+    hive_die 'Could not read Ops link status. Check connectivity and run hive.sh link status.'
+  if jq -e '.status=="pending"' <<< "$status" >/dev/null; then
+    hive_die 'Approval is pending. Compare the fingerprint in Ops and approve this Agent server.'
+  fi
   jq -e --slurpfile config "$HIVE_CONFIG" '
     .status=="active" and .serverId==($config[0].ops.agentServerId // $config[0].installation)
-  ' <<< "$status" >/dev/null || hive_die 'Agent upgrade requires a live approved link to Ops'
+  ' <<< "$status" >/dev/null || hive_die 'The active link does not match this Agent server. Check the tenant and run hive.sh agent-servers list on Ops.'
   description=$(hive_agent_link describe) ||
     hive_die 'Could not verify the approved Agent connection'
   jq -e --slurpfile config "$HIVE_CONFIG" '

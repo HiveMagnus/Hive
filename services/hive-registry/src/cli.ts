@@ -33,7 +33,7 @@ switch (command) {
       console.error('Usage: agent-link join|leave|read|sync|describe|flush STATE_DIRECTORY');
       process.exit(2);
     }
-    const { InstallationLinkError, flushAgentRegistry, joinAgentServer, leaveAgentServer, readAgentBootstrapLink, readAgentLinkStatus, syncAgentRegistry } = await import('./installation-link.js');
+    const { InstallationLinkError, linkTransportMessage, flushAgentRegistry, joinAgentServer, leaveAgentServer, readAgentBootstrapLink, readAgentLinkStatus, syncAgentRegistry } = await import('./installation-link.js');
     try {
       if (action === 'join') {
         const input = JSON.parse(await stdin(128 * 1024)) as Parameters<typeof joinAgentServer>[1] & { joinToken: string };
@@ -45,7 +45,7 @@ switch (command) {
       else if (action === 'flush') console.log(JSON.stringify(await flushAgentRegistry(directory)));
       else console.log(JSON.stringify(await readAgentLinkStatus(directory)));
     } catch (error) {
-      console.error(error instanceof InstallationLinkError ? error.message : 'Agent server link request could not be completed');
+      console.error(error instanceof InstallationLinkError ? error.message : linkTransportMessage(error));
       process.exit(1);
     }
     break;

@@ -6,6 +6,8 @@ All notable changes to this project are documented in this file. The format is b
 
 ## [Unreleased]
 
+- Explain Agent join, network, certificate and link protocol failures with recovery steps.
+
 - Build and test private signed Ops and Agent candidates from main. See [the lab workflow](docs/CANDIDATES.md).
 
 ## [4.0.9] - 2026-12-12
