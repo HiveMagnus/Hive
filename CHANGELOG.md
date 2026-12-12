@@ -6,6 +6,11 @@ All notable changes to this project are documented in this file. The format is b
 
 ## [Unreleased]
 
+- Document that an Ops server's Cindertrace does not yet collect Agent server audit exports: the
+  linked-audit settings go to `config/cindertrace.env`, which the managed collector does not read.
+- Correct the suite audit collection guide: no release turns it on yet, because
+  `hive_audit_collection_releases` names no product version.
+
 ## [4.0.7] - 2026-12-11
 
 - Upgrade previously linked Agent installations in place after verifying the approved Ops link.
