@@ -1,7 +1,7 @@
 # Shared glibc runtime: patched distribution packages and no npm build tooling.
 # Keep apk metadata for independent inventory and vulnerability scanning.
 FROM node:26.15.0-bookworm-slim@sha256:4a5807762790d6e489c993634938788d597859e636be4c5219f4f3690119ba2f AS node
-FROM cgr.dev/chainguard/wolfi-base@sha256:cc7d4006ee760d035bbfb8475cabbed324d2ee400bfce8972742a318608d31fd
+FROM cgr.dev/chainguard/wolfi-base@sha256:bfabb3bc945076de490603cd5bd0592c5cc1ae32b5f98450816754a08bd0ab3b
 # The distribution package can lag a Node security release. Copy only the official
 # binary, retaining the hardened glibc userspace and no package-manager tooling.
 # OpenSSL 4.0.4-r0 fixes CVE-2026-107494 and CVE-2026-124709; the explicit versions fail the build if it is missing.

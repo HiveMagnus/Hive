@@ -12,7 +12,7 @@ COPY caddy/go.mod caddy/go.sum caddy/main.go ./
 RUN go mod download && go mod verify
 RUN GOOS=$TARGETOS GOARCH=$TARGETARCH go build -ldflags='-s -w' -o /out/caddy .
 
-FROM cgr.dev/chainguard/wolfi-base@sha256:cc7d4006ee760d035bbfb8475cabbed324d2ee400bfce8972742a318608d31fd
+FROM cgr.dev/chainguard/wolfi-base@sha256:bfabb3bc945076de490603cd5bd0592c5cc1ae32b5f98450816754a08bd0ab3b
 # Caddy uses Go's TLS implementation. wget serves the loopback HTTP healthcheck.
 RUN apk upgrade --no-cache && apk add --no-cache ca-certificates wget \
   && mkdir -p /data /config /srv && chown 1000:1000 /data /config
