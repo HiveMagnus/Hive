@@ -1,334 +1,125 @@
-# Install Hive
+# Install Hive 4
 
-For Hive 4, start with the [Ops installation](OPS.md), then follow the
-[Agent server installation](AGENT_SERVERS.md) to join it. Give each installation its own
-HTTPS origin. Existing Suite 3 installations start with the [split migration](SPLIT_MIGRATION.md).
+Install one **Ops server** for identity and fleet management. Join an **Agent
+server** for model routing, memory and skills. Repeat the Agent steps for each
+additional host.
 
-```bash
-./hive.sh install --kind ops --release 4.0.9
-./hive.sh install --kind agents --release 4.0.9
-```
-
-The launcher selects the signed release for each kind. The procedures below also cover
-the one-host Suite 3 installation used by the migration bridge. They use the example
-console name `hive.example.com` and directory `/opt/hive`.
+Already on Suite 3? Use the [Suite 3 guide](QUICKSTART_SUITE3.md) and
+[upgrade paths](../UPGRADING.md) to reach 3.25.9 before the
+[split migration](SPLIT_MIGRATION.md).
 
 ## What you need
 
-- **A host** running Ubuntu 22.04 or 24.04, or Debian 12 or 13, on amd64 or arm64, with at least
-  2 CPUs, 4 GB of memory and 20 GB of free disk. The `full` profile uses about 1 GB of memory
-  when idle and about 6 GB of container images. On another Linux distribution, install Docker
-  Engine with the Compose plugin and the tools that `./scripts/install-prerequisites.sh --check`
-  lists yourself.
-- **An account with sudo** that will own and run the installation. Use the account with UID 1000
-  (on Ubuntu and Debian, the first account created on the machine): the suite's services run as
-  UID/GID 1000. With any other account, run the setup with `sudo`.
-- **A DNS name for the console**, and a certificate for it (step 3). The browser reaches the
-  console at `https://NAME`.
-- **No model runtime.** Inference stays external. You can connect an OpenAI-compatible,
-  Ollama or llama.cpp endpoint during setup or later; Hive downloads no model.
+- Two Linux machines for host isolation. Use Ubuntu 22.04 or 24.04 or Debian 12
+  or 13 on amd64 or arm64, with Git and a sudo-capable installer account.
+  Use UID and GID 1000 for the service owner.
+- A stable HTTPS name for each console, its certificate and private key, and
+  the public CA certificate that validates it. Keep private keys on their hosts.
+- Trusted source ranges for operators, browser users, servers and nodes.
+  Check [browser access](FIREWALL.md#browser-access-on-a-new-installation) in both directions.
+- A protected channel for one-time tokens. Keep each server’s saved configuration
+  and credentials private. Provide an external model endpoint for your agents.
 
 ## 1. Get the launcher
 
-For guided setup on this host, run the website installer in an interactive terminal:
+On each host, use an interactive terminal as the installer account.
 
 ```bash
-curl -fsSL https://hivemagnus.com/install.sh | bash
-```
-
-It fetches and verifies the latest signed release, then starts the guided setup below.
-Use a checkout if you want the launcher and preparation scripts on disk:
-
-```bash
-sudo apt-get update && sudo apt-get install -y git    # only if git is missing
 git clone https://github.com/HiveMagnus/Hive.git hive
 cd hive
 ```
 
-Run the preparation commands from this checkout. `--release latest` resolves the published
-release once and runs its matching tagged controller; an exact `--release 4.0.9` selects that
-version instead. The launcher prints the version and retained checkout path, under
-`${XDG_DATA_HOME:-$HOME/.local/share}/hive/releases/`. The signed release still pins the exact
-controller source. After setup, switch to the retained release checkout printed by the launcher
-for later commands and certificate renewal timers. Keep that directory.
+Review the [publisher fingerprint](../README.md#security). Keep the verified
+release checkout the launcher prints for subsequent commands and recovery.
 
 ## Guided local setup
 
-The website installer opens guided setup. From a checkout, run `./hive.sh --release latest` to
-open the same setup. Choose the local installation and setup detects the host architecture. It offers
-to prepare Docker and the required tools, using sudo after showing its changes and asking for
-consent. A new Docker group membership takes effect in a child shell. Setup then offers to create
-the installation directory.
-
-For the Suite 3 full local stack, choose the `full` profile. Setup offers Ardent Project Studio,
-Embermend and the web terminal separately. Keep the suggested Magnus agent port `4000`
-when you want the local host to run Ardent.
-
-Setup runs these preparation steps with sudo only from the controller of a signed release: a
-checkout whose controller files a signed manifest pins, such as a release tag. From a checkout
-that has changed since the newest release, the launcher first verifies the release you selected
-and continues setup in its signed controller. For that it needs `curl`, `git`, `jq` and `openssl`
-on the machine; when one is missing, setup stops and names the packages to install.
-
-If Tailscale is already logged in with HTTPS certificates enabled, setup suggests this host's
-HTTPS name and can obtain and use its certificate. For Ops and Agent servers, use the
-[tailnet bind and UI source range](FIREWALL.md#browser-access-on-a-new-installation).
-Through Hive 4.0.8 enter the numeric IPv4 address from `tailscale ip -4` and the intended
-operator CIDRs explicitly. Loopback is for access through a tunnel or local reverse proxy.
-On other networks, supply your own DNS name and certificate.
-For a guided Tailscale setup, the installer suggests a verified public root certificate
-for Agent link trust. Give the public Ops root certificate to the operator who joins each Agent.
-Selecting the optional local web terminal offers to prepare and use its dedicated
-account and key. After installation, setup offers the certificate renewal timer
-and, when its listener was selected, the Magnus host agent. Full-node review then enables
-commands, managed cron and a selected web terminal gateway, while retaining the option to decline
-enrollment or deliberately choose the separate Ardent-only path.
-
-Guided setup records completed certificate renewal and host-agent installation in the setup
-checklist. Creating your personal administrator account remains a separate step. Full-node
-review leaves the installer's verified daily backup-pruning job under the installation operator;
-Magnus does not take control of that job. Other user cron jobs still need independent review.
-
-When enrolling Magnus nodes on Ops, supply a separate API listener port, such as `4000`,
-and the intended node sources. Leave the port blank if no nodes need access.
-When setup added you to the
-`docker` group, log out and back in (or run `newgrp docker`) before further commands in the shell
-you started from; it offers the `hive` command in `~/.local/bin`, which runs the installed
-release's controller from any directory (see [the hive command](README.md#the-hive-command)); and
-it points to the optional [Lucent](FULL.md#lucent-optional) extension.
-
-Every offer can be declined. Existing configuration files and non-interactive commands retain
-explicit prerequisite and certificate management. The following steps describe that manual path
-and remote-host preparation.
+Run the command for the host you are preparing in [step 4](#4-run-the-setup).
+The following two steps describe what to have ready when the installer asks.
 
 ## 2. Install the prerequisites
 
-```bash
-sudo ./scripts/install-prerequisites.sh --directory /opt/hive
-```
-
-The script shows what it will change and asks before it changes anything. It:
-
-- adds Docker's own apt repository, after checking its signing key fingerprint, and installs
-  Docker Engine with the Compose plugin (`docker-ce`, `docker-ce-cli`, `containerd.io`,
-  `docker-compose-plugin`), then enables the service;
-- installs the tools `hive.sh` and its host scripts use: `jq`, OpenSSL, curl, git, `ss`
-  (iproute2), `flock` (util-linux), coreutils and the rest;
-- adds you to the `docker` group, so `hive.sh` can run without sudo. Members of that group
-  control Docker, which is equivalent to root on the host;
-- creates the empty installation directory `/opt/hive`, owned by you.
-
-**Log out and back in** so your shell picks up the `docker` group (guided setup does this for you
-in a child shell), then confirm:
-
-```bash
-./scripts/install-prerequisites.sh --check     # prints "Ready" when everything is in place
-```
-
-`--dry-run` only shows the plan, and `--yes` applies it without asking. The script refuses an
-unsupported distribution or architecture, and Docker installed as a snap: the snap can only reach
-files under `/home`. If the distribution's `docker.io` package is installed and has the Compose
-plugin, it is kept; otherwise `--replace-conflicting` replaces it with Docker's packages.
-Rootless Docker is not supported, because the services need host files owned by UID 1000.
+Review the prerequisites offered by setup. When it adds Docker group membership,
+log out and back in before using Docker in your original terminal. To check an
+already prepared machine, run `./scripts/install-prerequisites.sh --check`.
 
 ## 3. Get a console certificate
 
-The console needs a certificate and an unencrypted private key, as files on the host, for the
-exact name in the console origin. Choose one:
-
-**Tailscale.** On a host in a tailnet with MagicDNS and HTTPS Certificates turned on (DNS page
-of the Tailscale admin console):
-
-```bash
-sudo ./scripts/console-certificate.sh tailscale
-```
-
-It runs `tailscale cert` for the host's MagicDNS name and writes `/etc/hive/tls/console.crt`
-(mode 0644) and `/etc/hive/tls/console.key` (mode 0600), both owned by you, then prints the
-origin to use: `https://` and the MagicDNS name. Certificates from public authorities, including
-these, are published in Certificate Transparency logs, so the name becomes public.
-
-**Your own certificate.** Copy the certificate chain (PEM, leaf first) and its key anywhere
-outside the installation directory, make yourself the owner and the key owner-only, and check
-them the way the installer will:
-
-```bash
-sudo install -d -m 0750 -o "$USER" -g "$USER" /etc/hive/tls
-sudo install -m 0644 -o "$USER" -g "$USER" fullchain.pem /etc/hive/tls/console.crt
-sudo install -m 0600 -o "$USER" -g "$USER" privkey.pem /etc/hive/tls/console.key
-./scripts/console-certificate.sh check --cert /etc/hive/tls/console.crt \
-  --key /etc/hive/tls/console.key --name hive.example.com
-```
-
-**ACME (for example Let's Encrypt).** Hive does not run an ACME client: the ingress has ACME
-turned off. Use one such as certbot or acme.sh, with a DNS-01 challenge or an HTTP-01 challenge
-on port 80 (the suite does not use port 80), and have its deploy hook copy the files into place
-as above. Step 9 installs a renewed certificate.
+For an eligible Tailscale login, guided setup can request the certificate.
+Otherwise supply the certificate chain and protected private key. Share only
+the public Ops CA with the operator who joins the Agent server. Pick the Ops
+address before registering passkeys.
 
 ## 4. Run the setup
 
-```bash
-./hive.sh --release latest
-```
-
-`latest` excludes draft and prerelease releases and requires GitHub access; if lookup fails,
-setup stops. It never silently uses a cached older release. To choose a version, replace
-`latest` with that exact version. `hive.sh` checks the release signature first, then asks these
-questions. Press Enter to accept the default shown in brackets.
-
-| Question | Answer |
-|---|---|
-| Installation name | `hive`: lowercase letters, digits and hyphens |
-| Installation directory on the selected host | the default, `/opt/hive`. A local directory you cannot create is asked for again, with the command that creates it |
-| Host SSH target | `local` |
-| Host architecture | the default |
-| Console HTTPS origin | `https://hive.example.com`, the name on the certificate. Add `:PORT` if the listener port is not 443 |
-| Product profile | `full` for every product, or `core` (see the [README](../README.md)) |
-| HTTPS bind address | The default `127.0.0.1` accepts connections from this host only; guided setup defaults to `tailscale` when the console name is this host's Tailscale name. Use `0.0.0.0` to serve every network the host is on, or one of the host's addresses. `0.0.0.0` also works when a Tailscale address appears only after Docker starts at boot |
-| HTTPS listener port | The port from the console origin, or `443` by default |
-| Configuration mode | `fresh` |
-| Initial operator username | `admin` |
-| Initial operator email | your address, for identity recovery |
-| Existing console certificate file | `/etc/hive/tls/console.crt` |
-| Protected console private key file | `/etc/hive/tls/console.key` |
-| Deploy the Magnus web terminal gateway | `no`. For `yes`, first create the restricted account and key in [preparing nodes](FULL.md#preparing-nodes-and-the-gateway-key) |
-| Port for Magnus host agents | blank for none (guided setup suggests `4000`; answer `none` there). Give a port, such as `4000`, to let hosts, this one included, join the Magnus fleet and run Ardent agents: a running Magnus cannot get one later. See [Magnus host agents](FULL.md#magnus-host-agents) |
-| Existing external inference HTTPS endpoint | blank to skip; see [external inference](INFERENCE.md). A model server without HTTPS, such as llama.cpp on a private network, can still serve Ardent agents: give its URL to Ardent setup or New Agent instead |
-| Native agent runtime | Release 3.25.9 skips this question because it pins no native runtime artifacts; the guided local setup offers a Magnus host agent after installation, as in [Magnus host agents](FULL.md#magnus-host-agents) |
-| Prune old backups and rehearsals daily | the default, `yes`: from 3.9.4, a line in your crontab removes old backup and rehearsal pairs every day at 03:40, local time, keeping the newest 5 restorable pairs, everything from the last 14 days and anything a recovery needs. Give another time such as `04:15`, or `no`. Asked only for a single-host installation; see [daily pruning](BACKUPS.md#daily-pruning) |
-| Write protected installation configuration to | the default, `~/.config/hive/hive/installation.json` |
-
-`hive.sh` then prints the plan: every product, image digest and host path. Guided setup prints
-a short summary instead (console, host, products and versions, agent port, web terminal,
-inference) and saves the exact plan beside the configuration as `plan-X.Y.Z.json`. Answer `y` to
-apply it. The first install pulls the images and takes a few minutes; later commands take seconds.
-
-If it stops after writing the configuration file, fix the cause and run `./hive.sh --release
-X.Y.Z` again from the retained checkout, replacing `X.Y.Z` with the exact version it reported.
-After the installation name,
-it offers to continue with the saved file instead of asking everything again. Use that exact version for retries and for planning then applying,
-so a new release cannot change the plan between commands. Unattended, for example with an existing Hive 4 configuration:
+On the [Ops server](OPS.md), choose a tenant ID and record the installation name,
+console origin and Magnus listener port. Configure the listener during initial
+setup if you plan to enroll nodes.
 
 ```bash
-./hive.sh install --config ~/.config/hive/hive/installation.json --release 4.0.9
+./hive.sh install --kind ops --release 4.0.9
 ```
 
-After setup, change to the retained release checkout path printed by the launcher before
-following steps 5–10. Keep that directory: certificate renewal timers refer to it.
+Sign in to Ops as described in [step 6](#6-sign-in). Open **Agent servers** and
+create a one-time join token. Transfer it privately to the Agent operator.
+
+On the [Agent host](AGENT_SERVERS.md), use the same tenant ID and a new
+installation name. Choose core for Emberpath, HiveMem and HiveSkills. Full
+also includes ChatterMost and Emberfold.
+
+```bash
+./hive.sh install --kind agents --release 4.0.9
+```
+
+Supply the Ops origin, installation name and public CA when prompted. Enter
+the token at the protected prompt. Compare the fingerprint from the Agent
+terminal with the pending request on Ops before approving it. Continue the
+Agent installation. In **Access** assign the intended users a role on this server.
 
 ## 5. Check the installation
 
+On each host substitute its own installation ID for `ID`.
+
 ```bash
-./hive.sh status --config ~/.config/hive/hive/installation.json    # every container, as JSON
-./hive.sh doctor --config ~/.config/hive/hive/installation.json    # host preflight and registry
+./hive.sh status --config ~/.config/hive/ID/installation.json --release 4.0.9
+./hive.sh doctor --config ~/.config/hive/ID/installation.json --release 4.0.9
 ```
 
-`status` lists each container with its state and health, and `doctor` reports
-`Hive Registry: in sync with this installation`. With Magnus, `doctor` then lists the
-[agent dependencies](FULL.md#agent-dependencies) Magnus resolved. After its JSON, `status` lists the
-[setup checklist](FULL.md#setup-checklist) items still pending, such as the certificate renewal
-below; `install` and `upgrade` end with the same list, and HiveXUI shows it to administrators.
-`./hive.sh setup done ID` or `./hive.sh setup skip ID` settles one by hand.
-
-`--config` is optional for every command except `install`, `init` and `plan`, which set up or
-preview an installation. When `~/.config/hive` holds
-a single installation, the controller uses it and says so (`Hive: using ...`). With several
-installations it asks which one in a terminal, and refuses unattended. `HIVE_INSTALLATION=FILE`,
-or the installation's name, chooses one without passing `--config` each time.
+On the Agent host also run `./hive.sh link status --config ~/.config/hive/ID/installation.json`
+and verify the approved server ID and active status.
 
 ## 6. Sign in
 
-The initial operator's password is generated once, into a file only you can read:
-
-```bash
-cat /opt/hive/config/initial-credentials.env    # SEED_ADMIN_USERNAME and SEED_ADMIN_PASSWORD
-```
-
-Open `https://hive.example.com/` and sign in with that username and password. The UI shows
-a section for each installed product. Add a second factor, a passkey or an authenticator app,
-under **Oathweave > Account security**. Keep the file owner-only and leave it where it is: never
-edit or remove files under `/opt/hive/config`, because the installer checks their digests when a
-command is repeated.
-
-Create your own administrator account, then complete the product access step below before using
-it for the installation. Keep the initial operator for recovery. The guided command records the
-completed administrator steps in the setup checklist.
+Use the initial credentials in the Ops installation’s
+`config/initial-credentials.env` on the Ops console. On the Agent console
+choose **Continue to Ops sign-in**. Check the Ops address before entering
+credentials and verify you return to the intended Agent server.
 
 ### Administrator product access
 
-From suite 3.11.0, create your account in **Oathweave > Users** and select **IAM Administrator**
-as its initial role. Then run:
-
-```bash
-./hive.sh admin-access setup --release latest
-```
-
-Choose the account from the list and review the products it will administer. Hive asks for sudo
-when needed, adds the Suite Administrator role, creates separate product accounts and installs
-their identity grants. It preserves the initial operator, existing accounts and service identities,
-then reconnects only the affected services. Sign out of HiveXUI and sign in with your own account.
-The setup checklist records both administrator identity setup and product access as done.
-
-For a named account, use `./hive.sh admin-access setup alice --release latest`.
-`admin-access list` lists active administrators; `admin-access status alice` reads the retained
-operation. An unattended setup needs `--yes` after reviewing the exact account and products.
-If the installation's existing administrator role includes web terminal access, the review says so;
-Magnus still requires its normal recent-authentication check. The command does not expand native
-agent enrollment, service permissions, or Embermend's application and target scopes.
-
-Upgrade an existing installation to the current release first. This flow manages products owned
-by this installation; an external Magnus needs its own installation owner. Conflicting identities,
-locked or disabled accounts and changed recovery evidence are refused. Repeat the same setup
-command after an interruption to follow its original operation and account IDs. Keep the protected
-receipts under the installation's `config/.admin-access`; backups include them. No identity-file
-editing or copying the initial operator's product identity is needed.
-Take and rehearse a fresh backup after setup so the product accounts, access links and protected
-receipts share the same restore point; see [backups](BACKUPS.md).
+Create a personal administrator account on Ops. From its controller, run
+`./hive.sh admin-access setup --config ~/.config/hive/ID/installation.json`.
+Assign linked server roles separately in **Access**.
 
 ## 7. Back up
 
-```bash
-./hive.sh backup --config ~/.config/hive/hive/installation.json --archive first-backup --yes
-```
-
-The archive is written to `/opt/hive/backups/first-backup` and verified. From 2.0.2 a backup keeps
-the suite serving; `--stopped` stops every service while it runs instead, which is what 2.0.0 and
-2.0.1 always do. Copy archives off the host: `./hive.sh backups export first-backup --to
-DIRECTORY|USER@HOST:/PATH --encrypt AGE_RECIPIENT` copies every host's part (from
-3.15.0), and `"retention": {"backup": {"keep": 7}}` has the daily prune take a backup first;
-see [off-host copies](BACKUPS.md#off-host-copies). See [backups](BACKUPS.md) for what is captured,
-restores and rehearsals.
-
-Each upgrade keeps its own backup and a restored rehearsal copy. If setup's daily pruning was
-declined, enable it later from 3.9.4, and check it at any time:
+Back up each installation independently. For a stores-only Agent backup or
+an Ops backup, choose a new archive ID and run the command on the owning controller.
 
 ```bash
-./hive.sh backups schedule enable --config ~/.config/hive/hive/installation.json --at 03:40
-./hive.sh backups schedule status --config ~/.config/hive/hive/installation.json
+./hive.sh backup --config ~/.config/hive/ID/installation.json --archive first-backup --yes
 ```
+
+To include managed native profiles, use a trusted controller with both
+configurations and add `--ops-config PATH` to the Agent backup. Check the
+[receipt and rehearsal procedure](BACKUPS.md) before relying on the backup.
 
 ## 8. Upgrade
 
-Start with [the upgrade path for your installation](../UPGRADING.md#choose-the-upgrade-path).
-Suite 3 to Hive 4 requires a [split](SPLIT_MIGRATION.md). On Hive 4 upgrade Ops first,
-then [each linked Agent](AGENT_SERVERS.md#upgrading-an-existing-agent-server).
-
-For an in-place upgrade, find the source and destination below. Review all intervening
-migration requirements and the linked release notes. Use the original launcher checkout,
-the installation’s existing configuration and an exact signed target version.
-Run the plan first. If a migration is required, review it and add `--allow-migrations`
-to both commands once approved.
-
-```bash
-./hive.sh plan --config ~/.config/hive/ID/installation.json --release VERSION
-./hive.sh upgrade --config ~/.config/hive/ID/installation.json --release VERSION
-```
-
-After a successful interactive upgrade, Hive offers guided product access setup for an existing
-administrator. Accept the offer to choose the account and review its access. If you decline, or
-upgrade unattended, run `./hive.sh admin-access setup --release latest` when ready; the setup
-checklist keeps the product-access step pending until it is completed. See
-[administrator product access](#administrator-product-access).
+Review [upgrade notes](../UPGRADING.md) and use the target release controller
+with the appropriate configuration for each server. Keep Ops reachable while
+[upgrading an Agent server](AGENT_SERVERS.md#upgrading-an-existing-agent-server).
+In-place Agent upgrades are available from 4.0.7.
 
 <details>
 <summary>Upgrade matrix by destination, source and migration requirement</summary>
@@ -410,219 +201,37 @@ checklist keeps the product-access step pending until it is completed. See
 
 </details>
 
-For early Suite 3 releases and the mandatory Magnus bridge versions, see
-[older upgrade prerequisites](../UPGRADING.md#older-upgrade-prerequisites).
-
-The upgrade prints its plan, takes a verified pre-change backup and rehearses data changes on a
-copy. From 3.9.3, `./hive.sh backups list` shows the kept backup and rehearsal pairs and why, and
-`./hive.sh backups prune` previews what the [retention rules](BACKUPS.md#retention) would remove;
-automatic pruning after an upgrade is off unless the installation enables it. From
-3.9.4, `./hive.sh backups schedule enable` prunes them every day instead; see
-[daily pruning](BACKUPS.md#daily-pruning). From 3.9.5, only the newest passed rehearsal keeps its
-full restored copy; the others keep their evidence and their backups stay restorable (see
-[restored copies](BACKUPS.md#restored-copies)). The UI is unavailable while its services and stores are stopped or migrated; duration
-depends on the data and index rebuilds. After upgrading, switch to the retained checkout the
-launcher printed. `./hive.sh rollback` can return to a compatible storage format. The PostgreSQL collation
-transition introduced in 3.0.0 refuses code-only rollback: recovery requires the verified
-original-state backup and write reconciliation. Read the release notes,
-[advisory remediation](../docs/ADVISORY_REMEDIATION.md#postgresql-needs-a-separate-migration-proof)
-and [UPGRADING](../UPGRADING.md) first.
-
-The installation file keeps the release it was installed with, and an upgrade does not rewrite
-it. From 2.0.3, a checkout uses its own signed release when the file names one this controller
-cannot run, and says so (`Hive: using release X.Y.Z, which this checkout's controller installs`),
-so `backup`, `upgrade` and `rollback` work from the new checkout without options. `--release`
-chooses another release, and `--manifest` uses that manifest's version. Earlier controllers need
-`--release X.Y.Z`, or `"release"` set in the file, or they refuse with `Signed release requires
-different controller source`. Starting with 2.4.2, a successful upgrade refreshes an
-existing local Hive certificate-renewal service to its verified controller checkout.
-
-A checkout that cannot run the installation's release at all, such as a clone of the main branch
-that guided setup started from, hands every command except `install`, `init`, `plan`, `upgrade`
-and `rollback` to the controller that installed the installation, the one the
-[`hive` command](README.md#the-hive-command) runs, and says so (`Hive: installation hive runs
-release X.Y.Z; using the controller that installed it`). Before, such a checkout refused with
-`Signed release requires different controller source`.
-
-When two releases share the same controller source, a checkout of the newer release tag uses its
-own release for every command except `rollback`, and says so, so `post-upgrade`, `magnus-agent`,
-`doctor` and `backup` follow the release now installed. Before 3.20.1 such a checkout retained the
-older release named in the file, and later commands needed `--release`. A `rollback` keeps the
-file's release as its default target. Certificate renewal uses a unique matching release tag in
-this case, so its receipt follows that checkout.
-
-Then finish maintenance from the retained release checkout with the individual commands:
-
-```bash
-./hive.sh magnus-agent status --config ~/.config/hive/hive/installation.json --release 4.0.9
-./hive.sh magnus-agent install --config ~/.config/hive/hive/installation.json --release 4.0.9
-./hive.sh console-clients add --config ~/.config/hive/hive/installation.json --release 4.0.9
-./hive.sh doctor --config ~/.config/hive/hive/installation.json --release 4.0.9
-```
-
-Run the Magnus commands with the Agent server configuration that owns the host agent;
-run `console-clients add` when it hosts Oathweave: it adds missing browser sign-in settings and
-HiveXUI browser clients ([browser sign-in settings](FULL.md#browser-sign-in-settings)).
-`magnus-agent install` updates the package while preserving the node's existing enrollment scope.
-Full-node enrollment is a separate authorization through `magnus-agent enroll`; a package update
-must not enable commands, cron or web terminals on an intentionally limited node. See
-[Magnus host agents](FULL.md#magnus-host-agents) for enrollment review and other hosts.
-With a release that pins Magnus 3.0.0 or later, such as 3.14.0, which accepts node keys only, an
-agent that already has a key keeps it and is not re-enrolled, an agent without one is enrolled with
-a one-time token, and no fleet-wide node secret is copied to agents (see
-[node keys](FULL.md#node-keys); under a release that pins Magnus 2.10.x an existing agent binds its
-own key automatically instead); `./hive.sh post-upgrade` then lists any blockers from Magnus's fleet summary
-(see [Upgrading](../UPGRADING.md#magnus-300-node-keys-only)).
-
-Update Ardent packages in HiveXUI under Magnus > Ardent > Installations: stop running profiles,
-choose Update package, then start them again. `./hive.sh post-upgrade` asks Magnus, read only,
-whether any installation is behind the Ardent version its node agent stages: it names those, and
-records `ardent-packages-updated` as done once none is (also when the upgrade changed nothing for
-Ardent). With an external Magnus it asks through Ardent Project Studio's service identity, so
-without Studio record it yourself with `./hive.sh setup done ardent-packages-updated`. The
-controller never runs Update package itself: Magnus refuses it while a profile runs, so it means
-stopping agents people use, and an extension's peer pins are proven only by the install. Update agents on other fleet hosts separately,
-and check certificate renewal when nothing renews the certificate.
-
-From the Hive Registry 1.3.0, the upgrade records these steps in the
-[setup checklist](FULL.md#setup-checklist), and `./hive.sh post-upgrade` marks each one it
-completes as done; `./hive.sh status` lists what is still pending.
-
-**Published controller compatibility:** releases 3.2.0 and 3.2.1 include `post-upgrade`, but on a
-single-host installation that command can request full-node enrollment. Use the individual
-commands above when maintaining a limited or Ardent-only node. The scope-preserving
-`post-upgrade` fix in 3.2.2 and later uses `magnus-agent install` for all
-package updates and `console-clients add` for missing clients. Each change asks for confirmation
-(from 3.13.2, `console-clients add` asks only when a client or permission is missing);
-`--yes` confirms these maintenance steps and does not authorize full-node enrollment.
-
 ## 9. Keep the certificate current
 
-The installer copies the certificate into the ingress, so a renewed certificate needs installing.
-`./hive.sh tls-refresh` does that: it checks the files at the paths you gave during setup,
-copies them into the ingress, records them for later runs and restarts only the ingress. When
-nothing changed it does nothing. The previous files are kept as `console.crt.previous` and
-`console.key.previous` in `/opt/hive/config/.initializer`.
-
-```bash
-./hive.sh tls-refresh --config ~/.config/hive/hive/installation.json
-```
-
-For a Tailscale certificate, `schedule` does it all weekly from a systemd timer: it refreshes the
-certificate with `tailscale cert`, then runs `tls-refresh` from this checkout as the account that
-owns the configuration.
-
-```bash
-sudo ./scripts/console-certificate.sh schedule --config ~/.config/hive/hive/installation.json
-```
-
-The timer runs as root from a checkout your account owns. `schedule` therefore records the
-SHA-256 of every controller file of that checkout in the root-owned
-`/etc/systemd/system/hive-console-certificate.sha256`, and the service checks the checkout against
-that record before each run: after any change to those files the renewal fails without running
-anything from the checkout, and `journalctl -u hive-console-certificate.service` names the file.
-Keep the release checkout unchanged. After a deliberate change, run `schedule` again.
-
-Tailscale certificates last 90 days, and `tailscale cert` returns a new one as expiry nears.
-`sudo ./scripts/console-certificate.sh renew --config FILE` runs the same step once. For a
-certificate you renew another way, add `--no-tailscale`, or run `tls-refresh` from your ACME
-client's deploy hook. Run these on the console host. Successful upgrades refresh an
-existing matching Hive service automatically, preserving its renewal options and timer state. They
-do not create or enable a timer. Customized or unsafe service files remain unchanged and produce a
-review message; manage those through your existing service configuration.
-For unattended upgrades, this refresh uses the console host's configured owner-only
-`sudoPasswordFile`; otherwise it uses the account's normal sudo authorization.
+After renewing the source certificate on each host, run
+`./hive.sh tls-refresh --config ~/.config/hive/ID/installation.json`.
+Review the renewal timer offered by guided setup for Tailscale certificates.
 
 ## 10. Optional: add this host to the Magnus fleet
 
-With the full profile and a port for Magnus host agents, one command installs the Magnus agent on
-this host, waits for Magnus to accept its first heartbeat and, with the web terminal, approves
-the host's SSH key so a terminal opens at once:
-
-```bash
-./hive.sh magnus-agent install --config ~/.config/hive/hive/installation.json
-```
-
-It asks before installing Node.js 24 from NodeSource when the host has no suitable Node.js, and
-asks for your sudo password, as the agent runs as a root service. With a Magnus that has per-node
-credentials, the new agent also gets its own node key with a one-time enrollment token, and the
-command ends by printing the key's fingerprint. With Magnus 3.0.0 or later the token is the only
-way in: the agent gets no fleet-wide node secret, and the command stops before changing anything
-when no token can be issued. See [installing the agent](FULL.md#installing-the-agent).
+To run profiles on the Agent server, enroll its Magnus host agent with a
+node token bound to that server. Use the Ops listener you chose during
+setup. Follow the [native enrollment procedure](AGENT_SERVERS.md).
 
 ## Firewall and ports
 
-The suite publishes only the console listener. Docker inserts its own firewall rules, so a port
-it publishes is reachable on the bind address even when ufw would block it: ufw does not protect
-it. Choose the bind address on purpose. To check what is listening:
-
-```bash
-sudo ss -lntp 'sport = :443'
-```
+Check the [firewall source classes](FIREWALL.md) and test both console names
+from the networks that will actually use them. Keep database ports private.
 
 ## Managing the host from another machine
 
-`hive.sh` can also run on a controller, such as a laptop, that reaches the host over SSH. The
-controller needs only the tools, not Docker:
-
-```bash
-sudo ./scripts/install-prerequisites.sh --controller     # on the controller
-sudo ./scripts/install-prerequisites.sh --directory /opt/hive    # on the host, as above
-```
-
-`hive.sh` runs SSH with `BatchMode=yes` and `StrictHostKeyChecking=yes`, so first make sure this
-works without a prompt, with a key and a known host key:
-
-```bash
-ssh -o BatchMode=yes -o StrictHostKeyChecking=yes deploy@hive.example.com true
-```
-
-Answer `deploy@hive.example.com` to *Host SSH target*. The next question asks for an SSH
-configuration file: leave it blank when that `ssh` command works as it is, or give an owner-only
-`ssh_config` (mode 0600) with a `Host` block naming the `IdentityFile`. The certificate, key and
-installation directory are paths on the host. Before the plan, `hive.sh` connects to the host and
-checks that it can create the installation directory there.
-
-When the account needs sudo on the host (it is not UID 1000 in the `docker` group), add an
-owner-only file holding its sudo password to `hosts.control` in the installation file, then
-continue with `./hive.sh install --config FILE`. Commands on the host then run as root, and the
-installation directory is owned by root:
-
-```json
-"sudoPasswordFile": "/path/to/sudo-password"
-```
+Keep the [controller configuration](README.md) on a trusted operator machine.
+An Agent host must never hold the Ops controller credentials.
 
 ## Create an Ardent assistant
 
-From suite 3.10.0, finish host-agent enrollment, then run
-`./hive.sh ardent setup`. Guided local setup offers this too. Provide your OpenAI-compatible
-model endpoint and model name (when the endpoint advertises a single model, setup offers it); the
-endpoint must not require an API key. Hive installs the
-verified staged Ardent package and creates the default `assistant` profile with HiveMem, starts
-it and tests a real model response. It does not install a model server.
-
-Use `./hive.sh ardent status` to see progress, `./hive.sh ardent check` to test the connection
-again, or `--profile NAME` for a different new profile. Existing profiles are preserved. See
-[the full setup and recovery instructions](FULL.md#create-an-ardent-assistant).
-
-`ardent setup` creates the assistant without the optional Lucent extension. To try Lucent, create
-another agent with **Magnus > Ardent > New Agent**, select **Enable Lucent** on its Model step, and
-choose its mode in Studio's **Cognitive Lab**; it starts off. See [Lucent](FULL.md#lucent-optional).
+Open **Magnus → New Agent** in Hive:Magnus Ops and choose a node bound to
+the Agent server. The [Suite 3 command](QUICKSTART_SUITE3.md#create-an-ardent-assistant)
+applies to the older combined installation only.
 
 ## When something goes wrong
 
-| Message | What to do |
-|---|---|
-| `... must be a canonical absolute path that ... can create or write` | Create the directory for your account, as the message shows, or with `sudo ./scripts/install-prerequisites.sh --directory /opt/hive` |
-| `Installation ... already has a configuration` | Answer `yes` to continue with it, or choose another installation name |
-| `permission denied while trying to connect to the docker API` | After manual preparation, your shell does not have the new `docker` group yet: log out and back in, then run `./scripts/install-prerequisites.sh --check`. Guided setup continues in a shell with the new membership by itself |
-| `Required tool missing on this host: ...` | Run `sudo ./scripts/install-prerequisites.sh` on that host, then `./scripts/install-prerequisites.sh --check` |
-| `incomplete-transaction` from `doctor`, or `A different transaction requires recovery` | A command stopped part-way. Repeat exactly the same command; see [when a command stops](README.md#when-a-command-stops-transactions-and-recovery) |
-| `Requested HTTPS port is already occupied` | Something else listens on the port: `sudo ss -lntp 'sport = :443'`. Stop it or choose another port |
-| `Console certificate and private key do not match`, or `... is not valid for NAME` | Check the files with `./scripts/console-certificate.sh check --cert FILE --key FILE --name NAME` |
-| `Permission denied (publickey,password)`, or `Host control is not ready` | The controller's SSH key or host key is not accepted; see [Managing the host from another machine](#managing-the-host-from-another-machine) |
-
-For later upgrades, database schemas are checked separately from storage-format compatibility.
-If a check reports pending product migrations, review and apply with `--allow-migrations`;
-verification and migration run on restored copies before the live stores. See
-[Upgrading product schemas](FULL.md#upgrading-product-schemas).
+Check `doctor` and `status` on each host. For an interrupted join, verify the
+fingerprint and link state before issuing another token. For a held migration
+follow the [split recovery steps](SPLIT_MIGRATION.md). Keep the original
+controllers and backups until the new installations have been verified.
