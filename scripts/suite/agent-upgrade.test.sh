@@ -28,7 +28,7 @@ fixture_description=$approved
 hive_die() { printf '%s\n' "$*" >&2; exit 1; }
 hive_agent_link() {
   case "$1" in
-    read) printf '%s\n' "$fixture_status";;
+    read) [[ "$fixture_status" != unavailable ]] || return 1; printf '%s\n' "$fixture_status";;
     describe) printf '%s\n' "$fixture_description";;
     sync) printf '%s\n' sync >> "$fixture/steps";;
     *) return 2;;
@@ -59,10 +59,12 @@ expect_refusal() {
   grep -Fq "$message" "$fixture/failed.log"
   [[ ! -s "$fixture/steps" ]]
 }
-for patch in '.status="pending"' '.serverId="sibling-agent"'; do
-  fixture_status=$(jq "$patch" <<< "$active")
-  expect_refusal 'requires a live approved link'
-done
+fixture_status=unavailable
+expect_refusal 'Check connectivity'
+fixture_status=$(jq '.status="pending"' <<< "$active")
+expect_refusal 'Approval is pending'
+fixture_status=$(jq '.serverId="sibling-agent"' <<< "$active")
+expect_refusal 'Check the tenant'
 fixture_status=$active
 for patch in '.agentOrigin="https://sibling.example.com"' '.opsOrigin="https://other-ops.example.com"' \
   '.link.serverId="sibling-agent"' '.link.linkProtocol=2' 'del(.link.audiences.hivemem)'; do

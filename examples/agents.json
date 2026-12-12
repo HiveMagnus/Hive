@@ -1,0 +1,74 @@
+{
+  "schema": 1,
+  "kind": "agents",
+  "installation": "agents-example",
+  "tenant": "ops-example",
+  "release": "4.0.9",
+  "profile": "core",
+  "origin": "https://agents.example.com",
+  "hosts": {
+    "control": {
+      "target": "local",
+      "directory": "/srv/hive/agents",
+      "architecture": "amd64"
+    }
+  },
+  "components": {
+    "emberpath": {
+      "host": "control",
+      "configDirectory": "/srv/hive/agents/config/emberpath",
+      "envFile": "/srv/hive/agents/config/emberpath.env"
+    },
+    "hivemem": {
+      "host": "control",
+      "configDirectory": "/srv/hive/agents/config/hivemem",
+      "envFile": "/srv/hive/agents/config/hivemem.env"
+    },
+    "hivemem-qdrant": {
+      "host": "control",
+      "configDirectory": "/srv/hive/agents/config/hivemem-qdrant"
+    },
+    "hiveskills": {
+      "host": "control",
+      "configDirectory": "/srv/hive/agents/config/hiveskills",
+      "envFile": "/srv/hive/agents/config/hiveskills.env"
+    },
+    "hivexui": {
+      "host": "control"
+    },
+    "ingress": {
+      "host": "control",
+      "configDirectory": "/srv/hive/agents/config/ingress",
+      "envFile": "/srv/hive/agents/config/ingress.env"
+    }
+  },
+  "console": {
+    "host": "control",
+    "bindAddress": "192.0.2.20",
+    "httpsPort": 443,
+    "runtimeFile": "/srv/hive/agents/config/runtime.json"
+  },
+  "bootstrap": {
+    "adminUsername": "admin",
+    "adminEmail": "admin@example.com",
+    "certificateFile": "/etc/hive/agents.crt",
+    "privateKeyFile": "/etc/hive/agents.key"
+  },
+  "agents": [],
+  "inference": [],
+  "firewall": {
+    "operators": [
+      "192.0.2.30/32"
+    ],
+    "ops": [
+      "192.0.2.10/32"
+    ]
+  },
+  "ops": {
+    "url": "https://ops.example.com",
+    "installation": "ops-example",
+    "agentServerId": "agents-example",
+    "caFile": "/etc/hive/ops-ca.crt",
+    "linkProtocol": 1
+  }
+}

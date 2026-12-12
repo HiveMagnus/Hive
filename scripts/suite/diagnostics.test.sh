@@ -84,11 +84,16 @@ jq -e '.schema==1 and .ok==false and .hosts[0].host=="control" and .hosts[0].pre
   HIVE_CONFIG="$temporary/agents.json"
   hive_registry_configuration logs
   hive_registry_configuration support-bundle
-  hive_host() { :; }
+  hive_manifest() { :; }
+  hive_host() {
+    if [[ ${HIVE_HOST_ACTION:-} == agent-link-doctor ]]; then
+      printf '{"check":"link","status":"passed","detail":"active"}\n'
+    fi
+  }
   hive_firewall_doctor() { :; }
   hive_magnus_ardent_dependencies() { fail 'Agent diagnostics tried to contact a locally deployed Magnus'; }
   hive_doctor_json > "$temporary/doctor-agents.json"
-  jq -e '.ok==true and .firewall.state=="passed" and .registry.state=="remote" and
+  jq -e '.ok==true and .firewall.state=="passed" and .registry.state=="remote" and .linkChecks[0].status=="passed" and
     .agentDependencies=={checked:false,reason:"no Magnus"}' "$temporary/doctor-agents.json" >/dev/null || exit 14
   # Every string of a JSON report is redacted for the bundle, and secret-named string fields whole.
   printf '{"hosts":[{"error":"connect postgres://app:synthetic-db-pass@db.example.com/x failed; Authorization: Bearer synthetic-json-bearer"}],"apiToken":"synthetic-field-token","nested":{"detail":"password: synthetic-colon-pass"},"count":3,"tokenCount":4}' | hive_redact_json > "$temporary/redacted.json"
@@ -142,3 +147,34 @@ grep -q 'doctor: failed' "$root/errors.txt" || fail 'errors.txt does not record 
 grep -q 'support bundle written to' "$temporary/bundle.err" || fail 'support-bundle did not name its archive'
 if (cd "$temporary/out" && hive support-bundle --output "$bundle") > "$temporary/result" 2>&1; then fail 'support-bundle overwrote an existing file'; fi
 printf 'Passed: status and doctor JSON, logs options and refusals, and an owner-only, redacted support bundle.\n'
+
+# Read only verified receipts for this installation. A newer unrelated receipt
+# or a symlink must never silence the warning.
+(
+  root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd)
+  source "$root/scripts/suite/diagnostics.sh"
+  dir=$(mktemp -d)
+  trap 'rm -rf -- "$dir"' EXIT
+  HIVE_CONFIG=$dir/config.json
+  printf '{"kind":"agents","console":{"host":"control"}}\n' > "$HIVE_CONFIG"
+  printf '{"installation":"example","uuid":"one","host":"control"}\n' > "$dir/installation.json"
+  hive_diagnostics_host() {
+    jq -nc --arg directory "$dir" --argjson diagnostics "$2" '{installation:"example",host:"control",$directory,$diagnostics}' |
+      bash "$root/scripts/suite/diagnostics-host.sh"
+  }
+  [[ -z $(hive_profile_coverage_notice) ]]
+  mkdir -p "$dir"/backups/{first,second,other}
+  receipt() {
+    jq -nc --arg uuid "$2" --argjson included "$3" '{installation:"example",host:"control",$uuid,verified:true,sha256:("a"*64),nativeProfiles:{$included}}' > "$dir/backups/$1/receipt.json"
+  }
+  receipt first one false
+  receipt other foreign true
+  ln -s "$dir/backups/other" "$dir/backups/link"
+  [[ $(hive_profile_coverage_notice) == *'left out native agent profiles'* ]]
+  touch -d '2 minutes ago' "$dir/backups/first/receipt.json"
+  receipt second one true
+  [[ -z $(hive_profile_coverage_notice) ]]
+  [[ $(hive_profile_coverage_notice first) == *'left out native agent profiles'* ]]
+  [[ $(hive_profile_coverage_notice second) == *'includes native profile coverage'* ]]
+  [[ $(hive_profile_coverage_notice link) == *'unknown'* ]]
+)
