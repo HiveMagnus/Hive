@@ -55,6 +55,7 @@
     {"run": ["bash", "scripts/suite/initialize.test.sh"], "seconds": 44},
     {"run": ["bash", "scripts/suite/initialize-distributed.test.sh"]},
     {"run": ["bash", "scripts/suite/guided-v4.test.sh"]},
+    {"run": ["bash", "scripts/suite/agent-upgrade.test.sh"]},
     {"run": ["bash", "scripts/suite/initialize-migrations.test.sh"]},
     {"run": ["bash", "scripts/suite/initialize-full.test.sh"], "seconds": 275},
     {"run": ["node", "--test", "scripts/suite/ops-agent-servers.test.mjs"]},

@@ -46,6 +46,22 @@ issue the token into a new owner-only file. Deliver it securely to the Agent hos
 run `hive.sh leave --config installation.json` and confirm the prompt. Ops ends the link, and
 the host retains its local product data.
 
+## Upgrading an existing Agent server
+
+Starting with Hive 4.0.7, use the new signed controller with the existing Agent configuration.
+The controller checks the active Ops link and its approved origins, protocol and products before
+staging. It takes a stopped backup, rehearses the signed release on a copy, and synchronizes the
+new inventory with Ops after activation.
+
+```sh
+./hive.sh upgrade --config installation.json --release VERSION
+./hive.sh link sync --config installation.json --release VERSION
+```
+
+Supply `--ops-config PATH` alongside the Agent configuration to include installer-owned native
+profiles through their linked Ops backup coordinator. To recover the previous Agent release,
+use the verified pre-change archive and its original signed controller.
+
 ## Activating reviewed recovered product stores
 
 For a cross-tenant adoption, first join and approve a **new** Agent in the destination tenant.

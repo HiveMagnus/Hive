@@ -480,6 +480,14 @@
       "when": "splitting from Suite 3.25.9.",
       "note": "HiveXUI 0.24.0 on Ops and Agent servers: a calmer look, a home page for each server, a violet accent on Agent servers, a sidebar filter and sortable tables. No other pin changes and no migration from 4.0.5.",
       "upgrading": "suite-406-refreshed-ui"
+    },
+    {
+      "to": "4.0.7",
+      "from": "4.0.6 Ops, 4.0.1 through 4.0.6 Agents, or 3.25.9",
+      "flag": "when",
+      "when": "splitting from Suite 3.25.9.",
+      "note": "Upgrade linked Agent servers in place after Ops. Product pins are the same as 4.0.6.",
+      "upgrading": "suite-407-linked-agent-upgrades"
     }
   ]
 }

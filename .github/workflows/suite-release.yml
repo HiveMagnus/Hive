@@ -352,7 +352,10 @@ jobs:
   upgrade-round-trip:
     name: Upgrade round trip into the published release
     needs: [tag-on-main, release]
-    if: github.event_name == 'push' && needs.tag-on-main.outputs.split-bridge == 'false'
+    if: >-
+      !cancelled() && github.event_name == 'push' &&
+      needs.tag-on-main.result == 'success' && needs.release.result == 'success' &&
+      needs.tag-on-main.outputs.split-bridge == 'false'
     permissions:
       contents: read
     uses: ./.github/workflows/release-upgrade.yml

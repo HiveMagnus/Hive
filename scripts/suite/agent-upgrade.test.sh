@@ -1,0 +1,72 @@
+#!/usr/bin/env bash
+set -Eeuo pipefail
+umask 077
+
+root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd)
+source "$root/scripts/suite/registry.sh"
+source "$root/scripts/suite/agent-link.sh"
+source "$root/scripts/suite/lifecycle.sh"
+
+fixture=$(mktemp -d)
+trap 'rm -rf -- "$fixture"' EXIT
+HIVE_CONFIG=$fixture/installation.json
+cat > "$HIVE_CONFIG" <<'JSON'
+{
+  "kind": "agents",
+  "installation": "agent-install",
+  "hosts": {"control": {"target": "local"}},
+  "origin": "https://agent.example.com",
+  "ops": {"url": "https://ops.example.com", "agentServerId": "reviewed-agent", "linkProtocol": 1},
+  "components": {"emberpath": {}, "hivemem": {}, "hivemem-qdrant": {}, "hivexui": {}, "ingress": {}}
+}
+JSON
+active='{"status":"active","serverId":"reviewed-agent"}'
+approved='{"agentOrigin":"https://agent.example.com","opsOrigin":"https://ops.example.com","link":{"serverId":"reviewed-agent","linkProtocol":1,"audiences":{"emberpath":"emberpath@reviewed-agent","hivemem":"hivemem@reviewed-agent"}}}'
+fixture_status=$active
+fixture_description=$approved
+
+hive_die() { printf '%s\n' "$*" >&2; exit 1; }
+hive_agent_link() {
+  case "$1" in
+    read) printf '%s\n' "$fixture_status";;
+    describe) printf '%s\n' "$fixture_description";;
+    sync) printf '%s\n' sync >> "$fixture/steps";;
+    *) return 2;;
+  esac
+}
+hive_action() { return 0; }
+hive_all() { printf '%s\n' "$1" >> "$fixture/steps"; }
+hive_doctor() { :; }
+hive_stage() { printf '%s\n' stage >> "$fixture/steps"; }
+hive_memory_credential_provision() { :; }
+hive_audit_collection_provision() { :; }
+hive_security_inventory_provision() { :; }
+hive_checklist_report() { :; }
+HIVE_ROOT=$root
+
+hive_registry_configuration upgrade
+(hive_lifecycle upgrade)
+printf '%s\n' stage adapters-stage native-backup-begin quiesce backup rehearse migrate activate adapters-accept complete sync |
+  diff - "$fixture/steps"
+
+expect_refusal() {
+  local message=$1
+  : > "$fixture/steps"
+  if (hive_lifecycle upgrade) > "$fixture/failed.log" 2>&1; then
+    printf 'Agent upgrade accepted an unapproved connection\n' >&2
+    exit 1
+  fi
+  grep -Fq "$message" "$fixture/failed.log"
+  [[ ! -s "$fixture/steps" ]]
+}
+for patch in '.status="pending"' '.serverId="sibling-agent"'; do
+  fixture_status=$(jq "$patch" <<< "$active")
+  expect_refusal 'requires a live approved link'
+done
+fixture_status=$active
+for patch in '.agentOrigin="https://sibling.example.com"' '.opsOrigin="https://other-ops.example.com"' \
+  '.link.serverId="sibling-agent"' '.link.linkProtocol=2' 'del(.link.audiences.hivemem)'; do
+  fixture_description=$(jq "$patch" <<< "$approved")
+  expect_refusal 'differs from the approved link'
+done
+printf 'Agent upgrades verify the approved link before staging, then back up, rehearse and reconcile the signed release.\n'

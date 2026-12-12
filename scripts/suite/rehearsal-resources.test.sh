@@ -39,6 +39,27 @@ DOCKER
 chmod 700 "$temporary/bin/docker"
 export PATH="$temporary/bin:$PATH"
 directory="$temporary/install" identity=fixture installation=example-suite host=control
+ca="$temporary/ops-ca.pem"
+openssl req -x509 -newkey ed25519 -nodes -days 1 -subj /CN=ops.example.com \
+  -keyout "$temporary/ops-ca.key" -out "$ca" >/dev/null 2>&1
+input=$(jq -nc --arg ca "$ca" '{kind:"agents",opsCaFile:$ca}')
+mount_fixture="$temporary/agent-compose.json"
+jq -nc --arg ca "$ca" '{services:{ingress:{volumes:[{type:"bind",source:$ca,target:"/run/hive-ops-ca.pem",read_only:true}]}}}' > "$mount_fixture"
+[[ $(hive_rehearsal_external_ops_ca "$mount_fixture") == "$ca" ]] || fail 'The approved external Ops CA was refused'
+printf '\nFixture certificate comment\n' >> "$ca"
+hive_rehearsal_copy_ops_ca "$ca" "$temporary/copied-ca.pem"
+cmp <(openssl x509 -in "$ca" -outform DER) <(openssl x509 -in "$temporary/copied-ca.pem" -outform DER)
+[[ $(stat -c %a "$temporary/copied-ca.pem") == 444 ]] || fail 'The rehearsal CA is writable'
+if grep -q 'Fixture certificate comment' "$temporary/copied-ca.pem"; then fail 'The certificate copy imported unrelated text'; fi
+for patch in '.services.ingress.volumes[0].read_only=false' '.services.ingress.volumes[0].target="/config/foreign.pem"' \
+  '.services.ingress.volumes[0].source="/opt/other/ops-ca.pem"'; do
+  jq "$patch" "$mount_fixture" > "$temporary/unapproved-mount.json"
+  if hive_rehearsal_external_ops_ca "$temporary/unapproved-mount.json"; then fail 'An unapproved Ops CA bind passed'; fi
+done
+cat "$temporary/ops-ca.key" >> "$ca"
+if hive_rehearsal_external_ops_ca "$mount_fixture"; then fail 'Private key material passed as an Ops CA'; fi
+unset input
+
 fixture() {
   rm -rf -- "$directory"; mkdir -p "$directory/rehearsals" "$directory/backups"
   : > "$DOCKER_CALLS"
