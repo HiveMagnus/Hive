@@ -5,8 +5,8 @@ For Hive 4, start with the [Ops installation](OPS.md), then follow the
 HTTPS origin. Existing Suite 3 installations start with the [split migration](SPLIT_MIGRATION.md).
 
 ```bash
-./hive.sh install --kind ops --release 4.0.8
-./hive.sh install --kind agents --release 4.0.8
+./hive.sh install --kind ops --release 4.0.9
+./hive.sh install --kind agents --release 4.0.9
 ```
 
 The launcher selects the signed release for each kind. The procedures below also cover
@@ -46,7 +46,7 @@ cd hive
 ```
 
 Run the preparation commands from this checkout. `--release latest` resolves the published
-release once and runs its matching tagged controller; an exact `--release 4.0.8` selects that
+release once and runs its matching tagged controller; an exact `--release 4.0.9` selects that
 version instead. The launcher prints the version and retained checkout path, under
 `${XDG_DATA_HOME:-$HOME/.local/share}/hive/releases/`. The signed release still pins the exact
 controller source. After setup, switch to the retained release checkout printed by the launcher
@@ -210,7 +210,7 @@ it offers to continue with the saved file instead of asking everything again. Us
 so a new release cannot change the plan between commands. Unattended, for example with an existing Hive 4 configuration:
 
 ```bash
-./hive.sh install --config ~/.config/hive/hive/installation.json --release 4.0.8
+./hive.sh install --config ~/.config/hive/hive/installation.json --release 4.0.9
 ```
 
 After setup, change to the retained release checkout path printed by the launcher before
@@ -405,6 +405,7 @@ checklist keeps the product-access step pending until it is completed. See
 | [4.0.6](../UPGRADING.md#suite-406-refreshed-ui) | 4.0.5 or 3.25.9 | Only when splitting from Suite 3.25.9. | HiveXUI 0.24.0 on Ops and Agent servers: a calmer look, a home page for each server, a violet accent on Agent servers, a sidebar filter and sortable tables. No other pin changes and no migration from 4.0.5. |
 | [4.0.7](../UPGRADING.md#suite-407-linked-agent-upgrades) | 4.0.6 Ops, 4.0.1 through 4.0.6 Agents, or 3.25.9 | Only when splitting from Suite 3.25.9. | Upgrade linked Agent servers in place after Ops. Product pins are the same as 4.0.6. |
 | [4.0.8](../UPGRADING.md#suite-408-separate-ops-and-agent-management-origins) | 4.0.7 Ops and Agents, or 3.25.9 | Only when splitting from Suite 3.25.9. | Upgrade Ops first, then each linked Agent. See the management origins procedure for the optional second hostname. |
+| [4.0.9](../UPGRADING.md#suite-409-tailscale-access-for-ops-and-agent-consoles) | 4.0.8 Ops and Agents, or 3.25.9 | Only when splitting from Suite 3.25.9. | Upgrade Ops first, then each linked Agent. Check saved UI source ranges and test sign-in from a second device. |
 <!-- upgrade-matrix:end -->
 
 </details>
@@ -453,10 +454,10 @@ this case, so its receipt follows that checkout.
 Then finish maintenance from the retained release checkout with the individual commands:
 
 ```bash
-./hive.sh magnus-agent status --config ~/.config/hive/hive/installation.json --release 4.0.8
-./hive.sh magnus-agent install --config ~/.config/hive/hive/installation.json --release 4.0.8
-./hive.sh console-clients add --config ~/.config/hive/hive/installation.json --release 4.0.8
-./hive.sh doctor --config ~/.config/hive/hive/installation.json --release 4.0.8
+./hive.sh magnus-agent status --config ~/.config/hive/hive/installation.json --release 4.0.9
+./hive.sh magnus-agent install --config ~/.config/hive/hive/installation.json --release 4.0.9
+./hive.sh console-clients add --config ~/.config/hive/hive/installation.json --release 4.0.9
+./hive.sh doctor --config ~/.config/hive/hive/installation.json --release 4.0.9
 ```
 
 Run the Magnus commands with the Agent server configuration that owns the host agent;

@@ -496,6 +496,14 @@
       "when": "splitting from Suite 3.25.9.",
       "note": "Upgrade Ops first, then each linked Agent. See the management origins procedure for the optional second hostname.",
       "upgrading": "suite-408-separate-ops-and-agent-management-origins"
+    },
+    {
+      "to": "4.0.9",
+      "from": "4.0.8 Ops and Agents, or 3.25.9",
+      "flag": "when",
+      "when": "splitting from Suite 3.25.9.",
+      "note": "Upgrade Ops first, then each linked Agent. Check saved UI source ranges and test sign-in from a second device.",
+      "upgrading": "suite-409-tailscale-access-for-ops-and-agent-consoles"
     }
   ]
 }
