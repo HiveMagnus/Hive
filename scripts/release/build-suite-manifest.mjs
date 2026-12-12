@@ -38,7 +38,7 @@ import { addFullComponents, coreRelease, CORE_PRODUCTS, DATASTORE_IMAGES, DATAST
 import { applySuiteCatalog, compareVersions } from '../suite/suite-catalog.mjs';
 
 const root = resolve(import.meta.dirname, '../..');
-const { values: args } = parseArgs({ options: { version: { type: 'string' }, check: { type: 'boolean', default: false }, 'resolve-tags': { type: 'boolean', default: false }, inputs: { type: 'string' }, output: { type: 'string' }, pinned: { type: 'string' } } });
+const { values: args } = parseArgs({ options: { version: { type: 'string' }, check: { type: 'boolean', default: false }, 'resolve-tags': { type: 'boolean', default: false }, inputs: { type: 'string' }, output: { type: 'string' }, pinned: { type: 'string' }, 'lab-images': { type: 'string' }, 'lab-id': { type: 'string' } } });
 assert(/^\d+\.\d+\.\d+$/.test(args.version ?? ''), '--version X.Y.Z is required');
 const version = args.version;
 const inputsFile = args.inputs ? resolve(args.inputs) : join(root, 'releases', version + '.inputs.json');
@@ -70,7 +70,7 @@ for (const [name, product] of Object.entries(products)) {
 const datastoreReferences = datastoreProfileReferences(inputs.datastoreProfile);
 assertDatastoreProfileCurrent(version, inputs.datastoreProfile);
 const references = { ...products, ...datastoreReferences };
-const repository = (reference) => reference.replace(/[:@].*$/, '');
+const repository = reference => reference.split('@')[0].replace(/:[^/]+$/, '');
 if (kinds) {
   const ops = products.hivexui;
   const agents = products['hivexui-agents'];
@@ -144,6 +144,24 @@ if (magnusAgent !== undefined) {
   assert.match(magnusAgent.integrity, /^sha512-[A-Za-z0-9+/]{86}==$/, 'magnusAgent.integrity must be an npm sha512 integrity');
 }
 
+// A lab mirror may supply an unpublished OCI index. Keep the reviewed product
+// name (including the UI edition), version contract and required platforms.
+// Stable verification never supplies this argument and requires the public repository.
+if (args['lab-images'] !== undefined || args['lab-id'] !== undefined) {
+  assert(/^rc\.[1-9][0-9]{0,8}\.[a-f0-9]{12}$/.test(args['lab-id']), 'Expected a lab candidate ID');
+  assert(kinds && args.output && !args.pinned && !manifestFile.startsWith(join(root, 'releases') + '/'),
+    'Lab images require a separate Hive 4 output outside releases/');
+  const mirrors = JSON.parse(readFileSync(args['lab-images'], 'utf8'));
+  assert(mirrors && typeof mirrors === 'object' && !Array.isArray(mirrors));
+  for (const [name, image] of Object.entries(mirrors)) {
+    assert(Object.hasOwn(products, name), 'Unknown lab product ' + name);
+    assert(typeof image === 'string' && /^[a-z0-9][a-z0-9.-]*(?::[0-9]{1,5})?\/(?:[a-z0-9][a-z0-9._-]*\/)*[a-z0-9-]+@sha256:[a-f0-9]{64}$/.test(image),
+      name + ': lab image needs a registry and exact index digest');
+    assert.equal(basename(repository(image)), basename(repository(products[name].image)), name + ': wrong product image');
+    references[name] = { ...products[name], image };
+  }
+}
+
 // Index digest of a published tag, checked against the platforms the inputs promise.
 function buildx(...command) {
   for (const program of [['docker', 'buildx'], [process.env.DOCKER_BUILDX ?? '/usr/libexec/docker/cli-plugins/docker-buildx']]) {
@@ -153,6 +171,7 @@ function buildx(...command) {
 function resolveTag(name, { image, platforms }) {
   const index = JSON.parse(buildx('imagetools', 'inspect', image, '--format', '{{json .Manifest}}'));
   assert(/^sha256:[a-f0-9]{64}$/.test(index.digest), name + ': no index digest');
+  if (image.includes('@')) assert.equal(index.digest, image.split('@')[1], name + ': lab digest changed');
   const published = (index.manifests ?? []).filter((entry) => entry.platform?.os === 'linux').map((entry) => 'linux/' + entry.platform.architecture).sort();
   for (const platform of platforms) assert(published.includes(platform), `${name}: ${image} has no ${platform} image`);
   return repository(image) + '@' + index.digest;
@@ -183,7 +202,10 @@ if (args.check) {
 } else {
   pinned = Object.fromEntries(Object.entries(references).map(([name, product]) => [name, resolveTag(name, product)]));
 }
-for (const [name, image] of Object.entries(pinned)) assert.match(image, /^[a-z0-9./-]+@sha256:[a-f0-9]{64}$/, name + ': not pinned by digest');
+for (const [name, image] of Object.entries(pinned)) {
+  if (references[name]?.image.includes('@')) assert.equal(image, references[name].image, name + ': lab pin differs');
+  else assert.match(image, /^[a-z0-9./-]+@sha256:[a-f0-9]{64}$/, name + ': not pinned by digest');
+}
 if (kinds) assert.notEqual(pinned.hivexui.split('@')[1], pinned['hivexui-agents'].split('@')[1], 'The console editions need distinct digests');
 
 if (args['resolve-tags']) {
@@ -282,6 +304,8 @@ if (inputs.reviewedExtensions !== undefined) {
   manifest.components.magnus.reviewedExtensions = { version: list.version, sha256: sha256(listBytes) };
 }
 applySuiteCatalog(manifest);
+// Keep product contracts identical to the intended stable release.
+if (args['lab-id']) manifest.version = version + '-' + args['lab-id'];
 const serialize = (value) => JSON.stringify(value, null, 2) + '\n';
 const document = serialize(kinds ? kindRelease(manifest, 'ops', { link, upgrade }) : manifest);
 const agentsDocument = kinds ? serialize(kindRelease(manifest, 'agents', { link, upgrade, consoleImage: pinned['hivexui-agents'] })) : undefined;

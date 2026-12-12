@@ -6,8 +6,17 @@ hive_linked_native_ops_plan() (
   local agent=$HIVE_CONFIG config=$1
   jq -e '.kind=="agents" and (.hosts|length)==1' "$agent" >/dev/null ||
     hive_die 'Linked native recovery needs a single-host Agent installation'
-  HIVE_CONFIG=$config HIVE_MANIFEST='' HIVE_SIGNATURE='' HIVE_TRUST_KEY="$HIVE_ROOT/trust/publisher.pub"
-  HIVE_VERSION=$(jq -er .release "$config")
+  local peer_version
+  peer_version=$(jq -er .release "$config")
+  if [[ "$peer_version" == "$HIVE_VERSION" && "$peer_version" =~ -rc\.[0-9]+\.[a-f0-9]{12}$ &&
+        "$HIVE_MANIFEST" == */agents/*.json && "$HIVE_TRUST_KEY" != "$HIVE_ROOT/trust/publisher.pub" ]]; then
+    # Only the paired Ops candidate, under the same explicit lab trust.
+    HIVE_MANIFEST="${HIVE_MANIFEST%/agents/*}/${HIVE_MANIFEST##*/}"
+    HIVE_SIGNATURE="$HIVE_MANIFEST.sig"
+  else
+    HIVE_MANIFEST='' HIVE_SIGNATURE='' HIVE_TRUST_KEY="$HIVE_ROOT/trust/publisher.pub"
+  fi
+  HIVE_CONFIG=$config HIVE_VERSION=$peer_version
   hive_registry_configuration plan
   hive_validate
   hive_manifest linked-ops-backup

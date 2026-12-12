@@ -6,6 +6,8 @@ All notable changes to this project are documented in this file. The format is b
 
 ## [Unreleased]
 
+- Build and test private signed Ops and Agent candidates from main. See [the lab workflow](docs/CANDIDATES.md).
+
 ## [4.0.9] - 2026-12-12
 
 - Preserve Tailscale browser addresses on the Docker HTTPS path so Ops can check the
