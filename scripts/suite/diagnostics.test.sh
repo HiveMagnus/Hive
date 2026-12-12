@@ -84,11 +84,16 @@ jq -e '.schema==1 and .ok==false and .hosts[0].host=="control" and .hosts[0].pre
   HIVE_CONFIG="$temporary/agents.json"
   hive_registry_configuration logs
   hive_registry_configuration support-bundle
-  hive_host() { :; }
+  hive_manifest() { :; }
+  hive_host() {
+    if [[ ${HIVE_HOST_ACTION:-} == agent-link-doctor ]]; then
+      printf '{"check":"link","status":"passed","detail":"active"}\n'
+    fi
+  }
   hive_firewall_doctor() { :; }
   hive_magnus_ardent_dependencies() { fail 'Agent diagnostics tried to contact a locally deployed Magnus'; }
   hive_doctor_json > "$temporary/doctor-agents.json"
-  jq -e '.ok==true and .firewall.state=="passed" and .registry.state=="remote" and
+  jq -e '.ok==true and .firewall.state=="passed" and .registry.state=="remote" and .linkChecks[0].status=="passed" and
     .agentDependencies=={checked:false,reason:"no Magnus"}' "$temporary/doctor-agents.json" >/dev/null || exit 14
   # Every string of a JSON report is redacted for the bundle, and secret-named string fields whole.
   printf '{"hosts":[{"error":"connect postgres://app:synthetic-db-pass@db.example.com/x failed; Authorization: Bearer synthetic-json-bearer"}],"apiToken":"synthetic-field-token","nested":{"detail":"password: synthetic-colon-pass"},"count":3,"tokenCount":4}' | hive_redact_json > "$temporary/redacted.json"

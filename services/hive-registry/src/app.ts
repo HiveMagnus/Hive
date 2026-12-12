@@ -201,7 +201,11 @@ export function createApp(options: AppOptions): RequestListener {
       if (!reader) return notFound();
       const record = reader.installation();
       if (rest.length === 1 && rest[0] === 'installation') {
-        return { status: 200, body: caller.kind === 'administrator' ? signedInInstallation(record, id, reader, tenant) : privateInstallation(record, id, reader, tenant) };
+        if (caller.kind === 'administrator') return { status: 200, body: signedInInstallation(record, id, reader, tenant) };
+        const view = privateInstallation(record, id, reader, tenant);
+        // Only a bound Agent needs the Ops version. Keep its inventory limited to its own installation.
+        return { status: 200, body: caller.kind === 'installation'
+          ? { ...view, opsRelease: store.installation()?.release_version ?? null } : view };
       }
       if (rest.length === 1 && rest[0] === 'inventory') return { status: 200, body: inventoryView(record, id, reader, tenant, 'agent') };
       if (caller.kind === 'administrator') return failure(403, 'credential_required', 'An Agent server\'s products require a registry credential');

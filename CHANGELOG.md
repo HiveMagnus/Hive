@@ -6,6 +6,8 @@ All notable changes to this project are documented in this file. The format is b
 
 ## [Unreleased]
 
+- Report live Agent link, queue, TLS, isolation and profile checks in doctor and doctor --json. The private Agent Registry response now includes the Ops release version.
+
 - Direct Hive 4 Ardent setup to New Agent in Ops and list bound nodes when available.
 
 - Build and test private signed Ops and Agent candidates from main. See [the lab workflow](docs/CANDIDATES.md).

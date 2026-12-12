@@ -272,31 +272,41 @@ export function flushAgentRegistry(directory: string) {
   return deliverAgentRegistry(state, outbox);
 }
 
+async function openAgentRegistry(state: LinkState) {
+  const link = await readLinkDocument(await fetchAgentLink(state), state);
+  const endpoint = link.endpoints['registry_token'];
+  const registry = link.registry.url;
+  const expectedRegistry = new URL('/api/registry/v1/agent-servers/' + state.serverId, state.opsOrigin).href;
+  const path = '/installations/self/registry-token';
+  if (!endpoint || new URL(endpoint).href !== new URL('/api/oathweave' + path, state.opsOrigin).href || registry !== expectedRegistry)
+    throw new InstallationLinkError('The signed link does not name this Agent installation’s Registry routes');
+  const issued = z.object({ access_token: z.string().min(1).max(16384).regex(/^[A-Za-z0-9_.-]+$/), token_type: z.literal('Bearer') });
+  const { access_token: token } = issued.parse(await body(await signedAgentRequest(state, 'POST', path, new URL(endpoint)), 200));
+  const pinned = createCaFetch({ ca: state.opsCa });
+  const request = (method: string, suffix: string, contents?: string) => pinned(new URL(registry + '/' + suffix), {
+    method, redirect: 'error', signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+    headers: { authorization: 'Bearer ' + token, ...(contents === undefined ? {} : { 'content-type': 'application/json' }) },
+    ...(contents === undefined ? {} : { body: contents }),
+  });
+  const view = z.object({ id: serverId, origin: linkOrigin, link: linkCounter, opsRelease: z.string().regex(/^[0-9A-Za-z][0-9A-Za-z._+-]{0,63}$/).nullish() }).parse(await body(await request('GET', 'installation'), 200));
+  if (view.id !== state.serverId || view.origin !== state.origin || view.link.status !== 'active')
+    throw new InstallationLinkError('The Ops Registry record needs the current active Agent installation');
+  return { request, record: view.link, linkProtocol: link.linkProtocol, opsRelease: view.opsRelease ?? null };
+}
+
+export async function inspectAgentConnection(directory: string) {
+  const state = requireState(directory);
+  if (left(directory, state)) throw new InstallationLinkError('This server left Ops. Join with a new ID.');
+  const { linkProtocol, opsRelease } = await openAgentRegistry(state);
+  return { status: 'active', serverId: state.serverId, linkProtocol, opsRelease };
+}
+
 async function deliverAgentRegistry(state: LinkState, outbox: AgentRegistryOutbox) {
   if (!outbox.hasPending()) return { status: 'synchronized', remaining: 0 };
-  let link: Awaited<ReturnType<typeof readLinkDocument>>;
   let record: z.infer<typeof linkCounter>;
   let request: (method: string, suffix: string, contents?: string) => Promise<Response>;
   try {
-    link = await readLinkDocument(await fetchAgentLink(state), state);
-    const endpoint = link.endpoints['registry_token'];
-    const registry = link.registry.url;
-    const expectedRegistry = new URL('/api/registry/v1/agent-servers/' + state.serverId, state.opsOrigin).href;
-    const path = '/installations/self/registry-token';
-    if (!endpoint || new URL(endpoint).href !== new URL('/api/oathweave' + path, state.opsOrigin).href || registry !== expectedRegistry)
-      throw new InstallationLinkError('The signed link does not name this Agent installation’s Registry routes');
-    const issued = z.object({ access_token: z.string().min(1).max(16384).regex(/^[A-Za-z0-9_.-]+$/), token_type: z.literal('Bearer') });
-    const { access_token: token } = issued.parse(await body(await signedAgentRequest(state, 'POST', path, new URL(endpoint)), 200));
-    const pinned = createCaFetch({ ca: state.opsCa });
-    request = (method, suffix, contents) => pinned(new URL(registry + '/' + suffix), {
-      method, redirect: 'error', signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
-      headers: { authorization: 'Bearer ' + token, ...(contents === undefined ? {} : { 'content-type': 'application/json' }) },
-      ...(contents === undefined ? {} : { body: contents }),
-    });
-    const view = z.object({ id: serverId, origin: linkOrigin, link: linkCounter }).parse(await body(await request('GET', 'installation'), 200));
-    if (view.id !== state.serverId || view.origin !== state.origin || view.link.status !== 'active')
-      throw new InstallationLinkError('The Ops Registry record needs the current active Agent installation');
-    record = view.link;
+    ({ record, request } = await openAgentRegistry(state));
   } catch (error) {
     return { status: 'queued', reason: error instanceof InstallationLinkError ? error.message : 'Cannot reach the linked Registry' };
   }
