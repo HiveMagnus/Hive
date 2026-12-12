@@ -1364,7 +1364,7 @@ hive_render() {
         HIVE_OPS_LEGACY_MAGNUS_NODES:(if $legacyMagnus then cidrs("nodes") else "\"192.0.2.255/32\"" end)
       } + (if $c.console.managementOrigin then {
         HIVE_OPS_MANAGEMENT_HOST:($c.console.managementOrigin|capture("^https://(?<host>[^:]+)").host),
-        HIVE_OPS_MANAGEMENT_OPERATORS:cidrs("managementOperators"),
+        HIVE_OPS_MANAGEMENT_OPERATORS:($c.firewall.managementOperators|join(" ")),
         HIVE_OPS_OPERATORS:(($c.firewall.operators + $c.firewall.managementOperators)|unique|map(@json)|join(","))
       } else {} end))
     else . end |

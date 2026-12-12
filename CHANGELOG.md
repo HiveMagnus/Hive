@@ -6,6 +6,8 @@ All notable changes to this project are documented in this file. The format is b
 
 ## [Unreleased]
 
+- Accept multiple operator source ranges on a separate Ops management origin.
+
 ## [4.0.8] - 2026-12-12
 
 - Pin Oathweave 2.12.0 and HiveXUI 0.25.1.
