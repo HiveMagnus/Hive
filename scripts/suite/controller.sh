@@ -1688,7 +1688,7 @@ hive_main() {
   case "$command" in
     join|leave|link)
       if [[ "$command" == link ]]; then
-        [[ "${#registry_arguments[@]}" == 1 && "${registry_arguments[0]:-}" =~ ^(status|sync)$ ]] || hive_die 'Usage: hive.sh link status|sync'
+        [[ "${#registry_arguments[@]}" == 1 && "${registry_arguments[0]:-}" =~ ^(status|sync|rotate-key|rotate-secret)$ ]] || hive_die 'Usage: hive.sh link status|sync|rotate-key|rotate-secret'
       fi
       hive_need openssl; hive_need sha256sum; hive_manifest
       if [[ "$command" == join ]]; then
@@ -1701,6 +1701,7 @@ hive_main() {
         hive_agent_link leave
       elif [[ "${registry_arguments[0]}" == sync ]]; then
         hive_agent_link sync
+      elif [[ "${registry_arguments[0]}" == rotate-* ]]; then hive_agent_link "${registry_arguments[0]}"
       else hive_agent_link read; fi
       return;;
     plan)

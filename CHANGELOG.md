@@ -6,6 +6,8 @@ All notable changes to this project are documented in this file. The format is b
 
 ## [Unreleased]
 
+- Rotate Agent link credentials with retry after an interrupted request and manage per-server access mode from Ops.
+
 - Build and test private signed Ops and Agent candidates from main. See [the lab workflow](docs/CANDIDATES.md).
 
 ## [4.0.9] - 2026-12-12
