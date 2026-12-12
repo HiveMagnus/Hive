@@ -49,6 +49,8 @@ hive_agent_link() (
     unset token
     HIVE_HOST_SECRET_FILE=$temporary HIVE_HOST_ACTION=agent-link-join \
       hive_host "$host" "$(cat "$HIVE_ROOT/scripts/suite/agent-link-host.sh")"
+  elif [[ "$operation" == rotate-key || "$operation" == rotate-secret ]]; then
+    HIVE_HOST_ACTION=agent-link-$operation hive_host "$host" "$(cat "$HIVE_ROOT/scripts/suite/agent-link-host.sh")"
   elif [[ "$operation" == leave ]]; then
     HIVE_HOST_ACTION=agent-link-leave hive_host "$host" "$(cat "$HIVE_ROOT/scripts/suite/agent-link-host.sh")"
   elif [[ "$operation" == sync ]]; then

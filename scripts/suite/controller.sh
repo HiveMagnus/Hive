@@ -176,7 +176,7 @@ hive_runtime_files() {
     scripts/suite/post-upgrade.sh scripts/suite/setup-checklist.sh \
     scripts/suite/retention.sh scripts/suite/retention-host.sh scripts/suite/retention-schedule.sh scripts/suite/rehearsal-copy-host.sh \
     scripts/suite/add-product.sh scripts/suite/add-product-host.sh scripts/suite/product-files-host.sh scripts/suite/remove-product-host.sh \
-    scripts/suite/diagnostics.sh scripts/suite/diagnostics-host.sh \
+    scripts/suite/diagnostics.sh scripts/suite/diagnostics-host.sh scripts/suite/link-doctor-host.sh \
     scripts/suite/backup-transfer.sh scripts/suite/backup-transfer-host.sh scripts/suite/backup-signing.sh scripts/suite/backup-signing-host.sh \
     scripts/suite/uninstall.sh scripts/suite/uninstall-host.sh
 }
@@ -1468,6 +1468,7 @@ hive_status_hosts() { # REGISTRY_REPORT
 }
 
 hive_main() {
+  local HIVE_GUIDED_JOIN_TOKEN=''
   local command=install confirmed=false interactive=true hold_on_failure=false
   HIVE_ADMIN_ACCESS_SUDO_FILE=''
   HIVE_ARDENT_PROFILE=assistant HIVE_ARDENT_MODEL_URL='' HIVE_ARDENT_MODEL='' HIVE_ARDENT_RETRY_INSTALL=false HIVE_SKILLS_EXECUTOR_REGISTRY='' HIVE_SKILLS_EXECUTOR_TARGET=''
@@ -1693,7 +1694,7 @@ hive_main() {
   case "$command" in
     join|leave|link)
       if [[ "$command" == link ]]; then
-        [[ "${#registry_arguments[@]}" == 1 && "${registry_arguments[0]:-}" =~ ^(status|sync)$ ]] || hive_die 'Usage: hive.sh link status|sync'
+        [[ "${#registry_arguments[@]}" == 1 && "${registry_arguments[0]:-}" =~ ^(status|sync|rotate-key|rotate-secret)$ ]] || hive_die 'Usage: hive.sh link status|sync|rotate-key|rotate-secret'
       fi
       hive_need openssl; hive_need sha256sum; hive_manifest
       if [[ "$command" == join ]]; then
@@ -1706,6 +1707,7 @@ hive_main() {
         hive_agent_link leave
       elif [[ "${registry_arguments[0]}" == sync ]]; then
         hive_agent_link sync
+      elif [[ "${registry_arguments[0]}" == rotate-* ]]; then hive_agent_link "${registry_arguments[0]}"
       else hive_agent_link read; fi
       return;;
     plan)
@@ -1731,7 +1733,13 @@ hive_main() {
       return;;
     doctor)
       if [[ "$HIVE_JSON" == true ]]; then hive_doctor_json; return; fi
-      hive_registry_preflight; hive_firewall_doctor; hive_registry_doctor; hive_agent_dependencies_doctor; return;;
+      hive_profile_coverage_notice >&2
+      hive_registry_preflight; hive_firewall_doctor; hive_registry_doctor; hive_agent_dependencies_doctor
+      local link_checks
+      link_checks=$(hive_link_checks)
+      jq -r '.[] | "[\(.status)] \(.check) — \(.detail)"' <<< "$link_checks"
+      jq -e 'all(.[];.status!="failed")' <<< "$link_checks" >/dev/null || return 1
+      return;;
     logs) hive_logs "${registry_arguments[@]}"; return;;
     support-bundle) hive_support_bundle; return;;
     registry) hive_registry_command "${registry_arguments[@]}"; return;;
@@ -1779,6 +1787,9 @@ hive_main() {
     hive_plan_summary
   else
     hive_plan
+  fi
+  if [[ "$command" == restore || "$command" == rehearse ]] && [[ -n "${HIVE_ARCHIVE:-}" ]]; then
+    hive_profile_coverage_notice "$HIVE_ARCHIVE" >&2
   fi
   if [[ "$confirmed" != true ]]; then
     [[ "$interactive" == true && -t 0 ]] || hive_die 'Applying changes requires --yes or interactive confirmation'

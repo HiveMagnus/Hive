@@ -539,3 +539,59 @@ hive remove cindertrace --yes > /dev/null 2>&1 || fail 'remove cindertrace faile
 env_value "$install/config/oathweave-renamed.env" IAM_BROWSER_CLIENT_POLICIES | jq -e '.["hivexui-cindertrace"]==null and .["hivexui-oathweave"]!=null' >/dev/null && ! grep -q '^CINDERTRACE_' "$ingress" || fail 'remove cindertrace left its policy or route'
 
 printf 'Passed: add backs up first, configures each product (Cindertrace, ChatterMost, the collector, Magnus with its agent port, the fleet gateway, Studio, Embermend, Emberfold) as fresh setup does, gives the installed products their links, clients, grants and routes, records the components and applies them as an upgrade, resumes after interruptions, refuses unsafe states and missing dependencies, and works on fresh, migrated and external-Magnus installations; remove refuses a product others need, takes out exactly what add put in, applies it as an upgrade, keeps data unless --purge after the typed name, and allows a fresh add afterwards.\n'
+
+# The signed split manifests exclude products on the other server. Refuse those
+# requests before lifecycle work, even when the requested product is absent.
+(
+  source "$ROOT/scripts/suite/add-product.sh"
+  source "$ROOT/scripts/suite/uninstall.sh"
+  hive_die() { printf '%s\n' "$*" >&2; exit 1; }
+  HIVE_CONFIG=$temporary/kind.json
+  for operation in hive_add_product hive_remove_product; do
+    echo '{"kind":"agents"}' > "$HIVE_CONFIG"
+    for product in ardentstudio embermend cindertrace; do
+      if ( "$operation" "$product" ) > "$temporary/result" 2>&1; then fail 'Accepted Ops product on Agent'; fi
+      grep -q 'belongs on Ops' "$temporary/result" || fail 'Expected Ops product guidance'
+    done
+    echo '{"kind":"ops"}' > "$HIVE_CONFIG"
+    for product in chattermost emberfold; do
+      if ( "$operation" "$product" ) > "$temporary/result" 2>&1; then fail 'Accepted Agent product on Ops'; fi
+      grep -q 'belongs on an Agent server' "$temporary/result" || fail 'Expected Agent product guidance'
+    done
+  done
+)
+
+# A real Ops runtime must retain its edition and use the linked directory even
+# though there is no local HiveMem. Keep existing Ops grants through removal.
+fixture fresh
+oath=$install/config/oathweave.env
+runtime=$install/config/runtime.json
+controller_digest=$(source "$ROOT/scripts/suite/controller.sh"; HIVE_ROOT=$ROOT hive_controller_digest)
+jq --arg digest "$controller_digest" '.kind="ops" | .controllerSHA256=$digest | .link={protocol:1,accepts:[1],toolImage:.components["hive-registry"].image}' "$temporary/release.json" > "$temporary/new"
+mv "$temporary/new" "$temporary/release.json"
+openssl pkeyutl -sign -inkey "$temporary/publisher.key" -rawin -in "$temporary/release.json" -out "$temporary/release.json.sig"
+jq --arg digest "$(sha256sum "$temporary/release.json" | cut -d " " -f1)" ".digest=\$digest" "$install/receipt.json" > "$temporary/new"; mv "$temporary/new" "$install/receipt.json"
+jq --arg root "$install" '.kind="ops" | .tenant=.installation | .profile="custom" |
+  .bootstrap.opsLinkCaFile=.bootstrap.certificateFile |
+  del(.components.emberpath,.components.hivemem,.components["hivemem-qdrant"],.components.hiveskills) |
+  .components.magnus={host:"control",envFile:($root+"/config/magnus.env"),configDirectory:($root+"/config/magnus")} |
+  reduce ["magnus-postgres","magnus-redis"][] as $p (. ; .components[$p]={host:"control",configDirectory:($root+"/config/"+$p)})' "$configuration" > "$temporary/new"
+mv "$temporary/new" "$configuration"
+chmod 600 "$configuration"
+jq '.edition="ops" | del(.products.hivemem,.identity.clients.hivemem) | .products.magnus="/api/magnus" | .identity.clients.magnus="hivexui-magnus"' "$runtime" > "$temporary/new"
+mv "$temporary/new" "$runtime"
+printf 'MAGNUS_OATHWEAVE_IDENTITIES_JSON=[]\n' > "$install/config/magnus.env"
+chmod 600 "$install/config/magnus.env"
+printf 'IAM_LINK_OPS_GRANTS_JSON={"magnus-agent-directory":{"hiveskills":["hiveskills:deployments:execute"]}}\n' >> "$oath"
+printf '{"services":{"oathweave":{},"magnus":{},"ingress":{},"hivexui":{}}}\n' > "$install/compose.json"
+for product in cindertrace embermend ardentstudio; do
+  hive add "$product" --yes > "$temporary/product.log" 2>&1 || { cat "$temporary/product.log" >&2; fail "Ops add $product failed"; }
+  running "$product"
+  jq -e --arg p "$product" '.edition=="ops" and .products[$p]!=null and .products.hivemem==null' "$runtime" >/dev/null || fail 'Ops console changed edition'
+done
+grep -q '^ARDENT_STUDIO_AGENT_DIRECTORY_URL=' "$install/config/ardentstudio.env" || fail 'Studio missing directory'
+env_value "$oath" IAM_LINK_OPS_GRANTS_JSON | jq -e 'has("ardentstudio-hivemem") and has("cindertrace-audit-linked") and has("magnus-agent-directory")' >/dev/null || fail 'Ops grants missing'
+for product in ardentstudio embermend cindertrace; do
+  hive remove "$product" --yes > "$temporary/product.log" 2>&1 || { cat "$temporary/product.log" >&2; fail "Ops remove $product failed"; }
+done
+env_value "$oath" IAM_LINK_OPS_GRANTS_JSON | jq -e 'keys==["magnus-agent-directory"]' >/dev/null || fail 'Unexpected remaining linked grants'

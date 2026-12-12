@@ -206,7 +206,7 @@ native_backup_coverage() {
 # Say plainly when native profiles are left out, so an operator never assumes they are covered.
 native_backup_notice() {
   case $(jq -r '.reason // ""' <<< "$1") in
-    linked-ops-config-required) printf 'Hive native backup: use --ops-config for a backup that includes the linked native profiles. This archive covers the suite stores.\n' >&2;;
+    linked-ops-config-required) printf 'WARNING: This backup leaves out native agent profiles. Use --ops-config on the trusted controller to include them. This archive covers the suite stores.\n' >&2;;
     no-magnus-component) printf 'Hive native backup: native profiles not included: this host runs no Magnus component of the installation. Agents installed outside the Hive installer are not part of Hive backups.\n' >&2;;
     no-native-snapshot) printf 'Hive native backup: native profiles not included: the installed Magnus agent %s has no native-snapshot; upgrade Magnus to include agent profiles in backups.\n' "$(jq -r .agentVersion <<< "$1")" >&2;;
     agent-removed) printf 'Hive native backup: native profiles not included: the Magnus agent at %s was removed; its ownership record %s.native-owner.json remains for the %s account. Install the agent again (magnus-agent install) to include its profiles, or remove what is left (deployment/README.md#uninstalling).\n' "$(jq -r .root <<< "$1")" "$(jq -r .root <<< "$1")" "$(jq -r '.owner // "native"' <<< "$1")" >&2;;

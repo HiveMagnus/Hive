@@ -6,10 +6,10 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import {
-  createLinkJoinToken, linkCertificateSha256, readLinkRequestHeaders, verifyLinkJoinRequest, verifyLinkRequest,
+  createLinkJoinToken, linkCertificateSha256, linkRequestBodySha256, verifyLinkProof, readLinkRequestHeaders, verifyLinkJoinRequest, verifyLinkRequest,
   type LinkJoinRequest,
 } from '@hivemagnus/hive-common/link';
-import { joinAgentServer, readAgentLinkStatus, linkHttpFailure, linkTransportMessage } from './installation-link.js';
+import { joinAgentServer, readAgentLinkStatus, linkHttpFailure, linkTransportMessage, rotateAgentLink } from './installation-link.js';
 
 test('an Agent join pins Ops TLS, preserves its private credentials on retry, and authenticates link reads', async () => {
   const work = mkdtempSync(join(tmpdir(), 'hive-agent-link-'));
@@ -23,6 +23,9 @@ test('an Agent join pins Ops TLS, preserves its private credentials on retry, an
   let origin = '';
   let approved = false;
   let foreign = false;
+  let keyChanges = 0;
+  const hashes: string[] = [];
+  let activeKey: string | undefined;
   const server = createServer({ key: readFileSync(keyPath), cert: ca }, async (req, res) => {
     const send = (status: number, value: object) => {
       res.writeHead(status, { 'content-type': 'application/json' });
@@ -42,8 +45,34 @@ test('an Agent join pins Ops TLS, preserves its private credentials on retry, an
     const headers = readLinkRequestHeaders(new Headers(Object.entries(req.headers).flatMap<[string, string]>(([key, value]) =>
       value === undefined ? [] : [[key, Array.isArray(value) ? value.join(',') : value]])));
     const link = registered.at(-1);
+    if (req.method === 'POST' && headers.ok && link) {
+      const chunks: Uint8Array[] = [];
+      for await (const chunk of req) chunks.push(chunk);
+      const body = Buffer.concat(chunks).toString();
+      const path = req.url!.slice('/api/oathweave'.length);
+      const valid = verifyLinkRequest({ headers: headers.value, publicKey: activeKey ?? link.publicKey,
+        expectedServerId: link.serverId, audience: origin, method: 'POST', pathWithQuery: path, body });
+      if (!valid.ok) return send(401, {});
+      const data = JSON.parse(body);
+      if (path === '/installations/self/rotate-key') {
+        const proof = verifyLinkProof({ ...data.proof, purpose: 'rotate', origin: link.origin, serverId: link.serverId,
+          publicKey: data.publicKey, requestSha256: linkRequestBodySha256({ publicKey: data.publicKey }) });
+        if (!proof.ok) return send(401, {});
+        activeKey = data.publicKey;
+        keyChanges++;
+        res.destroy();
+        return;
+      }
+      if (path === '/installations/self/rotate-secret' && data.product === 'hivemem') {
+        hashes.push(data.sha256);
+        if (hashes.length === 1) res.destroy();
+        else res.writeHead(204).end();
+        return;
+      }
+      return send(400, {});
+    }
     if (req.url !== '/api/oathweave/installations/self' || !headers.ok || !link ||
-        !verifyLinkRequest({ headers: headers.value, publicKey: link.publicKey, expectedServerId: link.serverId,
+        !verifyLinkRequest({ headers: headers.value, publicKey: activeKey ?? link.publicKey, expectedServerId: link.serverId,
           audience: origin, method: 'GET', pathWithQuery: '/installations/self' }).ok) {
       send(403, {});
       return;
@@ -88,6 +117,22 @@ test('an Agent join pins Ops TLS, preserves its private credentials on retry, an
     assert.deepEqual(await readAgentLinkStatus(state), pending);
     approved = true;
     assert.deepEqual(await readAgentLinkStatus(state), { ...pending, status: 'active' });
+    await assert.rejects(rotateAgentLink(state, 'rotate-key'));
+    assert.equal(keyChanges, 1);
+    assert.equal(statSync(join(state, 'rotation.json')).mode & 0o777, 0o600);
+    await assert.rejects(rotateAgentLink(state, 'rotate-secret'), /pending rotation/);
+    const rotated = await rotateAgentLink(state, 'rotate-key');
+    assert.equal(rotated.status, 'active');
+    assert.notEqual(rotated.keyFingerprint, pending.keyFingerprint);
+    assert.equal(keyChanges, 1);
+    await assert.rejects(rotateAgentLink(state, 'rotate-secret'));
+    assert.equal((await rotateAgentLink(state, 'rotate-secret')).status, 'active');
+    assert.equal(hashes.length, 2);
+    assert.match(hashes[0]!, /^[a-f0-9]{64}$/);
+    assert.equal(hashes[0], hashes[1]);
+    assert.equal(existsSync(join(state, 'rotation.json')), false);
+    const replacement = readFileSync(join(state, 'agent-link.json'), 'utf8');
+    assert(!replacement.includes(persisted.clientSecrets.hivemem!));
     foreign = true;
     await assert.rejects(readAgentLinkStatus(state), /does not match/);
   } finally {

@@ -18,3 +18,22 @@ An active Agent server can obtain a signed-link Registry credential. Inventory a
 observations are retained locally with a revision and link epoch, then sent to that
 installation's Registry record. A retry retains the original sequence. When Ops suspends or
 ends the link, token issuance stops.
+
+## Credential rotation (unreleased)
+
+From the Agent controller, rotate the signing key or all linked product client
+secrets using the installed configuration. Keep the state directory private.
+
+```sh
+./hive.sh link rotate-key --config installation.json
+./hive.sh link rotate-secret --config installation.json
+./hive.sh link status --config installation.json
+./hive.sh link sync --config installation.json
+```
+
+The controller writes a protected replacement before contacting Ops. The current
+key signs the request and the replacement proves possession. A signed read checks
+the new key before promotion. Secret rotation sends each product's SHA-256 digest.
+After an interruption, repeat the same command. Keep `rotation.json` and the old
+state together. A retry checks whether the key was already accepted or reapplies
+the same secret hashes. Finish one rotation before starting another.
