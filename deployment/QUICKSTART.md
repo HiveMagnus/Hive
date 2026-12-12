@@ -71,10 +71,12 @@ and continues setup in its signed controller. For that it needs `curl`, `git`, `
 on the machine; when one is missing, setup stops and names the packages to install.
 
 If Tailscale is already logged in with HTTPS certificates enabled, setup suggests this host's
-HTTPS name and can obtain and use its certificate. Enter `tailscale` when asked for a bind address
-to use the detected tailnet address. The loopback default is for access through a tunnel or local
-reverse proxy. Tailscale remains optional: bring your own DNS name and certificate on other
-networks. For a guided Tailscale setup, the installer suggests a verified public root certificate
+HTTPS name and can obtain and use its certificate. For Ops and Agent servers, use the
+[tailnet bind and UI source range](FIREWALL.md#browser-access-on-a-new-installation).
+Through Hive 4.0.8 enter the numeric IPv4 address from `tailscale ip -4` and the intended
+operator CIDRs explicitly. Loopback is for access through a tunnel or local reverse proxy.
+On other networks, supply your own DNS name and certificate.
+For a guided Tailscale setup, the installer suggests a verified public root certificate
 for Agent link trust. Give the public Ops root certificate to the operator who joins each Agent.
 Selecting the optional local web terminal offers to prepare and use its dedicated
 account and key. After installation, setup offers the certificate renewal timer
@@ -87,10 +89,9 @@ checklist. Creating your personal administrator account remains a separate step.
 review leaves the installer's verified daily backup-pruning job under the installation operator;
 Magnus does not take control of that job. Other user cron jobs still need independent review.
 
-When the console name is this host's Tailscale name, the bind address defaults to the tailnet
-address, where that name points. Setup suggests port `4000` for Magnus host agents: without an
-agent port no host, this one included, can run Ardent agents, and a running Magnus cannot get one
-later; answer `none` to leave it out. Setup ends with the next steps: when it added you to the
+When enrolling Magnus nodes on Ops, supply a separate API listener port, such as `4000`,
+and the intended node sources. Leave the port blank if no nodes need access.
+When setup added you to the
 `docker` group, log out and back in (or run `newgrp docker`) before further commands in the shell
 you started from; it offers the `hive` command in `~/.local/bin`, which runs the installed
 release's controller from any directory (see [the hive command](README.md#the-hive-command)); and
