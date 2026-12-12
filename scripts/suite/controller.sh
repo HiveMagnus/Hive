@@ -176,7 +176,7 @@ hive_runtime_files() {
     scripts/suite/post-upgrade.sh scripts/suite/setup-checklist.sh \
     scripts/suite/retention.sh scripts/suite/retention-host.sh scripts/suite/retention-schedule.sh scripts/suite/rehearsal-copy-host.sh \
     scripts/suite/add-product.sh scripts/suite/add-product-host.sh scripts/suite/product-files-host.sh scripts/suite/remove-product-host.sh \
-    scripts/suite/diagnostics.sh scripts/suite/diagnostics-host.sh \
+    scripts/suite/diagnostics.sh scripts/suite/diagnostics-host.sh scripts/suite/link-doctor-host.sh \
     scripts/suite/backup-transfer.sh scripts/suite/backup-transfer-host.sh scripts/suite/backup-signing.sh scripts/suite/backup-signing-host.sh \
     scripts/suite/uninstall.sh scripts/suite/uninstall-host.sh
 }
@@ -993,15 +993,20 @@ hive_manifest() {
     else hive_die "The release manifest is of kind $manifest_kind and the installation file says kind $installation_kind: use the manifest of the installation's kind"; fi
   fi
   if [[ -n "$installation_kind" ]]; then
-    jq -e --slurpfile config "$HIVE_CONFIG" '
+    jq -e '.controllerSHA256|type=="string" and test("^[a-f0-9]{64}$")' "$HIVE_MANIFEST" >/dev/null ||
+      hive_die "Invalid controller digest for release $HIVE_VERSION. Use the verified release checkout."
+    jq -e '
       def protocol: type=="number" and floor==. and .>=1 and .<=65535;
-      (.controllerSHA256|type=="string" and test("^[a-f0-9]{64}$")) and
       (.link.toolImage|type=="string" and test("^[a-zA-Z0-9./:_-]+@sha256:[a-f0-9]{64}$")) and
       (if .kind=="ops" then .link.toolImage==.components["hive-registry"].image else true end) and
       (.link|(.protocol|protocol) and (.accepts|type=="array" and length>=1 and (unique|length)==length and all(.[];protocol)) and
-        (.protocol as $own | .accepts|index($own)!=null)) and
-      ($config[0].ops.linkProtocol as $peer | $peer==null or (.link.accepts|index($peer)!=null))
-    ' "$HIVE_MANIFEST" >/dev/null || hive_die 'The signed release needs a valid controller digest and link contract that accepts the configured Ops link protocol'
+        (.protocol as $own | .accepts|index($own)!=null))
+    ' "$HIVE_MANIFEST" >/dev/null || hive_die "Invalid signed link contract for release $HIVE_VERSION. Use the verified release pair."
+    local peer
+    peer=$(jq -r '.ops.linkProtocol // empty' "$HIVE_CONFIG")
+    if [[ -n "$peer" ]] && ! jq -e --argjson peer "$peer" '.link.accepts|index($peer)!=null' "$HIVE_MANIFEST" >/dev/null; then
+      hive_die "Agent link protocol $(jq -r .link.protocol "$HIVE_MANIFEST") does not accept Ops protocol $peer. Choose a compatible signed release pair."
+    fi
   fi
   # Reject hidden privileged mounts and unsupported release/config mismatches.
   jq -e --slurpfile config "$HIVE_CONFIG" '
@@ -1689,7 +1694,7 @@ hive_main() {
   case "$command" in
     join|leave|link)
       if [[ "$command" == link ]]; then
-        [[ "${#registry_arguments[@]}" == 1 && "${registry_arguments[0]:-}" =~ ^(status|sync)$ ]] || hive_die 'Usage: hive.sh link status|sync'
+        [[ "${#registry_arguments[@]}" == 1 && "${registry_arguments[0]:-}" =~ ^(status|sync|rotate-key|rotate-secret)$ ]] || hive_die 'Usage: hive.sh link status|sync|rotate-key|rotate-secret'
       fi
       hive_need openssl; hive_need sha256sum; hive_manifest
       if [[ "$command" == join ]]; then
@@ -1702,6 +1707,7 @@ hive_main() {
         hive_agent_link leave
       elif [[ "${registry_arguments[0]}" == sync ]]; then
         hive_agent_link sync
+      elif [[ "${registry_arguments[0]}" == rotate-* ]]; then hive_agent_link "${registry_arguments[0]}"
       else hive_agent_link read; fi
       return;;
     plan)
@@ -1727,7 +1733,13 @@ hive_main() {
       return;;
     doctor)
       if [[ "$HIVE_JSON" == true ]]; then hive_doctor_json; return; fi
-      hive_registry_preflight; hive_firewall_doctor; hive_registry_doctor; hive_agent_dependencies_doctor; return;;
+      hive_profile_coverage_notice >&2
+      hive_registry_preflight; hive_firewall_doctor; hive_registry_doctor; hive_agent_dependencies_doctor
+      local link_checks
+      link_checks=$(hive_link_checks)
+      jq -r '.[] | "[\(.status)] \(.check) — \(.detail)"' <<< "$link_checks"
+      jq -e 'all(.[];.status!="failed")' <<< "$link_checks" >/dev/null || return 1
+      return;;
     logs) hive_logs "${registry_arguments[@]}"; return;;
     support-bundle) hive_support_bundle; return;;
     registry) hive_registry_command "${registry_arguments[@]}"; return;;
@@ -1775,6 +1787,9 @@ hive_main() {
     hive_plan_summary
   else
     hive_plan
+  fi
+  if [[ "$command" == restore || "$command" == rehearse ]] && [[ -n "${HIVE_ARCHIVE:-}" ]]; then
+    hive_profile_coverage_notice "$HIVE_ARCHIVE" >&2
   fi
   if [[ "$confirmed" != true ]]; then
     [[ "$interactive" == true && -t 0 ]] || hive_die 'Applying changes requires --yes or interactive confirmation'

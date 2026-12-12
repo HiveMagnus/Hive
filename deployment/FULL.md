@@ -1375,14 +1375,13 @@ Magnus's fleet nodes then appear as Cindertrace targets, and its `magnus` events
 Cindertrace's collector can pull the suite audit export (HiveAuditRecord v1) of HiveMem,
 HiveSkills, Ardent Project Studio and Embermend, under the sources of the same names.
 
-No Hive release turns this on yet. `hive_audit_collection_releases` in
-`scripts/suite/audit-collection.sh` names no version for any product, so `install` and `upgrade`
-configure none of the settings below. This section describes what a release that names those
-versions will configure. On a Hive 4 Ops server, Agent server audit is not collected either; see
+Hive 4.0.9 leaves these settings unset. The unreleased controller checks the signed
+versions against the first supported exports and selects only reachable HTTPS
+endpoints. Studio and Embermend use internal HTTP in the 4.0.9 pair and remain
+excluded. For linked products on Agent servers, see
 [Hive Ops](OPS.md#cindertrace-and-agent-server-audit).
 
-Once a release names those versions, when an installation includes Cindertrace and one or more
-of these products, `install` and every `upgrade` configure it, before the pre-change backup:
+For eligible local products the controller prepares the following settings.
 
 | Where | What |
 |---|---|

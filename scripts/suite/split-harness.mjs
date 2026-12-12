@@ -19,6 +19,7 @@ function check(ok, message) { if (!ok) throw new Error(message); }
 function run(command, args, cwd = root, input) {
   const child = spawnSync(command, args, { cwd, input, encoding: 'utf8', timeout: 900_000,
     maxBuffer: 16 * 1024 * 1024, env: { ...process.env, HIVE_SETUP_LOCAL: 'no' } });
+  if (child.status !== 0 && args[0] === 'join' && /HTTP 409\b/.test(child.stderr)) throw new Error('Join refused by Ops with HTTP 409');
   check(child.status === 0, `${command.split('/').pop()} ${args[0]} failed (exit ${child.status})`);
   return child.stdout.trim();
 }
@@ -34,7 +35,7 @@ export function call(site, path, { method = 'GET', data, headers = {}, expected 
       response.on('data', part => { raw += part; });
       response.on('error', reject);
       response.on('end', () => {
-        if (response.statusCode !== expected) return reject(new Error(`${method} ${path} returned HTTP ${response.statusCode}`));
+        if (!(Array.isArray(expected) ? expected.includes(response.statusCode) : response.statusCode === expected)) return reject(new Error(`${method} ${path} returned HTTP ${response.statusCode}`));
         try { resolve({ body: raw ? JSON.parse(raw) : null, cookies: response.headers['set-cookie'] ?? [] }); }
         catch { reject(new Error(`Invalid response for ${path}`)); }
       });
@@ -94,14 +95,20 @@ function site(output, controller, version, address, name, port, ops, nativePort)
   return { id, directory, config, ca, origin, hive };
 }
 
-export function prepare({ output, version, address, nativePort, opsName = 'ops.example.com', agentName = 'agents.example.com' }) {
+export function prepare({ output, version, agentVersion = version, address, nativePort, opsName = 'ops.example.com', agentName = 'agents.example.com' }) {
   check(process.getuid() !== 0 && /^\/[a-zA-Z0-9_./-]+$/.test(output) && resolve(output) === output, 'Use an unprivileged operator and a new absolute directory');
   check(isIPv4(address) && /^172\.(1[6-9]|2\d|3[01])\.\d+\.\d+$/.test(address) && opsName !== agentName && !opsName.endsWith('.') && !agentName.endsWith('.'), 'Use the private Docker bridge address and distinct DNS names');
   check(/^4\.\d+\.\d+$/.test(version), 'Expected a published Hive 4 version');
   mkdirSync(output, { mode: 0o700 });
   const controller = checkout(output, version);
   const ops = site(output, controller, version, address, opsName, 18443, null, nativePort);
-  const agent = site(output, controller, version, address, agentName, 19443, ops);
+  let agentController = controller;
+  if (agentVersion !== version) {
+    const previous = join(output, 'previous');
+    mkdirSync(previous, { mode: 0o700 });
+    agentController = checkout(previous, agentVersion);
+  }
+  const agent = site(output, agentController, agentVersion, address, agentName, 19443, ops);
   return { ops, agent };
 }
 
@@ -129,6 +136,8 @@ export async function scopedReads(ops, agent) {
       data: new URLSearchParams({ client_id: clientId, ...fields }) });
     check(!response.cookies.some(value => value.startsWith('__Host-oathweave_sso=')), 'Agent received Ops session cookie');
     check(response.body.refresh_token, 'Missing rotating refresh grant');
+    const { iat, exp } = claims(response.body.access_token);
+    check(Number.isInteger(iat) && Number.isInteger(exp) && exp > iat && exp - iat <= 900, 'Unexpected access token lifetime');
     return response.body;
   };
   let grant = await exchange({ grant_type: 'authorization_code', code: body.code, code_verifier: verifier, redirect_uri: redirectUri });
@@ -141,20 +150,33 @@ export async function scopedReads(ops, agent) {
     tokens[product] = grant.access_token;
     console.log(product, 'scoped read passed');
   }
-  return { tokens, grant, clientId };
+  async function expectDenied() {
+    await call(agent, '/api/oathweave/oauth/token', { method: 'POST', headers: { Origin: agent.origin }, expected: [400, 401, 403],
+      data: new URLSearchParams({ client_id: clientId, grant_type: 'refresh_token', refresh_token: grant.refresh_token,
+        audience: 'hivemem@' + agent.id }) });
+    const denied = await call(ops, '/api/oathweave/oauth/authorize', { method: 'POST', expected: [400, 401, 403],
+      headers: { ...headers, Cookie: session.split(';')[0] }, data: { ...authorization, state: nonce(), nonce: nonce(),
+        codeChallenge: createHash('sha256').update(nonce()).digest('base64url') } });
+    check(!denied.body?.code, 'An inactive Agent received an authorization code');
+  }
+  return { tokens, grant, clientId, expectDenied };
 }
 
 export async function installPair(options) {
   const { ops, agent } = prepare(options);
   ops.hive('init', '--yes');
   ops.hive('install', '--yes');
+  return joinAgent(options, ops, agent);
+}
+
+export async function joinAgent(options, ops, agent) {
   const login = await call(ops, '/api/oathweave/auth/login', { method: 'POST', data: credentials(ops) });
   const operator = login.body.accessToken;
   check(operator, 'Missing operator access token');
-  const operatorFile = join(options.output, 'operator.token');
+  const operatorFile = join(options.output, agent.id + '.operator.token');
   save(operatorFile, operator);
   const manage = (...args) => JSON.parse(ops.hive('agent-servers', ...args, '--operator-token-file', operatorFile));
-  const file = join(options.output, 'join.token');
+  const file = join(options.output, agent.id + '.join.token');
   save(file, manage('token').token);
   const pending = JSON.parse(agent.hive('join', '--join-token-file', file, '--agent-ca-file', agent.ca));
   check(pending.status === 'pending' && pending.serverId === agent.id &&
@@ -163,7 +185,7 @@ export async function installPair(options) {
   check(JSON.parse(agent.hive('link', 'status')).status === 'active', 'Agent did not confirm approval');
   const headers = { Authorization: 'Bearer ' + operator };
   const role = await call(ops, '/api/oathweave/roles', { method: 'POST', headers, expected: 201,
-    data: { name: 'SPLIT_FIXTURE', label: 'Agent fixture', permissions: ['router:providers:read', 'hivemem:admin:all', 'hiveskills:admin'] } });
+    data: { name: 'SPLIT_' + agent.id.split('-').at(-1).toUpperCase(), label: 'Agent fixture', permissions: ['router:providers:read', 'hivemem:admin:all', 'hiveskills:admin'] } });
   await call(ops, '/api/oathweave/installations/' + agent.id + '/roles', { method: 'PUT', headers, expected: 204,
     data: { userId: claims(operator).sub, roleId: role.body.role.id } });
   agent.hive('init', '--yes');
@@ -171,4 +193,8 @@ export async function installPair(options) {
   ops.hive('doctor');
   agent.hive('doctor');
   return { ops, agent, manage, session: await scopedReads(ops, agent) };
+}
+
+export function anotherAgent(options, ops, name, port) {
+  return site(options.output, join(options.output, 'controller'), options.version, options.address, name, port, ops);
 }
