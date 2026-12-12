@@ -6,6 +6,8 @@ All notable changes to this project are documented in this file. The format is b
 
 ## [Unreleased]
 
+- Guided setup reads the Ops address from the join token, offers a Magnus listener and prints next steps for each server kind.
+
 - Build and test private signed Ops and Agent candidates from main. See [the lab workflow](docs/CANDIDATES.md).
 
 ## [4.0.9] - 2026-12-12
