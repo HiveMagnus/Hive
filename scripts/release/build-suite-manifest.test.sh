@@ -731,11 +731,11 @@ kind_check() { # MANIFEST KIND
 }
 sign "$temporary/release.json"
 kind_check "$temporary/release.json" '' || { cat "$temporary/kind.log" >&2; echo 'A suite 3 installation was refused its own manifest' >&2; exit 1; }
-# A suite 3 installation is told that it must be converted, not to look for a manifest of its kind.
+# A Suite 3 installation must be refused without directing the operator to a conversion.
 for pair in "$ops:" "$agents:"; do
   if kind_check "${pair%%:*}" ''; then echo "A suite 3 installation took a Hive 4 manifest: $pair" >&2; exit 1; fi
-  grep -q 'this is a suite 3 installation' "$temporary/kind.log" && grep -q 'must be converted before it can take a Hive 4 release, and the conversion arrives with Hive 4.0' "$temporary/kind.log" &&
-    ! grep -q "manifest of the installation's kind" "$temporary/kind.log" || { cat "$temporary/kind.log" >&2; echo "A suite 3 installation was not told about the conversion: $pair" >&2; exit 1; }
+  grep -q 'this is a suite 3 installation' "$temporary/kind.log" && grep -q 'Suite 3 migration is retired' "$temporary/kind.log" &&
+    ! grep -q "manifest of the installation's kind" "$temporary/kind.log" || { cat "$temporary/kind.log" >&2; echo "A suite 3 installation did not receive the retirement notice: $pair" >&2; exit 1; }
 done
 for pair in "$ops:agents" "$agents:ops"; do
   if kind_check "${pair%%:*}" "${pair##*:}"; then echo "An installation took the manifest of another kind: $pair" >&2; exit 1; fi
