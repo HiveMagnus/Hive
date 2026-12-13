@@ -11,6 +11,7 @@ openssl pkey -in "$temporary/key" -pubout -out "$temporary/trust/publisher.pub" 
 fingerprint=$(openssl pkey -pubin -in "$temporary/trust/publisher.pub" -outform DER | sha256sum | cut -d ' ' -f1)
 printf '{}\n' > "$temporary/releases/1.2.3.json"
 printf '{}\n' > "$temporary/releases/1.2.3.inputs.json"
+printf '{}\n' > "$temporary/releases/1.2.3.reviewed-extensions.json"
 printf '{}\n' > "$temporary/releases/1.2.2.json"
 for file in README.md deployment/README.md deployment/QUICKSTART.md; do printf './hive.sh --release 1.2.3\n' > "$temporary/$file"; done
 start='<!-- upgrade-matrix:start (generated from deployment/upgrade-matrix.json by scripts/release/upgrade-matrix.mjs --write) -->'
