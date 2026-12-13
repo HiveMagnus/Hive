@@ -1,5 +1,7 @@
 # Install Hive 4
 
+[Create your first running agent on two hosts](FIRST_AGENT.md)
+
 Install one **Ops server** for identity and fleet management. Join an **Agent
 server** for model routing, memory and skills. Repeat the Agent steps for each
 additional host.
