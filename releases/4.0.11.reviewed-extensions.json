@@ -1,0 +1,14 @@
+{
+  "schema": 1,
+  "version": 1,
+  "issued": "2026-12-13T03:56:26Z",
+  "entries": [
+    {
+      "core": "3.10.3",
+      "integrity": "sha512-PuTekST5PNsjXQFSeKUALX7B6rqsDYqWgXEfLk7XW/k0DYUPEEi4HdQB4HjIrmOV11N341+5JhMBf4wnnKOWYg==",
+      "name": "@hivemagnus/lucent",
+      "packageTreeSha256": "c845fe02cc92b51edbe2f18b944de71466660bb3da862a35edab0325f69e03cb",
+      "version": "0.4.0"
+    }
+  ]
+}

@@ -44,7 +44,7 @@
   },
   "components": {
     "ardentstudio": {
-      "image": "ghcr.io/hivemagnus/ardent-studio@sha256:3ff6d8321b5d65b2a416aa6a113294ba2d7df0d56a718adcbf4e5e8682224f99",
+      "image": "ghcr.io/hivemagnus/ardent-studio@sha256:f50405af4c9f9a3ed89ff1515331f93ca8303d1d3cd254588790506bc6f319bb",
       "kind": "application",
       "storageFormat": "ardentstudio-schema-18",
       "service": {
@@ -72,7 +72,7 @@
           "/data/migration-backups"
         ]
       },
-      "version": "0.14.0",
+      "version": "0.15.0",
       "catalog": {
         "displayName": "Ardent Project Studio",
         "description": "Team projects for Ardent agents: team assignment, the conversation room and deliverable review.",
@@ -598,7 +598,7 @@
       }
     },
     "hivexui": {
-      "image": "ghcr.io/hivemagnus/hivexui-ops@sha256:4140df1c56166a8bcf78bdc6f194cf78f682d94ed32308df2173fa6b928a8296",
+      "image": "ghcr.io/hivemagnus/hivexui-ops@sha256:df31eabae4b7c6060225def1494d53721c79f33d8825449f9c525311a288477b",
       "kind": "static-ui",
       "service": {
         "user": "101:101",
@@ -616,7 +616,7 @@
           "retries": 20
         }
       },
-      "version": "0.26.0",
+      "version": "0.27.0",
       "catalog": {
         "displayName": "HiveXUI",
         "description": "The browser console for every installed Hive:Magnus product.",
@@ -762,6 +762,10 @@
         "integrity": "sha512-JFTVZrpnCDLb12AuA1H/P/hwjwLljWli7XmfaTjwmXEJkgIjgXioMaVdpx+eSFG3WnLAqCOlUcFp9nlK8ccTiw==",
         "name": "@hivemagnus/magnus-agent",
         "version": "4.7.0"
+      },
+      "reviewedExtensions": {
+        "version": 1,
+        "sha256": "663e35618f75811aa5bbff0f93ddc6c4a38400815beee32ff6e00d8b60ea02a7"
       },
       "catalog": {
         "displayName": "Magnus",
@@ -1068,7 +1072,7 @@
       }
     }
   },
-  "controllerSHA256": "63e7ba50d70be66f081f1038f4d7d67f00cd2a1ea302b69cd55cd69e07dec19c",
+  "controllerSHA256": "a06767be74c13115b688602bab201abc9f4d81fc3563c1814852cb58e6493492",
   "link": {
     "protocol": 1,
     "accepts": [

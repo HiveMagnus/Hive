@@ -13,12 +13,12 @@
   },
   "products": {
     "ardentstudio": {
-      "image": "ghcr.io/hivemagnus/ardent-studio:0.14.0",
+      "image": "ghcr.io/hivemagnus/ardent-studio:0.15.0",
       "platforms": [
         "linux/amd64",
         "linux/arm64"
       ],
-      "version": "0.14.0"
+      "version": "0.15.0"
     },
     "chat-migrator": {
       "image": "ghcr.io/hivemagnus/chattermost-migrator:0.14.0",
@@ -45,12 +45,12 @@
       "version": "0.14.1"
     },
     "emberfold": {
-      "image": "ghcr.io/hivemagnus/emberfold:0.9.0-node26.15.0",
+      "image": "ghcr.io/hivemagnus/emberfold:0.10.0",
       "platforms": [
         "linux/amd64",
         "linux/arm64"
       ],
-      "version": "0.9.0"
+      "version": "0.10.0"
     },
     "embermend": {
       "image": "ghcr.io/hivemagnus/embermend:0.9.0",
@@ -77,12 +77,12 @@
       "version": "1.10.0"
     },
     "hivemem": {
-      "image": "ghcr.io/hivemagnus/hivemem:1.16.0",
+      "image": "ghcr.io/hivemagnus/hivemem:1.17.0",
       "platforms": [
         "linux/amd64",
         "linux/arm64"
       ],
-      "version": "1.16.0"
+      "version": "1.17.0"
     },
     "hiveskills": {
       "image": "ghcr.io/hivemagnus/hiveskills:1.15.0",
@@ -93,20 +93,20 @@
       "version": "1.15.0"
     },
     "hivexui": {
-      "image": "ghcr.io/hivemagnus/hivexui-ops:0.26.0",
+      "image": "ghcr.io/hivemagnus/hivexui-ops:0.27.0",
       "platforms": [
         "linux/amd64",
         "linux/arm64"
       ],
-      "version": "0.26.0"
+      "version": "0.27.0"
     },
     "hivexui-agents": {
-      "image": "ghcr.io/hivemagnus/hivexui-agents:0.26.0",
+      "image": "ghcr.io/hivemagnus/hivexui-agents:0.27.0",
       "platforms": [
         "linux/amd64",
         "linux/arm64"
       ],
-      "version": "0.26.0"
+      "version": "0.27.0"
     },
     "ingress": {
       "image": "ghcr.io/hivemagnus/hive-ingress:2.0.12",
@@ -141,6 +141,19 @@
       ],
       "version": "2.13.0"
     }
+  },
+  "reviewedExtensions": {
+    "entries": [
+      {
+        "core": "3.10.3",
+        "integrity": "sha512-PuTekST5PNsjXQFSeKUALX7B6rqsDYqWgXEfLk7XW/k0DYUPEEi4HdQB4HjIrmOV11N341+5JhMBf4wnnKOWYg==",
+        "name": "@hivemagnus/lucent",
+        "packageTreeSha256": "c845fe02cc92b51edbe2f18b944de71466660bb3da862a35edab0325f69e03cb",
+        "version": "0.4.0"
+      }
+    ],
+    "issued": "2026-12-13T03:56:26Z",
+    "version": 1
   },
   "schema": 1,
   "storageRecovery": "embermend-postgres-runtime2-unversioned",
