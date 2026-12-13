@@ -156,7 +156,7 @@ hive_release_newest_signed() {
       -sigfile "$HIVE_ROOT/releases/$name.json.sig" >/dev/null 2>&1 || continue
     printf '%s\n' "$HIVE_ROOT/releases/$name.json"
     break
-  done < <(find "$HIVE_ROOT/releases" -maxdepth 1 -type f -name '[0-9]*.[0-9]*.[0-9]*.json' ! -name '*.inputs.json' -printf '%f\n' | sed 's/\.json$//' | sort -rV)
+  done < <(find "$HIVE_ROOT/releases" -maxdepth 1 -type f -regextype posix-extended -regex '.*/[0-9]+\.[0-9]+\.[0-9]+\.json' -printf '%f\n' | sed 's/\.json$//' | sort -rV)
 }
 
 # Withdrawn releases: the newest signed manifest in this checkout lists the releases its publisher

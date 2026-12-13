@@ -248,6 +248,9 @@ jq -n '{schema:1,version:"2.0.99",withdrawn:[{version:"2.0.5",action:"refuse",re
 jq -n '{schema:1,version:"2.0.100",withdrawn:[{version:"2.0.6",action:"refuse",reason:"Unsigned"}]}' > "$TEST_ROOT/releases/2.0.100.json"
 printf 'not a signature' > "$TEST_ROOT/releases/2.0.100.json.sig"
 openssl pkeyutl -sign -inkey "$temporary/key" -rawin -in "$TEST_ROOT/releases/2.0.99.json" -out "$TEST_ROOT/releases/2.0.99.json.sig"
+# The same publisher also signs the extension list. It cannot replace the withdrawal policy.
+printf '%s\n' '{"schema":1,"version":1,"entries":[]}' > "$TEST_ROOT/releases/2.0.99.reviewed-extensions.json"
+openssl pkeyutl -sign -inkey "$temporary/key" -rawin -in "$TEST_ROOT/releases/2.0.99.reviewed-extensions.json" -out "$TEST_ROOT/releases/2.0.99.reviewed-extensions.json.sig"
 reject bash "$TEST_ROOT/hive.sh" plan --release 2.0.5
 grep -q 'Release 2.0.5 was withdrawn: Synthetic defect. Use 2.0.6 instead.' "$temporary/error" || fail 'A withdrawn release was not refused with its reason'
 printf '%s\n' '{"draft":false,"prerelease":false,"tag_name":"v2.0.5"}' > "$TEST_API"
