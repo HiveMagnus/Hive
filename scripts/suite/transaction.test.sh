@@ -65,9 +65,15 @@ grep -q 'that this transaction took is missing' "$temporary/host.log" && [[ ! -e
   HIVE_CONFIG=$temporary/config.json HIVE_ARCHIVE='' HIVE_ROOT=$ROOT
   for stub in hive_registry_provision hive_memory_credential_provision hive_audit_collection_provision hive_security_inventory_provision hive_registry_refresh_ingress hive_doctor hive_stage hive_native_begin_all hive_registry_begin hive_registry_complete hive_checklist_report hive_install_summary hive_initialize; do eval "$stub() { :; }"; done
   hive_all() { printf '%s %s\n' "$1" "$HIVE_ARCHIVE" >> "$temporary/calls"; }
+  hive_registry_begin() { HIVE_CHECKLIST='[]'; }
+  hive_registry_complete() { printf 'registry-complete\n' >> "$temporary/calls"; }
+  hive_verify_upgrade_checklist() { printf 'verify-upgrade\n' >> "$temporary/calls"; }
+  hive_checklist_report() { printf 'report-checklist\n' >> "$temporary/calls"; }
   hive_transaction_archive() { printf 'pre-upgrade-20261128000000-0123abcd\n'; }
   : > "$temporary/calls"; (HIVE_OPERATION=upgrade hive_lifecycle upgrade) > /dev/null 2>&1 || exit 1
   grep -qx 'backup pre-upgrade-20261128000000-0123abcd' "$temporary/calls" || exit 2
+  grep -E '^registry-complete$|^complete |^verify-upgrade$|^report-checklist$' "$temporary/calls" |
+    cut -d' ' -f1 | cmp -s - <(printf 'registry-complete\ncomplete\nverify-upgrade\nreport-checklist\n') || exit 7
   # Nothing to continue: a new archive.
   hive_transaction_archive() { :; }
   : > "$temporary/calls"; (HIVE_OPERATION=upgrade hive_lifecycle upgrade) > /dev/null 2>&1 || exit 3

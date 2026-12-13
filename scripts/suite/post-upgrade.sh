@@ -69,19 +69,25 @@ hive_post_upgrade_node_keys() {
   local summary
   jq -e '.components.magnus!=null or .external.magnus!=null' "$HIVE_CONFIG" >/dev/null || return 0
   hive_magnus_node_keys_only || return 0
-  if jq -e '.components.magnus!=null' "$HIVE_CONFIG" >/dev/null && summary=$(hive_magnus_node_summary 2>/dev/null) && jq -e '.supported==true' <<< "$summary" >/dev/null 2>&1; then
-    if jq -e '.enforceReady==true' <<< "$summary" >/dev/null; then
+  if jq -e '.components.magnus!=null' "$HIVE_CONFIG" >/dev/null && summary=$(hive_magnus_node_summary 2>/dev/null) &&
+      jq -e '.supported==true and (.enforceReady|type=="boolean") and (.blockers|type=="array") and (.enforceReady == (.blockers|length==0))' <<< "$summary" >/dev/null 2>&1; then
+    if jq -e '.enforceReady' <<< "$summary" >/dev/null; then
       printf -- '- Magnus node keys: no blockers; every agent authenticates with its own key (mode %s).\n' "$(jq -r '.mode // "unknown"' <<< "$summary")"
       hive_post_upgrade_done magnus-node-keys
     else
-      printf -- '- Magnus node keys: %s\n' "$(jq -r '[.blockers[]|"\(.code) (\(.count))"]|join(", ")' <<< "$summary")"
-      printf '  Enroll or upgrade those agents: ./hive.sh magnus-agent install --config %s --host HOST enrolls an agent without a key with a one-time token. Magnus lists the nodes in GET /api/v1/node-credentials/summary. See UPGRADING.md, "Magnus 3.0.0: node keys only".\n' "${HIVE_REGISTRY_ORIGINAL_CONFIG:-$HIVE_CONFIG}"
+      printf -- '- Magnus node keys need attention:\n'
+      jq -r '.blockers[] | (.nodes // []) as $nodes |
+        "    \(.code) (\(.count))",
+        ($nodes[] | "      \(.name // .id) (\(.id))"),
+        (if .code!="SERVER_KEY_UNAVAILABLE" and .count>($nodes|length)
+          then "      Magnus omitted \(.count-($nodes|length)) node names for this blocker." else empty end)' <<< "$summary"
+      printf '  Review each listed node and blocker in Magnus before changing credentials. See UPGRADING.md, "Magnus 3.0.0: node keys only".\n'
     fi
     if jq -e '.modeDeprecated==true' <<< "$summary" >/dev/null; then
       printf '  Magnus runs with an explicit NODE_AUTH_MODE=%s, which is deprecated and removed in its next major: remove it from magnus.env once the summary has no blockers.\n' "$(jq -r .mode <<< "$summary")"
     fi
   else
-    printf -- '- Magnus node keys: this Magnus accepts node keys only. Check its fleet summary, GET /api/v1/node-credentials/summary (ADMIN): enforceReady must be true. See UPGRADING.md, "Magnus 3.0.0: node keys only".\n'
+    printf -- '- Magnus node keys could not be verified. Check its fleet summary, GET /api/v1/node-credentials/summary (ADMIN). See UPGRADING.md, "Magnus 3.0.0: node keys only".\n'
   fi
 }
 
@@ -100,10 +106,32 @@ hive_post_upgrade_ardent() {
   if [[ "$lagging" == null ]]; then
     printf -- '- Ardent: Magnus could not be asked from here about its Ardent installations.\n'
   else
-    printf -- '- Ardent: %s installation(s) to update:\n' "$(jq -r length <<< "$lagging")"
-    jq -r '.[]|"    \(.name): \(.reason)"' <<< "$lagging"
+    printf -- '- Ardent: %s node(s) need attention:\n' "$(jq -r length <<< "$lagging")"
+    jq -r '.[]|"    \(.name)\(if .nodeId then " ("+.nodeId+")" else "" end): \(.reason)"' <<< "$lagging"
   fi
-  printf '  In HiveXUI, open Magnus > Ardent > Installations. Stop running profiles, choose Update package, then start them again. Rerun post-upgrade to confirm, or record it with ./hive.sh setup done ardent-packages-updated.\n'
+  printf '  In HiveXUI, open Magnus > Ardent > Installations. Restore access to nodes that did not answer. To update a package, stop its running profiles, choose Update package, then start the profiles again. Rerun post-upgrade to confirm.\n'
+}
+
+# The upgrade has activated the new services and published the checklist. Check
+# them without changing credentials, replacing runtimes, or restarting products.
+# Keep a failed or unavailable check pending so a follow-up can verify it.
+hive_verify_upgrade_checklist() {
+  local HIVE_POST_UPGRADE_CHECKLIST=$HIVE_CHECKLIST clients
+  if jq -e 'any(.[]; .id=="magnus-node-keys" and .status=="pending")' <<< "$HIVE_POST_UPGRADE_CHECKLIST" >/dev/null; then
+    hive_post_upgrade_node_keys
+  fi
+  if jq -e 'any(.[]; .id=="oathweave-console-clients" and .status=="pending")' <<< "$HIVE_POST_UPGRADE_CHECKLIST" >/dev/null; then
+    if clients=$(hive_post_upgrade_run console-clients check 2>&1); then
+      printf -- '- Oathweave: HiveXUI browser clients verified.\n'
+      hive_post_upgrade_done oathweave-console-clients
+    else
+      printf -- '- Oathweave: browser sign-in needs verification or repair.\n%s\n' "$clients"
+    fi
+  fi
+  if jq -e 'any(.[]; .id=="ardent-packages-updated" and .status=="pending")' <<< "$HIVE_POST_UPGRADE_CHECKLIST" >/dev/null; then
+    hive_post_upgrade_ardent
+  fi
+  HIVE_CHECKLIST=$HIVE_POST_UPGRADE_CHECKLIST
 }
 
 # Browser sign-in, whatever set the installation up: Oathweave's browser issuer, discovery URLs

@@ -201,7 +201,7 @@ opens automatically.
 2. **Identity** — review SOUL.md and IDENTITY.md. The trial kept the defaults.
 3. **Model** — choose **llama.cpp server**. Enter the reachable OpenAI-compatible
    base URL including `/v1` and the exact model name. Select **Enable Lucent
-   0.3.2**. Keep the required HiveMem enrollment and default skills.
+   0.4.0**. Keep the required HiveMem enrollment and default skills.
 4. **Review** — check the node, model and profile, then select **Deploy**.
    Wait for **HiveMem ready** and **Running**. Lucent is installed and starts
    **Off**. Changing its operating mode is separate from this test.

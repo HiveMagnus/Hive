@@ -117,11 +117,12 @@ settled once. A skipped item stays skipped. Settle any item by hand:
 ./hive.sh setup skip certificate-renewal
 ```
 
-`./hive.sh post-upgrade` marks each item it completes as done at once, and lists the items still
-pending at its end. A step HiveXUI finds done while the registry still says pending shows as
-"looks done"; run `post-upgrade` or `setup done ID` to record it. The checklist needs the Hive
-Registry 1.3.0 or later, which the release pins; with an earlier registry, nothing is recorded and
-the commands above say so.
+The upgrade verifies node keys, browser clients and Ardent packages after activation.
+It records successful checks and reports any nodes and clients that need attention.
+`./hive.sh post-upgrade` can check again after a repair. A step HiveXUI finds
+in place before the Registry records completion shows as "Looks done".
+The checklist requires Hive Registry 1.3.0 or later. With an earlier Registry, the commands
+report that they could not record completion.
 
 ## Hive Registry inventory
 

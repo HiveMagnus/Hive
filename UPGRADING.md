@@ -47,6 +47,14 @@ linked HiveSkills pull executor. Only fresh empty nodes qualify for the
 [Ardent review](deployment/AGENT_SERVERS.md#approve-managed-ardent-actions).
 Existing work needs independent review. Check link status, sync and run doctor.
 
+After activation, check Setup for any pending node keys, browser clients or
+Ardent packages. Run `./hive.sh post-upgrade` to repeat the checks. The
+[signed extension list](docs/RELEASING.md#the-signed-reviewed-extension-list)
+reviews Lucent 0.4.0 for Ardent 3.10.3. Install that list on standalone
+Magnus nodes before updating their Ardent package. Check exact peer versions
+for retained plugins and stop the affected profiles before updating.
+Restart them and verify their status afterwards.
+
 
 ### Standalone and Suite 3 compatibility
 

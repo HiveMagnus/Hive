@@ -42,7 +42,7 @@ grep -qx 'magnus-agent install' "$calls" || fail 'An older installer agent was n
 ! grep -qx 'magnus-agent enroll' "$calls" || fail 'A package update requested full-node enrollment'
 grep -qx 'console-clients add' "$calls" || fail 'Missing browser clients were not checked'
 grep -q 'this release pins 2.4.3' "$temporary/output" || fail 'The pinned agent version was not reported'
-grep -q 'Update package' "$temporary/output" || fail 'The Ardent package step was not listed'
+grep -q 'Ardent > Installations' "$temporary/output" || fail 'The Ardent package step was not listed'
 # Upgraded agents are left to Magnus's automatic binding of their node keys: nothing is issued.
 grep -q 'Its node key: nothing to do' "$temporary/output" && grep -q 'Upgraded agents bind their node keys automatically' "$temporary/output" || fail 'The node key step of upgraded agents was not explained'
 
@@ -155,11 +155,11 @@ grep -qx 'registry PUT /v1/setup/items/ardent-packages-updated {"status":"done"}
 [[ $(grep -n 'magnus-agent status' "$calls" | cut -d: -f1) -lt $(grep -nx ardent "$calls" | cut -d: -f1) ]] || fail 'Ardent was read before the agent step'
 ardent_fixture=$(jq -sc '{supported:true,installations:.}' <(installation alpha 3.1.3 3.1.3) <(installation bravo 3.1.2 3.1.3) <(installation charlie 3.1.3 3.1.3 false) <(installation delta 3.1.3 '') <(installation echo 3.1.3 3.1.3 true true))
 run '.components={magnus:{host:"control"}} | .hosts={control:{target:"local",directory:"/opt/hive"}}'
-grep -q 'Ardent: 4 installation(s) to update' "$temporary/output" || { cat "$temporary/output" >&2; fail 'The installations behind were not counted'; }
+grep -q 'Ardent: 4 node(s) need attention' "$temporary/output" || { cat "$temporary/output" >&2; fail 'The affected nodes were not counted'; }
 grep -q 'bravo: runs Ardent 3.1.2; its node agent stages 3.1.3' "$temporary/output" && grep -q 'charlie: did not answer Magnus' "$temporary/output" &&
   grep -q 'delta: its node agent stages no Ardent package' "$temporary/output" && grep -q 'echo: the Ardent package its node agent stages failed its check' "$temporary/output" || fail 'An installation behind was not named with its reason'
 ! grep -q 'alpha' "$temporary/output" || fail 'A current installation was listed'
-grep -q 'Stop running profiles, choose Update package' "$temporary/output" || fail 'The update in HiveXUI was not explained'
+grep -q 'stop its running profiles, choose Update package' "$temporary/output" || fail 'The update in HiveXUI was not explained'
 ! grep -q 'setup/items/ardent-packages-updated' "$calls" || fail 'The Ardent item was settled with installations behind'
 grep -q 'Setup checklist: 1 pending' "$temporary/output" || fail 'The Ardent item was not listed as pending'
 ardent_fixture=''
@@ -183,12 +183,12 @@ hive_post_upgrade_run() {
 # A release pinning Magnus 3.0.0 accepts node keys only: post-upgrade reads Magnus's fleet summary,
 # lists its blockers or marks the node-key step done, and says agents get no shared secret.
 jq '.components.magnus.version="3.0.0"' "$HIVE_MANIFEST" > "$temporary/magnus3.json"; cp "$HIVE_MANIFEST" "$temporary/magnus2.json"; cp "$temporary/magnus3.json" "$HIVE_MANIFEST"
-summary_fixture='{"supported":true,"mode":"compat","modeDeprecated":true,"enforceReady":false,"blockers":[{"code":"NODES_WITHOUT_KEY","count":2},{"code":"RECENT_SHARED_SECRET_USE","count":1}]}'
+summary_fixture='{"supported":true,"mode":"compat","modeDeprecated":true,"enforceReady":false,"blockers":[{"code":"NODES_WITHOUT_KEY","count":2,"nodes":[{"id":"node-1","name":"alpha"},{"id":"node-2","name":"bravo"}]},{"code":"RECENT_SHARED_SECRET_USE","count":1}]}'
 hive_magnus_node_summary() { printf 'summary\n' >> "$calls"; [[ -n "$summary_fixture" ]] && printf '%s\n' "$summary_fixture"; }
 recorded_checklist=$(jq -sc . <(checklist_item magnus-node-keys pending))
 agent_version=2.4.2
 run '.components={magnus:{host:"control"}} | .console={host:"control"} | .bootstrap={} | .hosts={control:{target:"local",directory:"/opt/hive"}}'
-grep -q 'Magnus node keys: NODES_WITHOUT_KEY (2), RECENT_SHARED_SECRET_USE (1)' "$temporary/output" || { cat "$temporary/output" >&2; fail 'The node-key blockers were not listed'; }
+grep -q 'bravo (node-2)' "$temporary/output" || { cat "$temporary/output" >&2; fail 'The node-key blockers were not listed'; }
 grep -q 'explicit NODE_AUTH_MODE=compat, which is deprecated' "$temporary/output" || fail 'The deprecated mode was not reported'
 grep -q 'an agent without a key is enrolled with a one-time token' "$temporary/output" && grep -q 'No fleet-wide node secret is copied' "$temporary/output" || fail 'The node-key steps of a Magnus 3 release were not explained'
 ! grep -q 'bind their node keys automatically\|binds its own key automatically' "$temporary/output" || fail 'A Magnus 3 release promised the automatic binding'
@@ -210,6 +210,36 @@ cp "$temporary/magnus2.json" "$HIVE_MANIFEST"; recorded_checklist=''
 run '.components={magnus:{host:"control"}} | .hosts={control:{target:"local",directory:"/opt/hive"}}'
 ! grep -qx summary "$calls" && ! grep -q 'Magnus node keys' "$temporary/output" || fail 'A Magnus 2 release read the node-key summary'
 printf 'Passed: post-upgrade reports Magnus 3 node-key readiness and marks it done only without blockers.\n'
+
+# Automatic upgrade verification checks all three after activation. It never
+# applies a repair. Pending items stay on the recorded checklist on failure.
+cp "$temporary/magnus3.json" "$HIVE_MANIFEST"
+jq -n '{components:{magnus:{host:"control"},oathweave:{host:"control"}},console:{host:"control"}}' > "$HIVE_CONFIG"
+three_checks=$(jq -sc . <(checklist_item magnus-node-keys pending) <(checklist_item oathweave-console-clients pending) <(checklist_item ardent-packages-updated pending))
+HIVE_CHECKLIST=$three_checks
+: > "$calls"
+summary_fixture='{"supported":true,"mode":"enforce","enforceReady":true,"blockers":[]}'
+ardent_fixture='{"supported":true,"installations":[{"nodeId":"node-1","name":"alpha","version":"3.10.3","staged":"3.10.3","reachable":true}]}'
+hive_verify_upgrade_checklist >"$temporary/automatic"
+for id in magnus-node-keys oathweave-console-clients ardent-packages-updated; do
+  grep -qx "registry PUT /v1/setup/items/$id {\"status\":\"done\"}" "$calls" || fail "Upgrade did not record $id"
+done
+grep -qx 'console-clients check' "$calls" || fail 'Upgrade did not check Oathweave'
+! grep -Eq '^console-clients add|^magnus-agent ' "$calls" || fail 'Upgrade verification changed a product'
+jq -e 'all(.[]; .status=="done")' <<< "$HIVE_CHECKLIST" >/dev/null || fail 'Upgrade report still shows completed items as pending'
+
+HIVE_CHECKLIST=$three_checks
+: > "$calls"
+summary_fixture='{"supported":true,"mode":"enforce","enforceReady":false,"blockers":[{"code":"NODES_REVOKED","count":2,"nodes":[{"id":"node-2","name":"bravo"}]}]}'
+ardent_fixture='{"supported":true,"installations":[{"nodeId":"node-3","name":"charlie","version":null,"staged":null,"reachable":false}]}'
+hive_post_upgrade_run() { printf '%s
+' "$*" >> "$calls"; echo 'Oathweave could not be checked'; return 1; }
+hive_verify_upgrade_checklist >"$temporary/automatic"
+! grep -q '^registry ' "$calls" || fail 'An outstanding item was settled'
+grep -q 'bravo (node-2)' "$temporary/automatic" && grep -q 'omitted 1 node names' "$temporary/automatic" || fail 'Credential blockers lost the node or omitted count'
+grep -q 'charlie (node-3).*could not be verified' "$temporary/automatic" || fail 'An unverified Ardent node was not named'
+grep -q 'Oathweave could not be checked' "$temporary/automatic" || fail 'Oathweave check gave no reason'
+jq -e 'all(.[]; .status=="pending")' <<< "$HIVE_CHECKLIST" >/dev/null || fail 'Failed checks changed the pending state'
 
 # The real runner passes the installation, release and confirmation to its own controller process.
 unset -f hive_post_upgrade_run

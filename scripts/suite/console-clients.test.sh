@@ -91,6 +91,15 @@ cp "$HIVE_TEST_STORE" "$temporary/after-magnus.json"
 run --yes > "$temporary/second.log" 2>&1 || fail 'A repeated run failed'
 grep -q 'Nothing to add: every client exists and SUITE_ADMIN has their permissions' "$temporary/second.log" || { cat "$temporary/second.log" >&2; fail 'A repeated run was not a no-op'; }
 cmp -s <(jq -S . "$HIVE_TEST_STORE") <(jq -S . "$temporary/after-magnus.json") || fail 'A repeated run changed the store'
+# A browser client deliberately disabled by an administrator needs review.
+jq '(.clients[]|select(.id=="hivexui-magnus").active)=false' "$temporary/after-magnus.json" > "$HIVE_TEST_STORE"
+cp "$HIVE_TEST_STORE" "$temporary/disabled.json"
+if legacy_clients check --config "$temporary/config.json" --non-interactive > "$temporary/disabled.log" 2>&1; then
+  fail 'The disabled client was verified as ready'
+fi
+grep -Fq 'hivexui-magnus is disabled' "$temporary/disabled.log" || fail 'The disabled client was not named'
+cmp -s "$HIVE_TEST_STORE" "$temporary/disabled.json" || fail 'The disabled client changed during verification'
+cp "$temporary/after-magnus.json" "$HIVE_TEST_STORE"
 # With nothing missing, an unattended run without --yes succeeds: post-upgrade runs it that way
 # and records the checklist item as done. The optional client is still named as skipped.
 run > "$temporary/unattended.log" 2>&1 || { cat "$temporary/unattended.log" >&2; fail 'An unattended run with nothing to add failed'; }
