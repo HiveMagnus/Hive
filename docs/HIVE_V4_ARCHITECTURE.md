@@ -1,6 +1,6 @@
 # Hive 4: one Ops server, many Agent servers
 
-**Released in 4.0.1.** This page describes Hive through 4.0.10. See the
+**Released in 4.0.1.** This page describes Hive through 4.0.11. See the
 [release notes](../CHANGELOG.md) and the [Suite 3 architecture](HIVE_ARCHITECTURE.md).
 
 ## Why Hive 4 splits the suite
@@ -171,7 +171,7 @@ From 4.0.11, upgrades require the same server kind. Suite 3 conversion and
 restored Suite 3 Agent adoption are retired. Keep older controller checkouts
 and verified backups for recovery. See [upgrade paths](../UPGRADING.md).
 
-## Link operations in 4.0.10
+## Link operations in 4.0.11
 
 Ops can collect Agent audit records through the [managed collector](../deployment/OPS.md#cindertrace-and-agent-server-audit).
 The controller [rotates link credentials](../deployment/LINK_PROTOCOL.md#credential-rotation).

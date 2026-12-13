@@ -6,7 +6,12 @@ All notable changes to this project are documented in this file. The format is b
 
 ## [Unreleased]
 
-## [4.0.10] - 2026-12-13
+## [4.0.11] - 2026-12-13
+
+- Retire Suite 3 conversion and the related Agent adoption command. Require same-kind upgrades on Ops and Agent servers. Keep the original signed controller for historical recovery.
+- Withdraw the unpublished 4.0.10 tag. Use 4.0.9 as the previous release for upgrade and release skew checks.
+- Upgrade Ops with `--allow-migrations` and a verified backup before upgrading each Agent server. See [Upgrading Hive](UPGRADING.md#suite-4011-linked-agent-review-and-proxy-retirement).
+- Follow [the two-host walkthrough](deployment/FIRST_AGENT.md) to install and verify a first agent.
 
 - Review a freshly enrolled Agent node from Ops before enabling managed Ardent actions. Verify both keys and repeat the owner inspection on approval.
 - Pin Magnus 4.7.0 with Ardent 3.10.3 and reviewed Lucent 0.3.2. HiveXUI 0.26.0 shows role assignments and scoped links on Ops.
@@ -25,6 +30,10 @@ All notable changes to this project are documented in this file. The format is b
 - Direct Hive 4 Ardent setup to New Agent in Ops and list bound nodes when available.
 
 - Build and test private signed Ops and Agent candidates from main. See [the lab workflow](docs/CANDIDATES.md).
+
+## [4.0.10] - 2026-12-13
+
+- Tagged but never published. The Suite 3 conversion gate refused the archived Oathweave format. Superseded by 4.0.11.
 
 ## [4.0.9] - 2026-12-12
 
