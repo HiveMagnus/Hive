@@ -6,6 +6,13 @@ All notable changes to this project are documented in this file. The format is b
 
 ## [Unreleased]
 
+## [4.0.10] - 2026-12-13
+
+- Review a freshly enrolled Agent node from Ops before enabling managed Ardent actions. Verify both keys and repeat the owner inspection on approval.
+- Pin Magnus 4.7.0 with Ardent 3.10.3 and reviewed Lucent 0.3.2. HiveXUI 0.26.0 shows role assignments and scoped links on Ops.
+- Upgrade Oathweave to 2.13.0 with a migration disabling the former gateway client. Emberpath 2.16.0 removes the admin proxy and HiveSkills 1.15.0 retires push execution.
+- Update Registry to 1.10.0 and Cindertrace to 0.14.1 for linked diagnostics and audit collection.
+
 - Explain Agent join, network, certificate and link protocol failures with recovery steps.
 - Report live Agent link, queue, TLS, isolation and profile checks in doctor and doctor --json. The private Agent Registry response now includes the Ops release version.
 - Warn when the latest verified Agent backup excludes native profiles. Rehearsal

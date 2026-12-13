@@ -57,7 +57,7 @@ See [Agent servers](AGENT_SERVERS.md) for the join and native node setup.
 
 ## Optional Ops products
 
-The placement and runtime fixes for these commands are unreleased. On 4.0.9,
+Use the 4.0.10 controller for these commands. On 4.0.9,
 adding a product can stop at console validation or a local HiveMem requirement.
 
 The Ops controller manages three optional applications. Choose the ones you need.
@@ -80,8 +80,7 @@ cannot change an approved product list.
 ## Cindertrace and Agent server audit
 
 Cindertrace and its managed collector run on Ops. In 4.0.9 the managed collector
-receives external source settings only. The following changes require the next
-controller and the corrected Cindertrace collector.
+receives external source settings only. Hive 4.0.10 includes linked collection with Cindertrace 0.14.1.
 
 The managed credential also admits HiveMem, HiveSkills, ChatterMost and Emberfold
 audit records. The collector discovers active servers through Oathweave, checks

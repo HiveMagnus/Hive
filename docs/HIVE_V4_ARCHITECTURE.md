@@ -1,6 +1,6 @@
 # Hive 4: one Ops server, many Agent servers
 
-**Released in 4.0.1.** This page describes Hive through 4.0.9. See the
+**Released in 4.0.1.** This page describes Hive through 4.0.10. See the
 [release notes](../CHANGELOG.md) and the [Suite 3 architecture](HIVE_ARCHITECTURE.md).
 
 ## Why Hive 4 splits the suite
@@ -173,12 +173,17 @@ promoting the two installations on the same machine. Ops retains identity and si
 Retarget native clients and verify their new routes before retiring compatibility routes.
 Keep the original controller and verified backup for recovery.
 
+## Link operations in 4.0.10
+
+Ops can collect Agent audit records through the [managed collector](../deployment/OPS.md#cindertrace-and-agent-server-audit).
+The controller [rotates link credentials](../deployment/LINK_PROTOCOL.md#credential-rotation).
+Run `doctor` to check link health, owner privileges and shared-machine warnings.
+The Ops Actors page shows server assignments and links to authorized product records.
+Emberpath no longer proxies identity administration. Magnus pulls approved skill
+deployments from linked HiveSkills registries.
+
 ## Not yet in a release
 
-- Managed collection of Agent audit records on Ops.
-- A standing `doctor` warning for shared machines and checks of profile account privileges.
-- Removal of the legacy Emberpath admin bridge and HiveSkills push implementation.
-- Agent key and secret rotation from the controller.
-- An Actors page in either split edition, consistent links to remote records and merged views.
+- Merged views across servers.
 - Moving an Agent server to a separate host through the controller and distributing one
   installation across multiple hosts.
