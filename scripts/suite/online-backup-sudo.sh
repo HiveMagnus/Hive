@@ -11,7 +11,7 @@ scratch=${1:-$(mktemp -d "${TMPDIR:-/tmp}/hive-online-backup-sudo.XXXXXX")}; (($
 # The probe installation's Hive Registry: a local candidate build if there is one, otherwise the
 # image the latest signed release pins.
 if ! docker image inspect hive-registry:candidate >/dev/null 2>&1; then
-  latest=$(ls "$root"/releases/[0-9]*.[0-9]*.[0-9]*.json | grep -v inputs | sort -V | tail -1)
+  latest=$(find "$root/releases" -maxdepth 1 -type f -regextype posix-extended -regex '.*/[0-9]+\.[0-9]+\.[0-9]+\.json' | sort -V | tail -n 1)
   image=$(jq -er '.components["hive-registry"].image' "$latest")
   docker pull --quiet "$image" >/dev/null && docker tag "$image" hive-registry:candidate
 fi
