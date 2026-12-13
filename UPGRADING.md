@@ -26,6 +26,21 @@ Crossing a storage boundary can require restoring the archive and reconciling la
 If a step stops or its outcome is uncertain, [recover the held transaction](deployment/README.md#when-a-command-stops-transactions-and-recovery).
 Never delete receipts to force a retry.
 
+## Suite 4.0.12 decision history and review
+
+From 4.0.11, verify a backup, upgrade Ops, check sign-in and product health,
+then upgrade and sync each linked Agent server in turn. Keep the same installation
+kind and link. This step needs no migration flag. From older versions, follow the
+matrix through 4.0.11 first, including the Ops migration where required.
+
+Check that Emberfold 0.11.0 and HiveMem 1.18.0 are healthy where installed.
+Reviewed list 2 adds Lucent 0.5.0 for Ardent 3.10.3 alongside 0.4.0.
+Installing the list leaves existing profiles unchanged. To try decision review,
+select the new version on a compatible profile and configure the host integration.
+Use a private test session to verify that a disputed value is withheld and only
+the owner can approve a correction. Session history expires independently of
+saved chat transcripts. Keep durable projection opt-in.
+
 ## Suite 4.0.11: linked Agent review and proxy retirement
 
 The signed pair requires upgrades within the same installation kind. Keep
