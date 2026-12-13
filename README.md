@@ -1,5 +1,7 @@
 # Hive
 
+[Create your first running agent on two hosts](deployment/FIRST_AGENT.md)
+
 Hive helps operators install, link and upgrade self-hosted services for AI agents.
 
 ![Installation overview and product health in the Hive console](https://hivemagnus.com/captures/hive-overview.webp)
