@@ -27,6 +27,24 @@ Crossing a storage boundary can require restoring the archive and reconciling la
 If a step stops or its outcome is uncertain, [recover the held transaction](deployment/README.md#when-a-command-stops-transactions-and-recovery).
 Never delete receipts to force a retry.
 
+## Suite 4.0.10: linked Agent review and proxy retirement
+
+From 4.0.9, take a verified backup and rehearse recovery. Upgrade Ops first.
+Pass `--allow-migrations` to the Ops plan and upgrade. Oathweave 2.13.0 disables
+the old gateway client and records a new migration. A return to 4.0.9 requires
+restoring the pre-upgrade Ops backup with its matching controller.
+
+Verify sign-in and the active Agent links. Upgrade each Agent server using its own
+configuration. This release adds no storage transition to a 4.0.9 Agent server.
+Remove any custom password relay, gateway client secret or push-worker settings
+before starting the new products. Manage identities in Oathweave and use the
+linked HiveSkills pull executor. Only fresh empty nodes qualify for the
+[Ardent review](deployment/AGENT_SERVERS.md#approve-managed-ardent-actions).
+Existing work needs independent review. Check link status, sync and run doctor.
+
+From Suite 3.25.9 use the [split procedure](deployment/SPLIT_MIGRATION.md)
+with migrations enabled. Retain the complete original backup and controller.
+
 ## Suite 4.0.9: Tailscale access for Ops and Agent consoles
 
 Upgrade Ops first, then each linked Agent. From 4.0.8 the product images and storage

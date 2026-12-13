@@ -4,41 +4,41 @@ Each column lists the pins from one signed release pair. A dash means the compon
 from that manifest. Optional components appear even when a profile leaves them out.
 Follow the [upgrade guide](../UPGRADING.md) before changing versions.
 
-| Installation | Component | Hive 4.0.9 | Hive 4.0.8 |
+| Installation | Component | Hive 4.0.10 | Hive 4.0.9 |
 | --- | --- | --- | --- |
 | Ops | Link protocol | 1 | 1 |
 | Ops | ardentstudio | 0.14.0 | 0.14.0 |
-| Ops | cindertrace | 0.14.0 | 0.14.0 |
-| Ops | cindertrace-collector | 0.14.0 | 0.14.0 |
+| Ops | cindertrace | 0.14.1 | 0.14.0 |
+| Ops | cindertrace-collector | 0.14.1 | 0.14.0 |
 | Ops | cindertrace-postgres | 18.7 | 18.7 |
 | Ops | cindertrace-redis | 8.2.12 | 8.2.12 |
 | Ops | embermend | 0.9.0 | 0.9.0 |
 | Ops | embermend-postgres | 18.7 | 18.7 |
 | Ops | embermend-worker | 0.9.0 | 0.9.0 |
-| Ops | hive-registry | 1.9.0 | 1.9.0 |
-| Ops | hivexui | 0.25.1 | 0.25.1 |
+| Ops | hive-registry | 1.10.0 | 1.9.0 |
+| Ops | hivexui | 0.26.0 | 0.25.1 |
 | Ops | ingress | 2.0.12 | 2.0.12 |
-| Ops | magnus | 4.6.0 | 4.6.0 |
-| Ops | magnus-gateway | 4.6.0 | 4.6.0 |
+| Ops | magnus | 4.7.0 | 4.6.0 |
+| Ops | magnus-gateway | 4.7.0 | 4.6.0 |
 | Ops | magnus-postgres | 17.12 | 17.12 |
 | Ops | magnus-redis | 8.2.12 | 8.2.12 |
-| Ops | oathweave | 2.12.0 | 2.12.0 |
+| Ops | oathweave | 2.13.0 | 2.12.0 |
 | Ops | oathweave-redis | 8.2.12 | 8.2.12 |
 | Agents | Link protocol | 1 | 1 |
 | Agents | chattermost | 0.14.0 | 0.14.0 |
 | Agents | chattermost-postgres | 17.12 | 17.12 |
 | Agents | emberfold | 0.9.0 | 0.9.0 |
-| Agents | emberpath | 2.15.0 | 2.15.0 |
+| Agents | emberpath | 2.16.0 | 2.15.0 |
 | Agents | hivemem | 1.16.0 | 1.16.0 |
 | Agents | hivemem-qdrant | 1.18.3 | 1.18.3 |
-| Agents | hiveskills | 1.14.0 | 1.14.0 |
-| Agents | hivexui | 0.25.1 | 0.25.1 |
+| Agents | hiveskills | 1.15.0 | 1.14.0 |
+| Agents | hivexui | 0.26.0 | 0.25.1 |
 | Agents | ingress | 2.0.12 | 2.0.12 |
-| Agent host | Magnus agent package | 4.6.0 | 4.6.0 |
+| Agent host | Magnus agent package | 4.7.0 | 4.6.0 |
 
 ## Signed manifests and image digests
 
+- Hive 4.0.10 ([Ops](../releases/4.0.10.json), [Agents](../releases/agents/4.0.10.json))
 - Hive 4.0.9 ([Ops](../releases/4.0.9.json), [Agents](../releases/agents/4.0.9.json))
-- Hive 4.0.8 ([Ops](../releases/4.0.8.json), [Agents](../releases/agents/4.0.8.json))
 
 Regenerate with `node scripts/release/compatibility.mjs --write` after signing both manifests.

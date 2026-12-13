@@ -19,7 +19,7 @@ observations are retained locally with a revision and link epoch, then sent to t
 installation's Registry record. A retry retains the original sequence. When Ops suspends or
 ends the link, token issuance stops.
 
-## Credential rotation (unreleased)
+## Credential rotation
 
 From the Agent controller, rotate the signing key or all linked product client
 secrets using the installed configuration. Keep the state directory private.

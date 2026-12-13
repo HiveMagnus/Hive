@@ -57,7 +57,7 @@ console origin and Magnus listener port. Configure the listener during initial
 setup if you plan to enroll nodes.
 
 ```bash
-./hive.sh install --kind ops --release 4.0.9
+./hive.sh install --kind ops --release 4.0.10
 ```
 
 Sign in to Ops as described in [step 6](#6-sign-in). Open **Agent servers** and
@@ -68,7 +68,7 @@ installation name. Choose core for Emberpath, HiveMem and HiveSkills. Full
 also includes ChatterMost and Emberfold.
 
 ```bash
-./hive.sh install --kind agents --release 4.0.9
+./hive.sh install --kind agents --release 4.0.10
 ```
 
 Supply the Ops origin, installation name and public CA when prompted. Enter
@@ -79,7 +79,7 @@ Agent installation. In **Access** assign the intended users a role on this serve
 A role can allow sign-in without granting product access. To test a read-only
 view, create a role in **Oathweave → Roles** with `router:providers:read`, assign
 it to the user under **Agent servers → Access**, and open **Providers** on the
-Agent server after a fresh sign-in. For HiveMem the 4.0.9 browser client accepts
+Agent server after a fresh sign-in. For HiveMem the 4.0.10 browser client accepts
 only `hivemem:admin:all`. Reserve that permission for memory administrators.
 
 After approving in the browser, [reconcile the Ops directory](OPS.md#reconcile-the-directory)
@@ -91,8 +91,8 @@ even while the link is active. The Agent timer retries automatically.
 On each host substitute its own installation ID for `ID`.
 
 ```bash
-./hive.sh status --config ~/.config/hive/ID/installation.json --release 4.0.9
-./hive.sh doctor --config ~/.config/hive/ID/installation.json --release 4.0.9
+./hive.sh status --config ~/.config/hive/ID/installation.json --release 4.0.10
+./hive.sh doctor --config ~/.config/hive/ID/installation.json --release 4.0.10
 ```
 
 On the Agent host also run `./hive.sh link status --config ~/.config/hive/ID/installation.json`
@@ -207,6 +207,7 @@ In-place Agent upgrades are available from 4.0.7.
 | [4.0.7](../UPGRADING.md#suite-407-linked-agent-upgrades) | 4.0.6 Ops, 4.0.1 through 4.0.6 Agents, or 3.25.9 | Only when splitting from Suite 3.25.9. | Upgrade linked Agent servers in place after Ops. Product pins are the same as 4.0.6. |
 | [4.0.8](../UPGRADING.md#suite-408-separate-ops-and-agent-management-origins) | 4.0.7 Ops and Agents, or 3.25.9 | Only when splitting from Suite 3.25.9. | Upgrade Ops first, then each linked Agent. See the management origins procedure for the optional second hostname. |
 | [4.0.9](../UPGRADING.md#suite-409-tailscale-access-for-ops-and-agent-consoles) | 4.0.8 Ops and Agents, or 3.25.9 | Only when splitting from Suite 3.25.9. | Upgrade Ops first, then each linked Agent. Check saved UI source ranges and test sign-in from a second device. |
+| [4.0.10](../UPGRADING.md#suite-4010-linked-agent-review-and-proxy-retirement) | 4.0.9 Ops and Agents, or 3.25.9 | Only when upgrading Ops or splitting from Suite 3.25.9. | Upgrade Ops first. Restore the verified Ops backup for rollback across the Oathweave migration. |
 <!-- upgrade-matrix:end -->
 
 </details>

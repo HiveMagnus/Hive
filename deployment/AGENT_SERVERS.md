@@ -122,12 +122,12 @@ If activation was interrupted after any target container started, use the held r
 review recovery before retrying. Preserve and reconcile any newly accepted writes before
 returning to the original bridge.
 
-## Maintain an approved server (unreleased)
+## Maintain an approved server
 
 On an Agent server use `./hive.sh link rotate-key --config installation.json` for
 its signing key or `./hive.sh link rotate-secret --config installation.json` for its
 product credentials. Repeat an interrupted operation before another rotation.
-See [rotation and recovery](LINK_PROTOCOL.md#credential-rotation-unreleased).
+See [rotation and recovery](LINK_PROTOCOL.md#credential-rotation).
 
 On Ops, choose the access mode with a recent operator credential. The default
 `explicit` requires per-server grants. Review tenant roles before selecting

@@ -275,7 +275,7 @@
       "from": "3.21.3",
       "flag": "when",
       "when": "Studio is installed and its data is on the earlier format",
-      "note": "Studio applies schema migrations 13\u201317. Retain the pre-upgrade backup for rollback. The new Magnus host agent stages Ardent 3.9.0.",
+      "note": "Studio applies schema migrations 13–17. Retain the pre-upgrade backup for rollback. The new Magnus host agent stages Ardent 3.9.0.",
       "upgrading": "suite-3220-reviewed-agent-workflows-and-studio-schema-17"
     },
     {
@@ -504,6 +504,14 @@
       "when": "splitting from Suite 3.25.9.",
       "note": "Upgrade Ops first, then each linked Agent. Check saved UI source ranges and test sign-in from a second device.",
       "upgrading": "suite-409-tailscale-access-for-ops-and-agent-consoles"
+    },
+    {
+      "to": "4.0.10",
+      "from": "4.0.9 Ops and Agents, or 3.25.9",
+      "flag": "when",
+      "when": "upgrading Ops or splitting from Suite 3.25.9.",
+      "note": "Upgrade Ops first. Restore the verified Ops backup for rollback across the Oathweave migration.",
+      "upgrading": "suite-4010-linked-agent-review-and-proxy-retirement"
     }
   ]
 }
