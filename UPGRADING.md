@@ -45,6 +45,28 @@ Existing work needs independent review. Check link status, sync and run doctor.
 From Suite 3.25.9 use the [split procedure](deployment/SPLIT_MIGRATION.md)
 with migrations enabled. Retain the complete original backup and controller.
 
+### Standalone and Suite 3 compatibility
+
+Check which clients actually use the old paths before upgrading. An unset
+setting can still select a legacy default. Review configuration names and
+request paths without printing tokens, passwords or environment file contents.
+
+| Existing deployment | Before moving to the new versions |
+| --- | --- |
+| Suite 3.25.9 with `skills-executor`, the console proxy or both | Keep the complete signed Suite 3 product set while it is serving. Rehearse the split on a restored copy. The split controller clears the push worker settings and gateway secret from the Agent copy. Keep the bridge stopped during the final cutover. |
+| Standalone Emberpath through 2.15.0 using the default legacy bridge | Move identity administration, actor creation and credential rotation to Oathweave. Verify browser sign-in and step-up before installing 2.16.0. Remove `HIVE_ROUTER_IAM_CLIENT_SECRET` and the password relay override. Only `off` is accepted for `EMBERPATH_IAM_BRIDGE`. Local OS authentication remains available. |
+| Oathweave through 2.12.0 with the built-in `hive-router` client | Move scripts off the operator header and proxy exchange. Confirm direct administration works. Remove obsolete router seed settings. The 2.13.0 migration disables the old client. Preserve regular user credentials and passkeys. |
+| Standalone HiveSkills through 1.14.0 using default push delivery, an SSH worker or an inbound Magnus executor | Stop new approvals and reconcile outstanding deployments before changing either product. Remove `HIVE_SKILLS_MAGNUS_EXECUTOR_JSON`, `HIVE_SKILLS_DEPLOY_SCRIPT` and `HIVE_SKILLS_DEPLOYMENT_WORKER_ENABLED`. HiveSkills 1.15.0 defaults to disabled execution and still serves archives. Magnus 4.7.0 no longer accepts pushed jobs. |
+
+For managed delivery, configure a linked Agent server with
+`HIVE_SKILLS_EXECUTOR_MODE=pull` and its per-server Oathweave audience.
+Confirm the active binding, approve a test deployment and check that Magnus
+collects the result through the registry lease. Check both consoles and run
+`doctor` on each host before retiring the old service credentials. If a client
+still depends on a removed path, keep its compatible product set until migrated.
+To recover, use the matching verified backup and original controller. Never
+reuse a lease or replay an operation whose outcome is unknown.
+
 ## Suite 4.0.9: Tailscale access for Ops and Agent consoles
 
 Upgrade Ops first, then each linked Agent. From 4.0.8 the product images and storage
