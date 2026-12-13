@@ -934,18 +934,21 @@ linked_node_token() {
   '
 }
 
-# The fleet summary of per-node credentials, read like the node record. Only the mode, whether it
-# is deprecated, and the blocker codes with their counts leave the container: no node names.
-NODE_SUMMARY_SCRIPT='const response = await fetch("https://localhost:" + (process.env.CONTROL_API_PORT || "4000") + "/api/v1/node-credentials/summary", { headers: { "x-api-secret": process.env.API_SECRET } });
+# The fleet summary exposes blocker codes and affected node identities. No
+# credentials, fingerprints or raw error bodies leave the container.
+NODE_SUMMARY_SCRIPT='const response = await fetch("https://localhost:" + (process.env.CONTROL_API_PORT || "4000") + "/api/v1/node-credentials/summary",
+  { headers: { "x-api-secret": process.env.API_SECRET }, redirect: "error", signal: AbortSignal.timeout(15000) });
 if (response.status === 404) { console.log(JSON.stringify({ supported: false })); process.exit(0); }
 const body = await response.json().catch(() => ({}));
 const data = body?.data;
 if (response.status !== 200 || typeof data?.enforceReady !== "boolean" || !Array.isArray(data.blockers)) {
-  console.error("Magnus refused the node credential summary: HTTP " + response.status + " " + (body?.error?.code ?? ""));
+  console.error("Magnus refused the node credential summary: HTTP " + response.status);
   process.exit(1);
 }
+const clean = text => typeof text === "string" ? text.replace(/[\u0000-\u001f\u007f]+/g, " ").trim().slice(0, 128) : "";
 console.log(JSON.stringify({ supported: true, mode: data.mode ?? null, modeDeprecated: data.modeDeprecated === true, enforceReady: data.enforceReady,
-  blockers: data.blockers.map(item => ({ code: String(item.code), count: Number(item.count) || 0 })) }));'
+  blockers: data.blockers.map(item => ({ code: clean(item.code), count: Number(item.count) || 0,
+    nodes: Array.isArray(item.nodes) ? item.nodes.map(node => ({ id: clean(node.id), name: clean(node.name) })).filter(node => node.id) : [] })) }));'
 node_summary() {
   local compose
   compose=$(jq -er .compose <<< "$request")
@@ -976,18 +979,20 @@ if (environment.HIVE_ARDENT_SOURCE === "magnus") {
 
 # The Ardent installations as Magnus lists them for Magnus > Ardent > Installations (GET
 # /api/v1/ardent/installations), read only, which Magnus allows Studio's identity too. Only each
-# node's name, its installed Ardent version, the version its node agent stages (what Update package
+# node's ID and name, its installed Ardent version, the version its node agent stages (what Update package
 # installs), whether that staged package failed its check, and whether the node answered.
 ARDENT_INSTALLATIONS_SCRIPT=$MAGNUS_ARDENT_CLIENT'const response = await fetch(base + "/api/v1/ardent/installations", { headers, redirect: "error", signal: AbortSignal.timeout(60000) });
 if (response.status === 404) { console.log(JSON.stringify({ supported: false })); process.exit(0); }
 const body = await response.json().catch(() => ({}));
-if (response.status !== 200 || !Array.isArray(body?.data)) {
-  console.error("Magnus refused the Ardent installations: HTTP " + response.status + " " + (body?.error?.code ?? ""));
+if (response.status !== 200 || !Array.isArray(body?.data) || !body.data.every(item =>
+    typeof item?.nodeId === "string" && typeof item.reachable === "boolean" && typeof item.installed === "boolean")) {
+  console.error("Magnus did not return the Ardent installations: HTTP " + response.status);
   process.exit(1);
 }
-console.log(JSON.stringify({ supported: true, installations: body.data.filter(item => item?.installed === true || typeof item?.version === "string").map(item => ({
-  name: String(item.nodeName ?? item.nodeId ?? "unknown").slice(0, 128), version: typeof item.version === "string" ? item.version : null,
-  staged: typeof item.stagedPackage?.version === "string" ? item.stagedPackage.version : null,
+const clean = text => typeof text === "string" ? text.replace(/[\u0000-\u001f\u007f]+/g, " ").trim().slice(0, 128) : "";
+console.log(JSON.stringify({ supported: true, installations: body.data.filter(item => !item.reachable || item.installed || typeof item.version === "string").map(item => ({
+  nodeId: clean(item.nodeId), name: clean(item.nodeName) || clean(item.nodeId), version: typeof item.version === "string" ? clean(item.version) : null,
+  staged: typeof item.stagedPackage?.version === "string" ? clean(item.stagedPackage.version) : null,
   stagedError: Boolean(item.stagedPackageError), reachable: item.reachable === true })) }));'
 # The agent dependencies Magnus resolved for Ardent (GET /api/v1/ardent/dependencies, Magnus 3.3.0):
 # per dependency its name, status, source (an explicit override, the Hive Registry or none), the

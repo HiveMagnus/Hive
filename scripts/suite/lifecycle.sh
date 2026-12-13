@@ -231,6 +231,7 @@ hive_lifecycle() {
         hive_agent_link sync || printf 'Hive: Agent services are active. Retry Registry synchronization with hive.sh link sync.\n' >&2
       fi
       if [[ "$operation" == install ]]; then hive_install_summary; fi
+      if [[ "$operation" == upgrade && -n ${HIVE_CHECKLIST:-} ]]; then hive_verify_upgrade_checklist; fi
       hive_checklist_report
       # Only once the upgrade completed on every host: its archive is now the installed release's.
       if [[ "$operation" == upgrade ]] && declare -F hive_retention_after_upgrade >/dev/null; then hive_retention_after_upgrade; fi

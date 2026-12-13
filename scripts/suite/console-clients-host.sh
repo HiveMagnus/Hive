@@ -34,7 +34,12 @@ const inspect=async(db)=>{
  assert(role,"This Oathweave store has no SUITE_ADMIN role: fresh setup and migrate-native create it; grant the permissions through Oathweave instead");
  const missingClients=[];
  for(const c of clients){const existing=await db.client.findUnique({where:{id:c.id}});
-  if(existing){assert.equal(existing.clientType,"public",c.id+" exists and is not a public client");assert(JSON.parse(existing.redirectUris).includes(c.redirectUris[0]),c.id+" exists with another console callback");continue;}
+  if(existing){
+   assert.equal(existing.clientType,"public",c.id+" exists and is not a public client");
+   assert(JSON.parse(existing.redirectUris).includes(c.redirectUris[0]),c.id+" exists with another console callback");
+   assert(existing.active!==false,c.id+" is disabled. Review it in Oathweave before re-enabling.");
+   continue;
+  }
   missingClients.push(c);}
  // An owned client from before every suite client was first-party: the same public client with
  // this console callback, only without the flag.
