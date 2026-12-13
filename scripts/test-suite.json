@@ -53,6 +53,8 @@
     {"run": ["bash", "scripts/suite/setup-checklist.test.sh"]},
     {"run": ["bash", "scripts/suite/retention.test.sh"], "seconds": 196},
     {"run": ["bash", "scripts/suite/magnus-agent.test.sh"], "seconds": 53},
+    {"run": ["bash", "scripts/suite/linked-ardent-review.test.sh"], "seconds": 1},
+    {"run": ["node", "--test", "scripts/suite/ardent-enrollment.test.mjs"], "seconds": 1},
     {"run": ["bash", "scripts/suite/migrate-native.test.sh"], "seconds": 101},
     {"run": ["bash", "scripts/suite/migrate-native-tls.test.sh"], "seconds": 88},
     {"run": ["bash", "scripts/suite/initialize.test.sh"], "seconds": 44},

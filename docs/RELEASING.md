@@ -57,8 +57,8 @@ release's bytes only from the controller source of that release's tag.
    first such versions.
    Oathweave has no format number of its own: its format is the list of migrations it has applied,
    and every Oathweave refuses a database with a migration it does not know. So each Oathweave
-   release that adds a migration needs the next `oathweave-managed-format-N` entry (2.5.0 and
-   2.10.0 so far), or an upgrade into it leaves Oathweave stopped with the migration pending.
+   release that adds a migration needs the next `oathweave-managed-format-N` entry (2.5.0, 2.10.0,
+   2.11.0 and 2.13.0 so far), or an upgrade into it leaves Oathweave stopped with the migration pending.
    A product with a signed `initialization` (Magnus, Cindertrace, Embermend) needs no entry for a
    new database migration: the upgrade runs its exact verifier on the restored copy and, when
    that finds the migration pending, requires `--allow-migrations` and runs the product's

@@ -1165,6 +1165,21 @@ retention_schedule_proof() {
   jq -nc --arg sha "$digest" '[{identityVersion:2,kind:"LEGACY_OR_UNSUPPORTED_CRONTAB",sourceSha256:$sha,count:1}]'
 }
 
+# Only Ops receives the review code and exercises the enrollment authority.
+linked_ardent_review() {
+  need_root
+  local gateway=null container proof
+  if jq -e '.gatewaySelected==true' <<< "$request" >/dev/null; then
+    container=$(docker compose -f "$(jq -er .compose <<< "$request")" ps -q magnus-gateway)
+    [[ -n "$container" ]] || die 'The selected web terminal gateway is not running'
+    gateway=$(gateway_processes "$container") || return 1
+  fi
+  proof=$(jq -ce --argjson gateway "$gateway" '
+    {mode,reviewSHA256,owner,initializerSHA256,linked,issuedAt,freshInstallation:true,gatewayProcesses:$gateway}' <<< "$request")
+  jq -er .reviewScript <<< "$request" | base64 -d | docker compose -f "$(jq -er .compose <<< "$request")" exec -T \
+    -e "HIVE_ARDENT_REVIEW=$proof" magnus node --input-type=module
+}
+
 ardent_review() {
   need_root
   local owner uid home native_home profiles processes gateway=null config code mode proof initializer container maintenance=""
@@ -1183,6 +1198,32 @@ ardent_review() {
   # A migrated installation's baseline (source migrate-native) is no fresh initialization.
   initializer="$config/.initializer/receipt.json"
   [[ -f "$initializer" && ! -L "$initializer" ]] && jq -e '.phase=="complete" and .source==null' "$initializer" >/dev/null || die 'A completed fresh initializer is required'
+  if [[ "$action" == magnus-agent-ardent-owner ]]; then
+    local link="$config/agent-link/agent-link.json" identity node_key link_key denied
+    [[ "$owner" == hive-agent && "$(stat -c %u:%a "$root.native-owner.json")" == 0:600 &&
+       "$(id -nG "$owner")" == "$owner" && "$native_home" == "$home/.ardent" &&
+       "$(realpath -e "$link")" == "$link" && "$(realpath -e "$initializer")" == "$initializer" ]] ||
+      die 'A dedicated installer-owned account and a fresh Agent installation are required'
+    jq -e --argjson request "$request" '.installation==$request.serverId' "$initializer" >/dev/null ||
+      die 'Initializer does not belong to this Agent'
+    denied=$(LC_ALL=C sudo -n -l -U "$owner" 2>&1 || true)
+    [[ "$denied" == *"User $owner is not allowed to run sudo"* ]] &&
+      ! runuser -u "$owner" -- test -w /var/run/docker.sock || die 'Owner privileges need independent review'
+    [[ "$(service_state)" == active && ! -L "$root/identity/node.key" ]] || die 'An active enrolled node is required'
+    identity=$(identity_state)
+    node_key=$(openssl pkey -in "$root/identity/node.key" -pubout -outform DER | sha256sum | cut -d' ' -f1)
+    link_key=$(jq -er .publicKey "$link" | base64 -d | sha256sum | cut -d' ' -f1)
+    jq -nec --argjson identity "$identity" --argjson request "$request" --slurpfile link "$link" \
+      --slurpfile marker "$root.native-owner.json" --arg owner "$owner" --argjson uid "$uid" \
+      --argjson profiles "$profiles" --argjson processes "$processes" --arg keyId "$node_key" --arg linkKey "$link_key" \
+      --arg initializer "$(sha256sum "$initializer" | cut -d' ' -f1)" '
+      $link[0] as $l | select($identity.state=="bound" and $identity.nodeId==$request.nodeId and
+        $marker[0].installation==$request.serverId and $l.serverId==$request.serverId and $l.opsOrigin==$request.opsOrigin) |
+      {initializerSHA256:$initializer,owner:{username:$owner,uid:$uid,profileCount:$profiles,processes:$processes},
+       linked:{nodeId:$identity.nodeId,serverId:$l.serverId,origin:$l.origin,opsOrigin:$l.opsOrigin,keyId:$keyId,linkKey:$linkKey}}' ||
+      die 'The Agent owner, node and link must belong to the selected installation'
+    return
+  fi
   if jq -e '.gatewaySelected==true' <<< "$request" >/dev/null; then
     container=$(docker compose -f "$(jq -er .compose <<< "$request")" ps -q magnus-gateway)
     [[ -n "$container" ]] || die 'The selected web terminal gateway is not running'
@@ -1291,7 +1332,8 @@ case "$action" in
   magnus-agent-ardent-dependencies) ardent_dependencies;;
   magnus-agent-ardent-setup) ardent_setup;;
   magnus-agent-upgrade-readiness) upgrade_readiness;;
-  magnus-agent-ardent-review) ardent_review;;
+  magnus-agent-ardent-review|magnus-agent-ardent-owner) ardent_review;;
+  magnus-agent-ardent-linked) linked_ardent_review;;
   magnus-agent-node-maintenance) node_maintenance;;
   magnus-agent-terminal-preflight) terminal_authority_preflight;;
   *) die 'Unknown magnus-agent action';;

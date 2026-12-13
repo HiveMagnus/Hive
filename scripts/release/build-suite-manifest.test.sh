@@ -418,16 +418,17 @@ compact_verifier_pins='
   .products.chattermost.version="0.13.2" |
   .products.emberfold.version="0.8.1"'
 for versions in '1.9.1 2.4.0 hiveskills-managed-format-3 oathweave-v1' '1.10.0 2.4.0 hiveskills-managed-format-5 oathweave-v1' '1.11.1 2.5.0 hiveskills-managed-format-5 oathweave-managed-format-2' '1.11.1 2.6.0 hiveskills-managed-format-5 oathweave-managed-format-2' '1.12.0 2.6.0 hiveskills-managed-format-6 oathweave-managed-format-2' '1.13.0 2.6.0 hiveskills-managed-format-6 oathweave-managed-format-2' '2.0.0 2.6.0 hiveskills-managed-format-7 oathweave-managed-format-2' \
-  '1.12.1 2.9.3 hiveskills-managed-format-6 oathweave-managed-format-2' '1.12.2 2.10.0 hiveskills-managed-format-6 oathweave-managed-format-3' '1.13.1 2.11.4 hiveskills-managed-format-6 oathweave-managed-format-4' '1.13.2 3.0.0 hiveskills-managed-format-6 oathweave-managed-format-4' '1.14.0 2.11.0 hiveskills-managed-format-7 oathweave-managed-format-4'; do
+  '1.12.1 2.9.3 hiveskills-managed-format-6 oathweave-managed-format-2' '1.12.2 2.10.0 hiveskills-managed-format-6 oathweave-managed-format-3' '1.13.1 2.11.4 hiveskills-managed-format-6 oathweave-managed-format-4' '1.13.2 2.12.0 hiveskills-managed-format-6 oathweave-managed-format-4' '1.14.0 2.11.0 hiveskills-managed-format-7 oathweave-managed-format-4' '1.15.0 2.13.0 hiveskills-managed-format-7 oathweave-managed-format-5'; do
   read -r skills identity skills_format identity_format <<< "$versions"
   case "$skills_format" in hiveskills-managed-format-5) skills_from=hiveskills-managed-format-3;; hiveskills-managed-format-6) skills_from=hiveskills-managed-format-5;; hiveskills-managed-format-7) skills_from=hiveskills-managed-format-6;; *) skills_from=hiveskills-v1;; esac
   case "$identity_format" in
     oathweave-managed-format-3) identity_from=oathweave-managed-format-2;;
+    oathweave-managed-format-5) identity_from=oathweave-managed-format-4;;
     oathweave-managed-format-4) identity_from=oathweave-managed-format-3;;
     *) identity_from=oathweave-v1;;
   esac
   format_inputs='.products.emberpath.version="2.6.0"'
-  if [[ "$identity" == 2.11.0 || "$identity" == 2.11.4 || "$identity" == 3.0.0 ]]; then format_inputs=$compact_verifier_pins; fi
+  if [[ "$identity" == 2.11.0 || "$identity" == 2.11.4 || "$identity" == 2.12.0 || "$identity" == 2.13.0 || "$identity" == 3.0.0 ]]; then format_inputs=$compact_verifier_pins; fi
   jq --arg skills "$skills" --arg identity "$identity" "$format_inputs"' | .products.hiveskills.version=$skills | .products.oathweave.version=$identity' "$temporary/inputs.json" > "$temporary/format-inputs.json"
   node "$root/scripts/release/build-suite-manifest.mjs" --version 9.9.9 --inputs "$temporary/format-inputs.json" --pinned "$temporary/pinned.json" --output "$temporary/format.json" >/dev/null
   jq -e --arg skills "$skills_format" --arg skills_from "$skills_from" --arg identity "$identity_format" --arg identity_from "$identity_from" '
@@ -445,6 +446,7 @@ done
 [[ $(bash "$repository/scripts/release/rollback-crossing.sh" "$temporary/format-1.12.1.json" "$temporary/format-1.12.2.json") == oathweave ]] || { echo 'A rollback across Oathweave managed-format-3 is not refused' >&2; exit 1; }
 [[ $(bash "$repository/scripts/release/rollback-crossing.sh" "$temporary/format-1.12.2.json" "$temporary/format-1.13.1.json") == oathweave ]] || { echo 'A rollback across Oathweave managed-format-4 is not refused' >&2; exit 1; }
 [[ -z $(bash "$repository/scripts/release/rollback-crossing.sh" "$temporary/format-1.13.1.json" "$temporary/format-1.13.2.json") ]] || { echo 'A rollback within Oathweave managed-format-4 is refused' >&2; exit 1; }
+[[ $(bash "$repository/scripts/release/rollback-crossing.sh" "$temporary/format-1.14.0.json" "$temporary/format-1.15.0.json") == oathweave ]] || { echo "Rollback must restore the backup before proxy retirement" >&2; exit 1; }
 jq '.products["hive-registry"].version="1.9.0"' "$temporary/inputs.json" > "$temporary/registry-link-format-inputs.json"
 node "$root/scripts/release/build-suite-manifest.mjs" --version 9.9.9 --inputs "$temporary/registry-link-format-inputs.json" --pinned "$temporary/pinned.json" --output "$temporary/registry-link-format.json" >/dev/null
 jq -e '.components["hive-registry"] | .storageFormat=="hive-registry-v2" and .readableFormats==["hive-registry-v2"] and
