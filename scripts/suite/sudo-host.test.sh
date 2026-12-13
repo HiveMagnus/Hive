@@ -67,4 +67,18 @@ grep -qxF $'https://mirrors.mit.edu/ubuntu-ports\tpriority:0' "$temporary/ports"
 grep -qxF $'https://ports.ubuntu.com/ubuntu-ports\tpriority:1' "$temporary/ports" || fail 'The original ports fallback was removed'
 grep -qF 'COPY --from=node /node-roots.pem /etc/ssl/certs/ca-certificates.crt' "$temporary/Dockerfile" || fail 'The pinned TLS bootstrap was removed'
 ! grep -Ei 'AllowInsecure|Verify-Peer|Verify-Host|trusted=yes|AllowUnauthenticated' "$temporary/Dockerfile" || fail 'Package or TLS authentication was weakened'
+# A fresh runner needs the Registry from the newest release, even when that
+# release also publishes inputs and a signed reviewed-extension list.
+fixture="$temporary/checkout"
+mkdir -p "$fixture/scripts/suite" "$fixture/releases"
+cp "$root/scripts/suite/online-backup-sudo.sh" "$fixture/scripts/suite/"
+printf '#!/bin/sh\nexit 0\n' > "$fixture/scripts/suite/sudo-host.sh"
+chmod +x "$fixture/scripts/suite/sudo-host.sh"
+printf '%s\n' '{"components":{"hive-registry":{"image":"example.com/registry:10"}}}' > "$fixture/releases/1.2.10.json"
+for file in 1.2.9 1.2.10.inputs 1.2.10.reviewed-extensions; do
+  printf '{}\n' > "$fixture/releases/$file.json"
+done
+PATH="$temporary/bin:$PATH" HIVE_MOCK_PULL=ok HIVE_MOCK_CALLS="$temporary/recovery-calls" HIVE_RECOVERY_REPORT= \
+  bash "$fixture/scripts/suite/online-backup-sudo.sh" "$temporary/probe" || fail 'The recovery wrapper selected a non-release file'
+grep -qxF 'pull --quiet example.com/registry:10' "$temporary/recovery-calls" || fail 'The latest release did not supply the Registry'
 printf 'Passed: disposable recovery host pulls its digest-pinned image or builds it with bounded apt attempts, uses tab-delimited HTTPS mirrors, retained upstream fallbacks and the pinned CA bootstrap before running any command.\n'
