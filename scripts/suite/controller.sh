@@ -983,7 +983,7 @@ hive_manifest() {
   # an installation without one (suite 3) only from a manifest without one.
   manifest_kind=$(jq -r 'if has("kind") then .kind|tostring else "" end' "$HIVE_MANIFEST")
   if [[ "$manifest_kind" != "$installation_kind" ]]; then
-    if [[ -z "$installation_kind" ]]; then hive_die "Release $HIVE_VERSION is a Hive 4 release (manifest of kind $manifest_kind) and this is a suite 3 installation: its installation file has no kind. A suite 3 installation must be converted before it can take a Hive 4 release, and the conversion arrives with Hive 4.0. Until then, keep it on a suite 3 release."
+    if [[ -z "$installation_kind" ]]; then hive_die "Release $HIVE_VERSION is a Hive 4 release (manifest of kind $manifest_kind) and this is a suite 3 installation: its installation file has no kind. Suite 3 migration is retired. Preserve the installation and its original signed recovery controller."
     elif [[ -z "$manifest_kind" ]]; then hive_die "Release $HIVE_VERSION is a suite 3 release (its manifest has no kind) and the installation file says kind $installation_kind: an installation of a kind installs only from a Hive 4 manifest of that kind"
     else hive_die "The release manifest is of kind $manifest_kind and the installation file says kind $installation_kind: use the manifest of the installation's kind"; fi
   fi
