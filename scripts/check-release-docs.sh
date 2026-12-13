@@ -10,7 +10,7 @@
 # A release commit that adds releases/X.Y.Z.json updates all three.
 set -euo pipefail
 ROOT=${HIVE_DOCS_ROOT:-$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)}
-newest=$(find "$ROOT/releases" -maxdepth 1 -name '[0-9]*.[0-9]*.[0-9]*.json' ! -name '*.inputs.json' -printf '%f\n' | sed 's/\.json$//' | sort -V | tail -n 1)
+newest=$(find "$ROOT/releases" -maxdepth 1 -type f -regextype posix-extended -regex '.*/[0-9]+\.[0-9]+\.[0-9]+\.json' -printf '%f\n' | sed 's/\.json$//' | sort -V | tail -n 1)
 [[ -n "$newest" ]] || { printf 'check-release-docs: no signed release in releases/\n' >&2; exit 1; }
 status=0
 for file in README.md deployment/README.md deployment/QUICKSTART.md; do
