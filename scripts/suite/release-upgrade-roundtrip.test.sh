@@ -54,7 +54,10 @@ suite=$(fixture_config suite 3.25.9 3.25.10 embermend)
 jq -e '(.kind==null and .tenant==null and .profile=="custom" and .bootstrap.opsLinkCaFile==null) and
   (["embermend","embermend-worker","embermend-postgres","hivemem"]-(.components|keys)|length==0)' <<< "$suite" >/dev/null
 
-bridge=$(fixture_config bridge 3.25.9 4.0.1 core)
-jq -e '.kind==null and .profile=="core" and .bootstrap.opsLinkCaFile==null and
-  .components.hivemem!=null and .components.hiveskills!=null' <<< "$bridge" >/dev/null
-printf 'Passed: Ops upgrades use the signed Ops profile, and Suite and split pairs retain Suite fixtures.\n'
+if fixture_config retired 3.25.9 4.0.1 core 2>/dev/null; then
+  echo 'Cross-kind upgrade started initialization' >&2
+  exit 1
+fi
+grep -Fq 'does not support suite to ops' "$temporary/retired.log"
+[[ ! -e "$temporary/retired/installation" ]]
+printf 'Passed: upgrades preserve their installation kind and refuse Suite to Ops conversion before initialization.\n'

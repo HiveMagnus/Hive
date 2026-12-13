@@ -330,3 +330,13 @@ test('the link and the upgrade floor of a release are well formed', () => {
     assert.throws(() => checkReleaseUpgrade(bad, '4.0.0'), /upgrade/, JSON.stringify(bad));
   }
 });
+
+test('new pairs require same-kind upgrades and keep historical signatures readable', () => {
+  const legacy = { minSuiteFrom: '3.25.9' };
+  const current = { sameKindOnly: true };
+  assert.deepEqual(checkReleaseUpgrade(legacy, '4.0.10'), legacy);
+  assert.deepEqual(checkReleaseUpgrade(current, '4.0.11'), current);
+  for (const bad of [undefined, {}, legacy, { ...legacy, ...current }, { sameKindOnly: false }]) {
+    assert.throws(() => checkReleaseUpgrade(bad, '4.0.11'));
+  }
+});

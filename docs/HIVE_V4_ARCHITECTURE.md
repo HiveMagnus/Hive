@@ -165,13 +165,11 @@ Each kind occupies one host. The link requires compatible protocols.
 Starting with 4.0.7, a linked Agent server can upgrade in place.
 For [native profile backups](../deployment/BACKUPS.md), the coordinator needs the Ops configuration.
 
-## Coming from 3.x
+## Upgrading an existing deployment
 
-Follow the [upgrade paths](../UPGRADING.md) to 3.25.9 and the
-[split procedure](../deployment/SPLIT_MIGRATION.md). Rehearse on a restored copy before
-promoting the two installations on the same machine. Ops retains identity and signing keys.
-Retarget native clients and verify their new routes before retiring compatibility routes.
-Keep the original controller and verified backup for recovery.
+From 4.0.11, upgrades require the same server kind. Suite 3 conversion and
+restored Suite 3 Agent adoption are retired. Keep older controller checkouts
+and verified backups for recovery. See [upgrade paths](../UPGRADING.md).
 
 ## Link operations in 4.0.10
 

@@ -18,7 +18,7 @@
 // manifest (releases/X.Y.Z.reviewed-extensions.json) and pins its SHA-256 and version in the
 // manifest at components.magnus.reviewedExtensions. --check reads that list instead of writing it.
 //
-// From suite 4.0.0 the inputs carry "link" ({protocol, accepts}) and "upgrade" ({minSuiteFrom}),
+// From suite 4.0.0 the inputs carry "link" ({protocol, accepts}) and "upgrade" ({sameKindOnly:true} from 4.0.11),
 // and one release is two manifests built from the same inputs and pinned digests:
 // releases/X.Y.Z.json for the Ops server and releases/agents/X.Y.Z.json for Agent servers (with
 // --output FILE, agents/ beside FILE). Each has "kind", the components and profiles of that kind

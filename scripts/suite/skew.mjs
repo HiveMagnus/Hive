@@ -7,7 +7,10 @@ import { installPair } from './split-harness.mjs';
 
 const [, , output, version, address] = process.argv;
 assert.match(version, /^4\.\d+\.[1-9]\d*$/);
-const agentVersion = version.replace(/\d+$/, n => String(Number(n) - 1));
+const agentVersion = process.argv[5] ?? execFileSync('bash', ['scripts/release/upgrade-pair.sh', '--to', version],
+  { encoding: 'utf8' }).trim().split(' ')[0];
+assert.match(agentVersion, /^4\.\d+\.\d+$/);
+assert.notEqual(agentVersion, version);
 const { agent } = await installPair({ output, version, agentVersion, address });
 const root = resolve(import.meta.dirname, '../..');
 const source = JSON.parse(readFileSync(join(output, 'controller/releases/agents', version + '.json')));

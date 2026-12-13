@@ -25,7 +25,6 @@ jobs:
     outputs:
       from: ${{ steps.select.outputs.from }}
       to: ${{ steps.select.outputs.to }}
-      bridge: ${{ steps.select.outputs.bridge }}
       cases: ${{ steps.select.outputs.cases }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -39,16 +38,12 @@ jobs:
           set -euo pipefail
           read -r from to < <(bash scripts/release/upgrade-pair.sh --to "$TO")
           [[ $to == 4.* && $from == 4.* ]]
-          bridge=$(jq -r '.upgrade.minSuiteFrom // empty' "releases/$to.json")
-          [[ -z $bridge || $bridge =~ ^3\.[0-9]+\.[0-9]+$ ]]
           cases=(split-fresh join-leave)
           if [[ $GITHUB_EVENT_NAME != pull_request ]]; then
             cases+=(fanout-3 ops-unreachable skew agent-upgrade firewall)
-            if [[ -n $bridge ]]; then cases+=(bridge-core bridge-full bridge-rollback); fi
           fi
           echo "from=$from" >> "$GITHUB_OUTPUT"
           echo "to=$to" >> "$GITHUB_OUTPUT"
-          echo "bridge=$bridge" >> "$GITHUB_OUTPUT"
           echo "cases=$(jq -cn --args '$ARGS.positional' "${cases[@]}")" >> "$GITHUB_OUTPUT"
   scenario:
     needs: pair
@@ -62,7 +57,6 @@ jobs:
       SCENARIO: ${{ matrix.scenario }}
       FROM: ${{ needs.pair.outputs.from }}
       TO: ${{ needs.pair.outputs.to }}
-      BRIDGE: ${{ needs.pair.outputs.bridge }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -82,4 +76,4 @@ jobs:
         if: matrix.scenario != 'firewall'
         run: |
           sudo -H -u "$OPERATOR" env PATH="$PATH" HIVE_SPLIT_ADDRESS="$HIVE_SPLIT_ADDRESS" \
-            bash /srv/hive-round-trip/source/scripts/ci/split/scenario.sh "$SCENARIO" "$FROM" "$TO" "$BRIDGE"
+            bash /srv/hive-round-trip/source/scripts/ci/split/scenario.sh "$SCENARIO" "$FROM" "$TO"

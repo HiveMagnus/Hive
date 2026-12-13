@@ -6,8 +6,7 @@
 | --- | --- |
 | Hive 4 Ops | Check the [upgrade matrix](deployment/QUICKSTART.md#8-upgrade) for your source and target. Upgrade Ops first and verify sign-in and product health. |
 | Linked Agent server | Once Ops is healthy, [upgrade each Agent in place](deployment/AGENT_SERVERS.md#upgrading-an-existing-agent-server). This requires a target of 4.0.7 or later. Keep its configuration and active link, sync inventory and check it on Ops. |
-| Suite 3 moving to Hive 4 | Reach signed [3.25.9](#suite-3259-native-node-security-update) first. Follow the [split procedure](deployment/SPLIT_MIGRATION.md) with matching signed Ops and Agent manifests. A normal upgrade cannot perform the split. |
-| Earlier installation staying on Suite 3 or preparing for the split | Review the [older prerequisites](#older-upgrade-prerequisites) and matrix for every boundary crossed. |
+| Suite 3 | [Migration to Hive 4 is retired](deployment/SPLIT_MIGRATION.md). Preserve the original controller and backups for recovery. |
 
 For an in-place upgrade, use the original launcher and the existing configuration for that
 installation. Replace ID and VERSION with the installation ID and exact signed target.
@@ -29,6 +28,8 @@ Never delete receipts to force a retry.
 
 ## Suite 4.0.10: linked Agent review and proxy retirement
 
+This tag never published. Its Suite 3 migration failed verification. The product changes below are included in 4.0.11.
+
 From 4.0.9, take a verified backup and rehearse recovery. Upgrade Ops first.
 Pass `--allow-migrations` to the Ops plan and upgrade. Oathweave 2.13.0 disables
 the old gateway client and records a new migration. A return to 4.0.9 requires
@@ -42,8 +43,6 @@ linked HiveSkills pull executor. Only fresh empty nodes qualify for the
 [Ardent review](deployment/AGENT_SERVERS.md#approve-managed-ardent-actions).
 Existing work needs independent review. Check link status, sync and run doctor.
 
-From Suite 3.25.9 use the [split procedure](deployment/SPLIT_MIGRATION.md)
-with migrations enabled. Retain the complete original backup and controller.
 
 ### Standalone and Suite 3 compatibility
 
@@ -53,7 +52,7 @@ request paths without printing tokens, passwords or environment file contents.
 
 | Existing deployment | Before moving to the new versions |
 | --- | --- |
-| Suite 3.25.9 with `skills-executor`, the console proxy or both | Keep the complete signed Suite 3 product set while it is serving. Rehearse the split on a restored copy. The split controller clears the push worker settings and gateway secret from the Agent copy. Keep the bridge stopped during the final cutover. |
+| Suite 3.25.9 with `skills-executor`, the console proxy or both | Keep the original product set and backups. Hive 4 no longer converts these installations. |
 | Standalone Emberpath through 2.15.0 using the default legacy bridge | Move identity administration, actor creation and credential rotation to Oathweave. Verify browser sign-in and step-up before installing 2.16.0. Remove `HIVE_ROUTER_IAM_CLIENT_SECRET` and the password relay override. Only `off` is accepted for `EMBERPATH_IAM_BRIDGE`. Local OS authentication remains available. |
 | Oathweave through 2.12.0 with the built-in `hive-router` client | Move scripts off the operator header and proxy exchange. Confirm direct administration works. Remove obsolete router seed settings. The 2.13.0 migration disables the old client. Preserve regular user credentials and passkeys. |
 | Standalone HiveSkills through 1.14.0 using default push delivery, an SSH worker or an inbound Magnus executor | Stop new approvals and reconcile outstanding deployments before changing either product. Remove `HIVE_SKILLS_MAGNUS_EXECUTOR_JSON`, `HIVE_SKILLS_DEPLOY_SCRIPT` and `HIVE_SKILLS_DEPLOYMENT_WORKER_ENABLED`. HiveSkills 1.15.0 defaults to disabled execution and still serves archives. Magnus 4.7.0 no longer accepts pushed jobs. |
@@ -70,8 +69,7 @@ reuse a lease or replay an operation whose outcome is unknown.
 ## Suite 4.0.9: Tailscale access for Ops and Agent consoles
 
 Upgrade Ops first, then each linked Agent. From 4.0.8 the product images and storage
-formats are unchanged. No migration flag is needed. A split from Suite 3.25.9 still
-requires migration approval.
+formats are unchanged. No migration flag is needed.
 
 Guided setup now offers the detected Tailscale IPv4 address and tailnet UI sources.
 Existing installations keep their bind address and allowed networks. Check the
@@ -99,15 +97,13 @@ See [Upgrading an existing Agent server](deployment/AGENT_SERVERS.md#upgrading-a
 ## Suite 4.0.6: refreshed UI
 
 Only the HiveXUI pin changes, to 0.24.0 on Ops and Agent servers. An upgrade from 4.0.5 has no
-migration and needs no flag, and a rollback to 4.0.5 is a binary rollback. A split from Suite
-3.25.9 follows the 4.0.5 notes below. Reload the browser after the upgrade to get the new UI.
+migration and needs no flag. Reload the browser after the upgrade to get the new UI.
 
 ## Suite 4.0.5: Magnus and Agent access
 
 An Ops upgrade from `magnus-v1` to a release that declares `magnus-v2` needs
 `--allow-migrations`. The upgrade rehearses the signed migration on the restored backup
-before applying it to the stopped live store. A split verifies the migrated Magnus schema
-on the restored Ops copy before it can promote that copy.
+before applying it to the stopped live store.
 
 To return across the recorded transition, restore the verified pre-migration archive using
 the recovery procedure. A binary-only rollback is refused. Restore needs a recovery plan
@@ -127,30 +123,13 @@ its dedicated listener configuration.
 
 ## Suite 4.0.3: Reliable split promotion
 
-Use the corrected signed controller and matching Ops and Agent manifests for a new split
-rehearsal and cutover. Before promoting either role, the controller assigns each restored data and
-configuration directory the numeric owner in that role's signed plan. Optional products stay
-stopped during the storage rehearsal. The controller refuses overlapping mounts with different
-owners and reports missing configuration directories before moving the restored files into place.
-
-If an earlier controller holds a split after an ownership error, use the original controller and
-the same three configurations to roll back the held cutover. After verifying that the signed bridge
-is active, follow the [split migration procedure](deployment/SPLIT_MIGRATION.md) with a fresh
-rehearsal for the corrected release. Keep the original stopped archive and transaction evidence.
-
-Legacy split verification accepts the original digest under the current filename collation,
-bytewise order or an installed en_US.UTF-8 locale. If an archive from another locale still
-reports a checksum mismatch, run verification with its capture locale. Keep the existing hashes.
+This release included the former split controller. Preserve it with any matching
+archives needed for recovery. Current releases cannot perform this conversion.
 
 ## Suite 4.0.2: Activate reviewed Agent data
 
-Hive 4.0.2 adds first activation of reviewed Emberpath, HiveMem and Qdrant stores after an
-Agent server joins its Ops directory. Initialize the Agent with this release before staging the
-reviewed files. Follow [the recovery activation procedure](deployment/AGENT_SERVERS.md#activating-reviewed-recovered-product-stores).
-
-The product image pins and link protocol match Hive 4.0.1. An Ops installation can upgrade from
-4.0.1 with its signed controller. Existing Suite 3 installations still split from signed 3.25.9
-using the [split migration procedure](deployment/SPLIT_MIGRATION.md).
+Activation of recovered Suite 3 Agent stores was a historical feature of this
+release. It is retired together with the split controller.
 
 ## Suite 4.0.1: Separate Ops and Agent servers
 
@@ -159,20 +138,7 @@ Hive 4.0.1 is the first published Hive 4 release. The split rehearsal supports D
 With a Hive 4 installation file, run `hive.sh plan --config PATH --non-interactive` from the
 matching verified controller checkout. The plan verifies the signed manifest for that kind.
 Agent server plans use `releases/agents/VERSION.json` and check any configured Ops link protocol
-against the manifest. A suite 3 installation must go through the split migration before it can
-use a Hive 4 manifest.
-
-Start from signed Suite 3.25.9 and allow the storage migrations during the split. With Studio
-installed, the Ops copy upgrades the Studio store from schema 17 to 18. Keep the original
-stopped archive with the signed Suite 3.25.9 controller for rollback.
-
-For a co-located split, run `migrate-split preflight` from the candidate controller with both
-target configurations. After preflight passes, take a stopped backup of the bridge for the split
-rehearsal. Once the rehearsal has passed, `prepare-cutover` captures a fresh archive and holds
-the bridge stopped. Rehearse that archive and repeat `prepare-cutover` with its workspace to
-record qualification. Use `apply` to activate Ops, then approve the Agent link and repeat
-`apply` to activate the Agent server. Retarget and verify native agents before using `finish`.
-Follow [the split migration procedure](deployment/SPLIT_MIGRATION.md).
+against the manifest. Suite 3 configurations cannot use Hive 4 manifests.
 
 The Agent ingress reads its identity upstream from the installation's `ops.url` link. With a
 private Ops certificate authority, set `ops.caFile` to the verified CA bundle on the Agent host.
@@ -208,9 +174,6 @@ Use `hive.sh link sync --config PATH` to send the active Agent installation's si
 and current container observations to the Ops Registry. Unavailable Ops services leave the
 snapshot queued on the Agent host. Repeat the command to reconcile and send it.
 
-An existing Suite 3 configuration resolves `--release latest` within the published Suite 3
-line. Use the signed Hive 4 controller and the proposed configurations for both sites when
-[preparing a split rehearsal](deployment/SPLIT_MIGRATION.md).
 
 ## Hive 4 Registry groundwork
 
