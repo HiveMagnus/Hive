@@ -1,0 +1,21 @@
+{
+  "schema": 1,
+  "version": 2,
+  "issued": "2026-12-13T12:21:05Z",
+  "entries": [
+    {
+      "core": "3.10.3",
+      "integrity": "sha512-PuTekST5PNsjXQFSeKUALX7B6rqsDYqWgXEfLk7XW/k0DYUPEEi4HdQB4HjIrmOV11N341+5JhMBf4wnnKOWYg==",
+      "name": "@hivemagnus/lucent",
+      "packageTreeSha256": "c845fe02cc92b51edbe2f18b944de71466660bb3da862a35edab0325f69e03cb",
+      "version": "0.4.0"
+    },
+    {
+      "core": "3.10.3",
+      "integrity": "sha512-TFjCnBlvGGzuRhPAZ+LchPyAly3XqYKwQz/Faz3Qk9fVCasG1JSVIPJ7irKdql8T29F/7TIdpLSNDLVpOQ8hcA==",
+      "name": "@hivemagnus/lucent",
+      "packageTreeSha256": "f6f9f2d435e8351ffaf1afffced0c6ed378fb3cbf5a7e48b888aadc0364560bd",
+      "version": "0.5.0"
+    }
+  ]
+}

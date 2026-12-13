@@ -513,6 +513,13 @@
       "when": "upgrading Ops.",
       "note": "Upgrade Ops first. Use the verified backup for rollback across the Oathweave migration. Same-kind upgrades only.",
       "upgrading": "suite-4011-linked-agent-review-and-proxy-retirement"
+    },
+    {
+      "to": "4.0.12",
+      "from": "4.0.11 Ops and Agents",
+      "flag": "no",
+      "note": "Upgrade Ops first, then each linked Agent. Verify the reviewed extension list and memory services.",
+      "upgrading": "suite-4012-decision-history-and-review"
     }
   ]
 }

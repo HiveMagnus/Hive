@@ -6,6 +6,12 @@ All notable changes to this project are documented in this file. The format is b
 
 ## [Unreleased]
 
+## [4.0.12] - 2026-12-13
+
+- Update Emberfold to 0.11.0 and HiveMem to 1.18.0 for private decision state and source evidence.
+- Add Lucent 0.5.0 to the reviewed extension list for Ardent 3.10.3. Retain 0.4.0 for existing profiles.
+- [Upgrade Ops before each linked Agent server](UPGRADING.md#suite-4012-decision-history-and-review).
+
 ## [4.0.11] - 2026-12-13
 
 - Retire Suite 3 conversion and the related Agent adoption command. Require same-kind upgrades on Ops and Agent servers. Keep the original signed controller for historical recovery.
