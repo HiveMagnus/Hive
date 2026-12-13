@@ -247,6 +247,13 @@ jobs:
             echo "split=false" >> "$GITHUB_OUTPUT"
           fi
 
+  continuity:
+    needs: tag-on-main
+    if: github.event_name == 'push'
+    uses: ./.github/workflows/continuity.yml
+    with:
+      version: ${{ github.ref_name }}
+
   recovery:
     needs: tag-on-main
     if: github.event_name == 'push'
@@ -264,10 +271,10 @@ jobs:
 
   release:
     name: Verify and publish the signed release
-    needs: [tag-on-main, recovery, split-checks]
+    needs: [tag-on-main, recovery, split-checks, continuity]
     if: >-
       !cancelled() && github.event_name == 'push' &&
-      needs.tag-on-main.result == 'success' && needs.recovery.result == 'success' &&
+      needs.tag-on-main.result == 'success' && needs.recovery.result == 'success' && needs.continuity.result == 'success' &&
       (needs.split-checks.result == 'success' ||
       (needs.tag-on-main.outputs.split == 'false' && needs.split-checks.result == 'skipped'))
     runs-on: ubuntu-24.04

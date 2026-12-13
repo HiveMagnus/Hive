@@ -441,3 +441,22 @@ Select `runtime-2026-12-wolfi` for the next suite release. It pins Redis
 8.2.12-1 on Wolfi alongside the existing PostgreSQL and Qdrant images.
 The image workflow tests upgrade and rollback with both RDB and AOF.
 The previous profiles remain selectable through suite 3.25.4.
+
+## Private preference integration
+
+Before a release PR, pin the exact Lucent, Emberfold and HiveMem source commits in
+`scripts/release/continuity-lock.json`. For candidate tests run
+`bash scripts/release/check-continuity.sh`. This requires Git, jq, Docker, Python with
+venv, and a supported Node version. Two empty local Qdrant containers are created
+and removed. No live profiles or production secrets are used. The check verifies
+the actual Git revisions and lockfile digests are recorded in the job log.
+
+For the release gate, use `bash scripts/release/check-continuity.sh X.Y.Z`.
+The suite workflow additionally requires each pin to resolve to the signed suite's
+product version tag, including the newest reviewed Lucent version. Update pins after
+squash merges or version changes. Candidate commits cannot substitute for release tags.
+A missing input, failed or skipped integration job, or mismatched revision blocks publication.
+The gate exercises the real preference stack, an isolated Ardent profile, both client
+languages and restoration into a second store. Verify the next signed list version is
+greater than every installed list, including private compatibility lists. Retain all
+required predecessor pins and avoid reusing numbers with different bytes.
