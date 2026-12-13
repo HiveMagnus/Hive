@@ -6,6 +6,9 @@ All notable changes to this project are documented in this file. The format is b
 
 ## [Unreleased]
 
+- Verify Magnus node keys, Oathweave browser clients and Ardent packages after
+  activating an upgrade. Record completed checks and name nodes that need attention.
+
 ## [4.0.10] - 2026-12-13
 
 - Review a freshly enrolled Agent node from Ops before enabling managed Ardent actions. Verify both keys and repeat the owner inspection on approval.

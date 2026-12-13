@@ -47,7 +47,7 @@ globalThis.fetch = async (url, init = {}) => {
   }
   if (path !== '/api/v1/ardent/installations') return json({ error: { code: 'NOT_FOUND' } }, 404);
   return json({ success: true, data: [installation('alpha', true, '3.1.3', '3.1.3'), installation('bravo', true, '3.1.2', '3.1.3'),
-    installation('charlie', true, null, '3.1.3', { reachable: false, error: 'private diagnostic of an offline node' }),
+    installation('charlie', false, null, '3.1.3', { reachable: false, error: 'private diagnostic of an offline node' }),
     installation('delta', true, '3.1.3', '3.1.3', { stagedPackageError: 'private diagnostic of a staged package' }),
     installation('fresh', false, null, '3.1.3')] });
 };
@@ -72,7 +72,7 @@ host_action() { # SERVICE [ACTION]
   jq -nc --arg compose "$temporary/host/compose.json" --arg service "$1" --arg action "${2:-magnus-agent-ardent-installations}" '{action:$action,magnusAgent:{compose:$compose,service:$service}}' |
     PATH="$temporary/bin:$PATH" bash "$ROOT/scripts/suite/magnus-agent-host.sh"
 }
-expected='{"supported":true,"installations":[{"name":"alpha","version":"3.1.3","staged":"3.1.3","stagedError":false,"reachable":true},{"name":"bravo","version":"3.1.2","staged":"3.1.3","stagedError":false,"reachable":true},{"name":"charlie","version":null,"staged":"3.1.3","stagedError":false,"reachable":false},{"name":"delta","version":"3.1.3","staged":"3.1.3","stagedError":true,"reachable":true}]}'
+expected='{"supported":true,"installations":[{"nodeId":"id-alpha","name":"alpha","version":"3.1.3","staged":"3.1.3","stagedError":false,"reachable":true},{"nodeId":"id-bravo","name":"bravo","version":"3.1.2","staged":"3.1.3","stagedError":false,"reachable":true},{"nodeId":"id-charlie","name":"charlie","version":null,"staged":"3.1.3","stagedError":false,"reachable":false},{"nodeId":"id-delta","name":"delta","version":"3.1.3","staged":"3.1.3","stagedError":true,"reachable":true}]}'
 
 # Inside the Magnus container, with its API secret, on its own port.
 result=$(host_action magnus 2> "$temporary/err") || { cat "$temporary/err" >&2; fail 'The Magnus container read failed'; }
@@ -90,7 +90,7 @@ result=$(host_action ardentstudio 2> "$temporary/err") || { cat "$temporary/err"
 if STUDIO_SECRET=wrong host_action ardentstudio 2> "$temporary/err" >/dev/null; then fail 'A refused Studio token was used'; fi
 grep -q 'Oathweave refused the Studio service token: HTTP 401' "$temporary/err" && ! grep -q 'wrong' "$temporary/err" || fail 'The refused token was not reported, or echoed the secret'
 if FIXTURE_ANSWER=down host_action magnus 2> "$temporary/err" >/dev/null; then fail 'A failing Magnus was read as an answer'; fi
-grep -q 'Magnus refused the Ardent installations: HTTP 500 INTERNAL' "$temporary/err" || fail 'A failing Magnus was not reported'
+grep -q 'Magnus did not return the Ardent installations: HTTP 500' "$temporary/err" || fail 'A failing Magnus was not reported'
 [[ $(FIXTURE_ANSWER=missing host_action magnus) == '{"supported":false}' ]] || fail 'A Magnus without the installation list was not reported unsupported'
 if host_action hivemem 2>/dev/null; then fail 'An unknown container was used'; fi
 printf 'Passed: the Ardent installations are read only, in the Magnus or Studio container, and only versions and node names leave it.\n'

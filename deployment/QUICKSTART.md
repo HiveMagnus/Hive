@@ -131,6 +131,12 @@ with the appropriate configuration for each server. Keep Ops reachable while
 [upgrading an Agent server](AGENT_SERVERS.md#upgrading-an-existing-agent-server).
 In-place Agent upgrades are available from 4.0.7.
 
+After the new services start, the current controller verifies Magnus node
+keys, Oathweave browser clients and Ardent packages wherever they apply. It
+records successful checks in Setup and reports the affected nodes or clients
+for checks that need attention. If a check could not complete, resolve the
+reported issue and run `./hive.sh post-upgrade` to check again.
+
 <details>
 <summary>Upgrade matrix by destination, source and migration requirement</summary>
 

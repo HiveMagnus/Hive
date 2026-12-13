@@ -598,7 +598,7 @@ hive_magnus_agent() {
 }
 
 # The fleet's node-key readiness, read from Magnus on its host: one JSON line with supported, mode,
-# modeDeprecated, enforceReady and the blocker codes with their counts (no node names). Fails when
+# modeDeprecated, enforceReady, and blockers with their counts and affected nodes. Fails when
 # the installation runs no Magnus of its own or Magnus does not answer.
 hive_magnus_node_summary() {
   local host directory
