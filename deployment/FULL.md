@@ -1376,7 +1376,7 @@ Magnus's fleet nodes then appear as Cindertrace targets, and its `magnus` events
 Cindertrace's collector can pull the suite audit export (HiveAuditRecord v1) of HiveMem,
 HiveSkills, Ardent Project Studio and Embermend, under the sources of the same names.
 
-Hive 4.0.9 leaves these settings unset. The 4.0.10 controller checks the signed
+Hive 4.0.9 leaves these settings unset. The 4.0.11 controller checks the signed
 versions against the first supported exports and selects only reachable HTTPS
 endpoints. Studio and Embermend use internal HTTP in the 4.0.9 pair and remain
 excluded. For linked products on Agent servers, see

@@ -57,7 +57,7 @@ console origin and Magnus listener port. Configure the listener during initial
 setup if you plan to enroll nodes.
 
 ```bash
-./hive.sh install --kind ops --release 4.0.10
+./hive.sh install --kind ops --release 4.0.11
 ```
 
 Sign in to Ops as described in [step 6](#6-sign-in). Open **Agent servers** and
@@ -68,7 +68,7 @@ installation name. Choose core for Emberpath, HiveMem and HiveSkills. Full
 also includes ChatterMost and Emberfold.
 
 ```bash
-./hive.sh install --kind agents --release 4.0.10
+./hive.sh install --kind agents --release 4.0.11
 ```
 
 Supply the Ops origin, installation name and public CA when prompted. Enter
@@ -79,7 +79,7 @@ Agent installation. In **Access** assign the intended users a role on this serve
 A role can allow sign-in without granting product access. To test a read-only
 view, create a role in **Oathweave → Roles** with `router:providers:read`, assign
 it to the user under **Agent servers → Access**, and open **Providers** on the
-Agent server after a fresh sign-in. For HiveMem the 4.0.10 browser client accepts
+Agent server after a fresh sign-in. For HiveMem the 4.0.11 browser client accepts
 only `hivemem:admin:all`. Reserve that permission for memory administrators.
 
 After approving in the browser, [reconcile the Ops directory](OPS.md#reconcile-the-directory)
@@ -91,8 +91,8 @@ even while the link is active. The Agent timer retries automatically.
 On each host substitute its own installation ID for `ID`.
 
 ```bash
-./hive.sh status --config ~/.config/hive/ID/installation.json --release 4.0.10
-./hive.sh doctor --config ~/.config/hive/ID/installation.json --release 4.0.10
+./hive.sh status --config ~/.config/hive/ID/installation.json --release 4.0.11
+./hive.sh doctor --config ~/.config/hive/ID/installation.json --release 4.0.11
 ```
 
 On the Agent host also run `./hive.sh link status --config ~/.config/hive/ID/installation.json`
@@ -204,16 +204,17 @@ reported issue and run `./hive.sh post-upgrade` to check again.
 | [3.25.7](../UPGRADING.md#suite-3257-registry-node-security-update) | 3.25.5 or 3.25.6 | No | Registry image 2.0.24 with Node 26.15.0. From 3.25.5, this also applies the 3.25.6 ingress fixes. |
 | [3.25.8](../UPGRADING.md#suite-3258-product-node-security-update) | 3.25.7 | No | 12 product images rebuilt with Node 26.15.0 at their existing application versions. |
 | [3.25.9](../UPGRADING.md#suite-3259-native-node-security-update) | 3.25.8 | No | Patched Node.js minimum for the native Magnus agent and Node 26.15.0 for backup and recovery. |
-| [4.0.0](../UPGRADING.md#suite-400-separate-ops-and-agent-servers) | 3.25.9 | Yes | The 4.0.0 tag did not publish a suite release. Use Suite 4.0.1. |
-| [4.0.1](../UPGRADING.md#suite-401-separate-ops-and-agent-servers) | 3.25.9 | Yes | Use the signed split migration and qualify the exact stopped archive. The first published Hive 4 release supports both installation kinds. |
-| [4.0.2](../UPGRADING.md#suite-402-activate-reviewed-agent-data) | 4.0.1 Ops or 3.25.9 | Only when splitting from Suite 3.25.9. | The product pins stay unchanged. First activation with recovered Agent stores uses the reviewed adoption procedure. |
-| [4.0.3](../UPGRADING.md#suite-403-reliable-split-promotion) | 4.0.2 Ops or 3.25.9 | Only when splitting from Suite 3.25.9. | The product pins stay unchanged. Split promotion verifies legacy filename ordering and prepares the selected service owners. |
-| [4.0.5](../UPGRADING.md#suite-405-magnus-and-agent-access) | 4.0.3 Ops or 3.25.9 | Only when crossing the Magnus storage transition or splitting from Suite 3.25.9. | Registry 2.0.26 records the signed storage format for Magnus 4.6.0. The signed controller applies and verifies the Magnus Agent-server schema before promotion. Rollback across the storage transition requires the verified pre-migration backup. |
-| [4.0.6](../UPGRADING.md#suite-406-refreshed-ui) | 4.0.5 or 3.25.9 | Only when splitting from Suite 3.25.9. | HiveXUI 0.24.0 on Ops and Agent servers: a calmer look, a home page for each server, a violet accent on Agent servers, a sidebar filter and sortable tables. No other pin changes and no migration from 4.0.5. |
-| [4.0.7](../UPGRADING.md#suite-407-linked-agent-upgrades) | 4.0.6 Ops, 4.0.1 through 4.0.6 Agents, or 3.25.9 | Only when splitting from Suite 3.25.9. | Upgrade linked Agent servers in place after Ops. Product pins are the same as 4.0.6. |
-| [4.0.8](../UPGRADING.md#suite-408-separate-ops-and-agent-management-origins) | 4.0.7 Ops and Agents, or 3.25.9 | Only when splitting from Suite 3.25.9. | Upgrade Ops first, then each linked Agent. See the management origins procedure for the optional second hostname. |
-| [4.0.9](../UPGRADING.md#suite-409-tailscale-access-for-ops-and-agent-consoles) | 4.0.8 Ops and Agents, or 3.25.9 | Only when splitting from Suite 3.25.9. | Upgrade Ops first, then each linked Agent. Check saved UI source ranges and test sign-in from a second device. |
-| [4.0.10](../UPGRADING.md#suite-4010-linked-agent-review-and-proxy-retirement) | 4.0.9 Ops and Agents, or 3.25.9 | Only when upgrading Ops or splitting from Suite 3.25.9. | Upgrade Ops first. Restore the verified Ops backup for rollback across the Oathweave migration. |
+| [4.0.0](../UPGRADING.md#suite-400-separate-ops-and-agent-servers) | Unpublished | No | No published upgrade target. |
+| [4.0.1](../UPGRADING.md#suite-401-separate-ops-and-agent-servers) | First published Hive 4 release | No | Historical installation baseline for both server kinds. |
+| [4.0.2](../UPGRADING.md#suite-402-activate-reviewed-agent-data) | 4.0.1 Ops | No | The product pins stay unchanged. |
+| [4.0.3](../UPGRADING.md#suite-403-reliable-split-promotion) | 4.0.2 Ops | No | The product pins stay unchanged. |
+| [4.0.5](../UPGRADING.md#suite-405-magnus-and-agent-access) | 4.0.3 Ops | Only when crossing the Magnus storage transition. | Registry 2.0.26 records the signed storage format for Magnus 4.6.0. The signed controller applies and verifies the Magnus Agent-server schema before promotion. Rollback across the storage transition requires the verified pre-migration backup. |
+| [4.0.6](../UPGRADING.md#suite-406-refreshed-ui) | 4.0.5 | No | HiveXUI 0.24.0 on Ops and Agent servers: a calmer look, a home page for each server, a violet accent on Agent servers, a sidebar filter and sortable tables. No other pin changes and no migration from 4.0.5. |
+| [4.0.7](../UPGRADING.md#suite-407-linked-agent-upgrades) | 4.0.6 Ops, 4.0.1 through 4.0.6 Agents | No | Upgrade linked Agent servers in place after Ops. Product pins are the same as 4.0.6. |
+| [4.0.8](../UPGRADING.md#suite-408-separate-ops-and-agent-management-origins) | 4.0.7 Ops and Agents | No | Upgrade Ops first, then each linked Agent. See the management origins procedure for the optional second hostname. |
+| [4.0.9](../UPGRADING.md#suite-409-tailscale-access-for-ops-and-agent-consoles) | 4.0.8 Ops and Agents | No | Upgrade Ops first, then each linked Agent. Check saved UI source ranges and test sign-in from a second device. |
+| [4.0.10](../UPGRADING.md#suite-4010-linked-agent-review-and-proxy-retirement) | Withdrawn | No | Unpublished. Use 4.0.11. |
+| [4.0.11](../UPGRADING.md#suite-4011-linked-agent-review-and-proxy-retirement) | 4.0.9 Ops and Agents | Only when upgrading Ops. | Upgrade Ops first. Use the verified backup for rollback across the Oathweave migration. Same-kind upgrades only. |
 <!-- upgrade-matrix:end -->
 
 </details>

@@ -1,12 +1,12 @@
 # From two empty hosts to a running agent
 
-Tested on 13 December 2026 with the signed Hive 4.0.10 pair on Ubuntu 24.04.
+Tested on 13 December 2026 with the signed Hive 4.0.11 pair on Ubuntu 24.04.
 Ops manages identity and the fleet. The Agent server runs the profile, memory
 and model gateway. This walkthrough uses a llama.cpp endpoint directly.
 
 ## Before you start
 
-- Two supported Linux hosts, each with the verified 4.0.10 checkout, Git and
+- Two supported Linux hosts, each with the verified 4.0.11 checkout, Git and
   a sudo-capable operator. Use a fresh account with UID and GID 1000. The
   installer can set up Docker and the native agent’s Node.js runtime.
 - Two HTTPS names, each resolving from the other server and the browser.
@@ -33,7 +33,7 @@ The examples use `ops` for both the Ops installation and the tenant, and
 On the Ops host, as the operator, run
 
 ```sh
-./hive.sh --release 4.0.10
+./hive.sh --release 4.0.11
 ```
 
 Answer **yes** to local preparation and review the proposed prerequisite
@@ -100,7 +100,7 @@ the Ops shell open for reconciliation. Never put the token in a command line.
 On the Agent host run
 
 ```sh
-./hive.sh --release 4.0.10
+./hive.sh --release 4.0.11
 ```
 
 Follow the preparation prompts and the Agent column in step 1. Choose
@@ -159,7 +159,13 @@ is active and its credential is bound.
 ./hive.sh magnus-agent status --config ~/.config/hive/agents/installation.json --non-interactive
 ```
 
-Wait for **Online** in Magnus and **Current** in Agent servers. If the node
+Wait for **Online** in Magnus and **Current** in Agent servers. On the
+**Nodes** page check **Signing evidence**. On a fresh pair it must show
+**1 of 1 with a key**. This can take another heartbeat after enrollment.
+Wait for that count before restarting Magnus or applying the private CA
+overlay. Otherwise its startup check can refuse the newly registered node.
+
+If the node
 reports a heartbeat but Ardent inventory cannot connect, check TCP 4100,
 hostname resolution and certificate trust from the Magnus container.
 
@@ -195,7 +201,7 @@ opens automatically.
 2. **Identity** — review SOUL.md and IDENTITY.md. The trial kept the defaults.
 3. **Model** — choose **llama.cpp server**. Enter the reachable OpenAI-compatible
    base URL including `/v1` and the exact model name. Select **Enable Lucent
-   0.3.2**. Keep the required HiveMem enrollment and default skills.
+   0.4.0**. Keep the required HiveMem enrollment and default skills.
 4. **Review** — check the node, model and profile, then select **Deploy**.
    Wait for **HiveMem ready** and **Running**. Lucent is installed and starts
    **Off**. Changing its operating mode is separate from this test.

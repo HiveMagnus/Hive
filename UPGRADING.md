@@ -26,9 +26,13 @@ Crossing a storage boundary can require restoring the archive and reconciling la
 If a step stops or its outcome is uncertain, [recover the held transaction](deployment/README.md#when-a-command-stops-transactions-and-recovery).
 Never delete receipts to force a retry.
 
-## Suite 4.0.10: linked Agent review and proxy retirement
+## Suite 4.0.11: linked Agent review and proxy retirement
 
-This tag never published. Its Suite 3 migration failed verification. The product changes below are included in 4.0.11.
+The signed pair requires upgrades within the same installation kind. Keep
+Ops and Agent configurations on their own hosts. Suite 3 migration and
+Agent adoption from Suite 3 archives are retired. Preserve the original
+signed controller with historical backups. A held transaction must be
+recovered with its original controller before proceeding.
 
 From 4.0.9, take a verified backup and rehearse recovery. Upgrade Ops first.
 Pass `--allow-migrations` to the Ops plan and upgrade. Oathweave 2.13.0 disables
@@ -42,6 +46,14 @@ before starting the new products. Manage identities in Oathweave and use the
 linked HiveSkills pull executor. Only fresh empty nodes qualify for the
 [Ardent review](deployment/AGENT_SERVERS.md#approve-managed-ardent-actions).
 Existing work needs independent review. Check link status, sync and run doctor.
+
+After activation, check Setup for any pending node keys, browser clients or
+Ardent packages. Run `./hive.sh post-upgrade` to repeat the checks. The
+[signed extension list](docs/RELEASING.md#the-signed-reviewed-extension-list)
+reviews Lucent 0.4.0 for Ardent 3.10.3. Install that list on standalone
+Magnus nodes before updating their Ardent package. Check exact peer versions
+for retained plugins and stop the affected profiles before updating.
+Restart them and verify their status afterwards.
 
 
 ### Standalone and Suite 3 compatibility
@@ -65,6 +77,12 @@ collects the result through the registry lease. Check both consoles and run
 still depends on a removed path, keep its compatible product set until migrated.
 To recover, use the matching verified backup and original controller. Never
 reuse a lease or replay an operation whose outcome is unknown.
+
+## Suite 4.0.10: linked Agent review and proxy retirement
+
+Unpublished and withdrawn. The Suite 3 conversion rehearsal refused a
+storage format outside the signed migration. Use [4.0.11](#suite-4011-linked-agent-review-and-proxy-retirement)
+for a fresh installation or same-kind upgrade.
 
 ## Suite 4.0.9: Tailscale access for Ops and Agent consoles
 
@@ -133,7 +151,7 @@ release. It is retired together with the split controller.
 
 ## Suite 4.0.1: Separate Ops and Agent servers
 
-Hive 4.0.1 is the first published Hive 4 release. The split rehearsal supports Docker Compose versions that read environment references before selecting services.
+Hive 4.0.1 is the first published Hive 4 release.
 
 With a Hive 4 installation file, run `hive.sh plan --config PATH --non-interactive` from the
 matching verified controller checkout. The plan verifies the signed manifest for that kind.
