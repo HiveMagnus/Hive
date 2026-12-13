@@ -19,8 +19,6 @@ Hive helps operators install, link and upgrade self-hosted services for AI agent
 
 - **New installation.** Start with [Ops](deployment/OPS.md), then join your first
   [Agent server](deployment/AGENT_SERVERS.md). Use separate machines for host isolation.
-- **Existing Hive 3 installation.** Follow the [upgrade path](UPGRADING.md) to 3.25.9,
-  then [split the installation](deployment/SPLIT_MIGRATION.md).
 - **One product on its own.** Follow its repository link in [Products](#products)
   for standalone requirements and supported configurations.
 
@@ -155,9 +153,7 @@ Keep Ops reachable for link verification and inventory sync. To include managed 
 profiles, follow the [backup guide](deployment/BACKUPS.md) and provide `--ops-config`
 from the authorized controller.
 
-For Suite 3, first reach **3.25.9**. Follow the [split migration](deployment/SPLIT_MIGRATION.md)
-to rehearse, promote, verify and finish the conversion. Retarget native clients before
-retiring the compatibility routes.
+Hive 4 upgrades keep the installation kind. [Suite 3 migration is retired](deployment/SPLIT_MIGRATION.md).
 
 ## License
 

@@ -190,7 +190,7 @@ hive_release_latest_legacy() {
     jq -r 'if type!="array" then error("Unexpected release index") else .[] end |
       select(.draft==false and .prerelease==false) | .tag_name | strings | select(test("^v3\\.[0-9]+\\.[0-9]+$")) | ltrimstr("v")') ||
     hive_die 'Could not resolve the latest published Hive 3 release; retry or specify an exact version'
-  [[ -n "$versions" ]] || hive_die 'No published Hive 3 release in the release index; specify your signed bridge version'
+  [[ -n "$versions" ]] || hive_die 'No published Hive 3 release in the release index; specify your signed Suite 3 version'
   sort -rV <<< "$versions" | sed -n '1p'
 }
 
@@ -254,14 +254,14 @@ hive_release_launch() {
   local installation_config='' channel='' interactive=true
   local -a arguments=("$@")
   if (($#)) && [[ $1 != --* ]]; then command=$1; index=1; fi
-  # The V4 controller checks both target manifests and reads the V3 bridge as input.
-  [[ "$command" != migrate-split ]] || return 0
+  [[ "$command" != migrate-split ]] || hive_die "Suite 3 migration is retired. Preserve the original recovery controller and backups."
   # Parse option values as values: a config filename must never become a launcher option.
   while ((index < ${#arguments[@]})); do
     option=${arguments[index]}
     case "$option" in
+      --agent-adoption|--agent-adoption=*) hive_die "Suite 3 migration is retired. Preserve the original recovery controller and backups.";;
       --help|-h) return 0;;
-      --release|--kind|--config|--manifest|--signature|--trust-key|--archive|--reconciliation|--ops-config|--native-recovery|--agent-adoption|--sources|--file|--host|--ssh-config|--sudo-password-file|--node-id|--port|--fingerprint|--previous|--approved-by|--approval-ref|--join-token-file|--agent-ca-file)
+      --release|--kind|--config|--manifest|--signature|--trust-key|--archive|--reconciliation|--ops-config|--native-recovery|--sources|--file|--host|--ssh-config|--sudo-password-file|--node-id|--port|--fingerprint|--previous|--approved-by|--approval-ref|--join-token-file|--agent-ca-file)
         ((index+1 < ${#arguments[@]})) && [[ -n ${arguments[index+1]} && ${arguments[index+1]} != --* ]] || return 0
         if [[ $option == --release ]]; then
           [[ $release_index == -1 ]] || hive_die 'Pass --release only once'

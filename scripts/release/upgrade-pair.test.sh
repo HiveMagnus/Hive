@@ -34,13 +34,19 @@ for release in 4.0.0 4.0.1 4.0.2; do
 done
 git -C "$temporary" tag v4.0.0
 [[ $(pair) == '3.13.0 3.14.1' ]] || fail 'The unpublished split became the default target'
-[[ $(pair --to 4.0.0) == '3.13.0 4.0.0' ]] || fail 'The split did not select the exact declared bridge'
+if pair --to 4.0.0 2>/dev/null; then fail "An Ops release without a prior Ops release accepted a Suite source"; fi
 git -C "$temporary" tag v4.0.1
-[[ $(pair --to 4.0.1) == '3.13.0 4.0.1' ]] || fail 'The unpublished split skipped the declared Suite bridge'
+if pair --to 4.0.1 2>/dev/null; then fail "An Ops release without a prior Ops release accepted a Suite source"; fi
 git -C "$temporary" tag v4.0.2
 [[ $(pair) == '4.0.1 4.0.2' ]] || fail 'A same-kind upgrade did not select its predecessor'
-if pair --from 3.14.1 --to 4.0.0 2>/dev/null; then fail 'A different Suite 3 source was accepted for the split'; fi
-jq '.upgrade.minSuiteFrom="3.15.0"' "$temporary/releases/4.0.0.json" > "$temporary/releases/edit.json"
-mv "$temporary/releases/edit.json" "$temporary/releases/4.0.0.json"
-if pair --to 4.0.0 2>/dev/null; then fail 'The untagged split bridge was accepted'; fi
+if pair --from 3.13.0 --to 4.0.2 2>/dev/null; then fail "Explicit Suite to Ops upgrade was accepted"; fi
+for release in 4.0.9 4.0.10 4.0.11; do
+  cp "$temporary/releases/4.0.2.json" "$temporary/releases/$release.json"
+  git -C "$temporary" tag "v$release"
+done
+[[ $(pair) == '4.0.9 4.0.11' ]] || fail 'The unpublished 4.0.10 became the upgrade baseline'
+for args in "migrate-split plan" "install --agent-adoption obsolete.json"; do
+  if bash "$ROOT/hive.sh" $args --release latest >"$temporary/retired" 2>&1; then fail "Retired migration accepted"; fi
+  grep -q "Suite 3 migration is retired" "$temporary/retired" || fail "Expected refusal before release lookup"
+done
 printf 'Passed: the round-trip pair is the newest tagged, published, unwithdrawn release and its predecessor, or exactly the named release.\n'

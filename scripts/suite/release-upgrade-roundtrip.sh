@@ -22,11 +22,6 @@
 # from a release that pins Magnus 4.5.0 (MAGNUS_CONTROL_HOST_NODES) and nothing else.
 # --to-checkout runs TO from that checkout (a release candidate whose releases/TO.json is signed but
 # not yet tagged) instead of the tag; the release workflow never uses it.
-# A Suite 3 to Ops pair takes a stopped backup of the core or full bridge profile, rehearses
-# the target core stores with both signed manifests, and restores the bridge with its own controller.
-# An Ops to Ops pair installs the signed Ops profile with its own tenant and console trust anchor.
-# For full promotion set HIVE_SPLIT_PROMOTION=finish or rollback and HIVE_SPLIT_ADDRESS to
-# the disposable Docker bridge gateway. Both example names must resolve there inside each project.
 set -Eeuo pipefail
 umask 077
 ROOT=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd)
@@ -73,17 +68,10 @@ old=$(checkout "$from")
 if [[ -n "$to_checkout" ]]; then
   new=$(realpath -e -- "$to_checkout") && [[ -f "$new/releases/$to.json" && -f "$new/releases/$to.json.sig" ]] || die "--to-checkout has no signed releases/$to.json"
 else new=$(checkout "$to"); fi
-split=false
 from_kind=$(jq -er '.kind // "suite"' "$old/releases/$from.json")
 to_kind=$(jq -er '.kind // "suite"' "$new/releases/$to.json")
 case "$from_kind:$to_kind" in
   suite:suite) ;;
-  suite:ops)
-    split=true
-    [[ "$profile" == core || "$profile" == full ]] || die 'The split round trip uses the core or full bridge profile'
-    [[ "$rollback" == true ]] || die 'The split round trip requires the bridge recovery check'
-    jq -e --arg from "$from" '.upgrade.minSuiteFrom==$from' "$new/releases/$to.json" >/dev/null ||
-      die "The Ops manifest does not name $from as its Suite 3 bridge";;
   ops:ops)
     [[ "$profile" == core || "$profile" == full ]] || die 'The Ops round trip uses the core or full Ops profile';;
   *) die "The round trip does not support $from_kind to $to_kind";;
@@ -94,12 +82,6 @@ installation="$output/installation"
 port=$(python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1",0)); print(s.getsockname()[1]); s.close()' 2>/dev/null || shuf -i 20000-60000 -n 1)
 name="$id.localhost"
 bind=127.0.0.1
-if [[ "$split" == true && -n "${HIVE_SPLIT_PROMOTION:-}" ]]; then
-  [[ "$HIVE_SPLIT_PROMOTION" =~ ^(finish|rollback)$ ]] || die 'Choose finish or rollback'
-  bind=${HIVE_SPLIT_ADDRESS:?Set the private runner address}
-  [[ "$bind" =~ ^172\.(1[6-9]|2[0-9]|3[01])\.[0-9]+\.[0-9]+$ ]] || die 'Use a private Docker runner address'
-  name=ops.example.com
-fi
 mkdir -m 700 "$output/tls"
 openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 7 -subj "/CN=$name" -addext "subjectAltName=DNS:$name" \
   -keyout "$output/tls/console.key" -out "$output/tls/console.crt" >/dev/null 2>&1
@@ -152,198 +134,6 @@ run "$old" install --release "$from" --yes
 run "$old" doctor --release "$from"
 run "$old" status --release "$from" > /dev/null
 
-if [[ "$split" == true ]]; then
-  ops="$output/ops.json" agents="$output/agents.json"
-  workspace="$output/split-rehearsal"
-  identity_keys='/api/oathweave/oauth/jwks'
-  origin="https://$name:$port"
-  console_curl=(curl --fail --silent --show-error --max-time 15 --noproxy '*' --cacert "$output/tls/console.crt")
-  "${console_curl[@]}" --resolve "$name:$port:$bind" "$origin$identity_keys" |
-    jq -ceS '.keys|select(type=="array" and length>0)|sort_by(.kid)' > "$output/bridge-identity-keys.json"
-  agent_port=$(python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1",0)); print(s.getsockname()[1])')
-  agent_name="$id-agents.localhost"
-  [[ "$bind" == 127.0.0.1 ]] || agent_name=agents.example.com
-  agent_certificate="$output/tls/agents.crt" agent_key="$output/tls/agents.key"
-  openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 7 -subj "/CN=$agent_name" \
-    -addext "subjectAltName=DNS:$agent_name" -keyout "$agent_key" -out "$agent_certificate" >/dev/null 2>&1
-  chmod 600 "$agent_key"
-  # The public bridge certificate is also the external CA file bind for the Agent fixture.
-  chmod 644 "$output/tls/console.crt"
-  jq --arg release "$to" --slurpfile signed "$new/releases/$to.json" '
-    .kind="ops" | .tenant=.installation | .firewall={operators:["172.16.0.0/12"],links:["172.16.0.0/12"]} | .release=$release | .profile="custom" | del(.bootstrap) |
-    .components |= with_entries(select(.key as $name | $signed[0].components[$name]!=null))
-  ' "$config" > "$ops"
-  jq --arg id "$id-agents" --arg release "$to" --arg base "$output/agent-installation" \
-    --arg origin "https://$agent_name:$agent_port" --argjson port "$agent_port" --arg certificate "$agent_certificate" \
-    --arg key "$agent_key" --slurpfile signed "$new/releases/agents/$to.json" '
-    {url:.origin,installation:.installation,linkProtocol:$signed[0].link.protocol,caFile:.bootstrap.certificateFile} as $link |
-    .kind="agents" | .tenant=.installation | .firewall={operators:["172.16.0.0/12"],ops:["172.16.0.0/12"]} | .installation=$id | .release=$release |
-    .profile="custom" | .origin=$origin | .ops=$link |
-    .bootstrap.certificateFile=$certificate | .bootstrap.privateKeyFile=$key |
-    .hosts.control.directory as $source | .hosts.control.directory=$base |
-    .console.runtimeFile=$base+"/config/runtime.json" | .console.httpsPort=$port |
-    .components |= with_entries(select(.key as $name | $signed[0].components[$name]!=null) |
-      .value |= with_entries(if (.key=="envFile" or .key=="configDirectory")
-        then .value |= ($base+ ltrimstr($source)) else . end))
-  ' "$config" > "$agents"
-  # Use the original publisher for the bridge, including during a separately signed lab run.
-  split_args=(--config "$config" --ops-config "$ops" --agents-config "$agents" --non-interactive --allow-migrations
-    --manifest "$old/releases/$from.json" --signature "$old/releases/$from.json.sig" --trust-key "$old/trust/publisher.pub")
-  step 'Verify the live signed bridge and the co-located Agent listener before backup'
-  "$new/hive.sh" migrate-split preflight "${split_args[@]}" > "$output/split-preflight.json"
-  run "$old" backup --release "$from" --archive before-split --stopped --yes
-  step 'Verify the two signed targets and prepare isolated copies of the stopped backup'
-  "$new/hive.sh" migrate-split plan "${split_args[@]}" > "$output/split-plan.json"
-  "$new/hive.sh" migrate-split prepare-rehearsal "${split_args[@]}" \
-    --backup-directory "$installation/backups/before-split" --workspace "$workspace" > "$output/split-prepared.json"
-  jq -e --slurpfile preflight "$output/split-preflight.json" \
-    '.sourceBridge==$preflight[0].sourceBridge and .planDigests==($preflight[0].planDigests|del(.bridge))' "$output/split-prepared.json" >/dev/null ||
-    die 'The restored copy differs from the preflight bridge or target plans'
-  "$new/hive.sh" migrate-split configure-ops "${split_args[@]}" --workspace "$workspace" > "$output/split-ops-configured.json"
-  for site in ops agents; do
-    # Prefetch the rendered image pins without resolving the deferred Agent ingress environment.
-    images=$(jq -er '
-      [.services[].image] | select(length>0 and all(.[]; test("^[^[:space:]]+@sha256:[a-f0-9]{64}$"))) | unique[]
-    ' "$workspace/$site/compose.rehearsal.json") || die "The $site rehearsal did not render pinned images"
-    while IFS= read -r image; do docker pull "$image"; done <<< "$images"
-  done
-  step 'Run signed migrations and verify the restored stores and identity records'
-  "$new/hive.sh" migrate-split rehearse "${split_args[@]}" --workspace "$workspace" \
-    > "$output/split-storage-rehearsal.json"
-  jq -e --slurpfile prepared "$output/split-prepared.json" '
-    .stage=="stores-verified" and .sourceBridge==$prepared[0].sourceBridge and .archiveSHA256==$prepared[0].archiveSHA256
-  ' "$output/split-storage-rehearsal.json" >/dev/null || die 'The storage rehearsal differs from the prepared bridge archive'
-  run "$old" rehearse --release "$from" --archive before-split --yes
-  step 'Restore the stopped archive with the original bridge controller'
-  restore_args=(--archive before-split --release "$from" --config "$config" --non-interactive --yes)
-  HIVE_SETUP_LOCAL=no "$old/hive.sh" restore "${restore_args[@]}" --prepare-reconciliation \
-    > "$output/bridge-restore-preview.out" 2> "$output/bridge-restore-preview.log"
-  archive_sha=$(jq -er .sha256 "$installation/backups/before-split/receipt.json")
-  bridge_uuid=$(jq -er .uuid "$installation/installation.json")
-  # Only this disposable fixture is eligible for automatic reconciliation. No client writes
-  # reach it, and the acknowledgement names its exact stopped data and reviewed archive.
-  python3 - "$output/bridge-restore-preview.out" "$output/bridge-reconciliation.json" "$archive_sha" "$bridge_uuid" <<'PY'
-import json
-from pathlib import Path
-import re
-import sys
-
-preview, reconciliation, archive, uuid = sys.argv[1:]
-text = Path(preview).read_text()
-matched = []
-for line in re.finditer(r"(?m)^\{", text):
-    try:
-        value, _ = json.JSONDecoder().raw_decode(text[line.start():])
-    except ValueError:
-        continue
-    host = value.get("hosts", {}).get("control", {})
-    data_digest = host.get("currentDataSHA256")
-    if (host.get("installationUUID") == uuid and host.get("archiveSHA256") == archive
-            and host.get("subsequentWritesReconciled") is False
-            and isinstance(data_digest, str) and re.fullmatch(r"[a-f0-9]{64}", data_digest)):
-        matched.append(value)
-if len(matched) != 1:
-    sys.exit("Restore preview did not provide one exact bridge reconciliation")
-matched[0]["hosts"]["control"]["subsequentWritesReconciled"] = True
-Path(reconciliation).write_text(json.dumps(matched[0]) + "\n")
-PY
-  run "$old" restore --release "$from" --archive before-split --reconciliation "$output/bridge-reconciliation.json" --yes
-  jq -e '.phase=="complete" and .operation=="restore"' "$installation/transaction.json" >/dev/null ||
-    die 'The original bridge restore did not close its transaction'
-  docker compose -f "$installation/compose.json" ps --format json |
-    jq -es --slurpfile compose "$installation/compose.json" --arg archive "$archive_sha" '
-      flatten | select((map(.Service)|sort)==($compose[0].services|keys) and all(.[];.State=="running" and .Health=="healthy")) |
-      {stage:"bridge-restored",archiveSHA256:$archive,healthyServices:length}
-    ' > "$output/bridge-restore.json" || die 'The original bridge services did not all recover'
-  step 'Capture the current bridge without reopening writes, then roll back the hold'
-  "$new/hive.sh" migrate-split prepare-cutover "${split_args[@]}" --workspace "$workspace" --yes > "$output/bridge-hold.out"
-  jq -eRsc 'split("\n") | map(fromjson?) | map(select(.stage=="bridge-held")) | select(length==1) | .[0]' \
-    "$output/bridge-hold.out" > "$output/bridge-hold.json"
-  jq -e '.archive!=null and .archive!="before-split" and (.archiveSHA256|test("^[a-f0-9]{64}$"))' "$output/bridge-hold.json" >/dev/null ||
-    die 'Cutover preparation did not capture a fresh stopped archive'
-  [[ -z $(docker compose -f "$installation/compose.json" ps --status running -q) ]] || die 'The bridge reopened writes after capture'
-  if run "$old" backup --release "$from" --stopped --yes; then die 'An ordinary backup took over the held bridge'; fi
-  "$new/hive.sh" migrate-split prepare-cutover "${split_args[@]}" --workspace "$workspace" --yes > "$output/bridge-hold-retry.json"
-  cmp -s "$output/bridge-hold-retry.json" "$output/bridge-hold.json" || die 'Retry changed the held cutover archive'
-  # Simulate interruption after the archive receipt reached disk and before the transaction recorded it.
-  jq '.phase="quiesced" | del(.archive)' "$installation/transaction.json" > "$installation/transaction.next"
-  mv -T -- "$installation/transaction.next" "$installation/transaction.json"
-  "$new/hive.sh" migrate-split prepare-cutover "${split_args[@]}" --workspace "$workspace" --yes > "$output/bridge-hold-recovered.json"
-  cmp -s "$output/bridge-hold-recovered.json" "$output/bridge-hold.json" || die 'Recovery changed the previously captured archive'
-  held_archive=$(jq -er '.archive|select(test("^before-split-[0-9]{14}-[a-f0-9]{8}$"))' "$output/bridge-hold.json")
-  held_workspace="$output/split-cutover-rehearsal"
-  "$new/hive.sh" migrate-split prepare-rehearsal "${split_args[@]}" \
-    --backup-directory "$installation/backups/$held_archive" --workspace "$held_workspace" > "$output/bridge-hold-prepared.json"
-  "$new/hive.sh" migrate-split configure-ops "${split_args[@]}" --workspace "$held_workspace" > "$output/bridge-hold-ops-configured.json"
-  "$new/hive.sh" migrate-split rehearse "${split_args[@]}" --workspace "$held_workspace" > "$output/bridge-hold-rehearsal.json"
-  jq -e --slurpfile hold "$output/bridge-hold.json" '
-    .stage=="stores-verified" and .sourceBridge==$hold[0].sourceBridge and .archiveSHA256==$hold[0].archiveSHA256
-  ' "$output/bridge-hold-rehearsal.json" >/dev/null || die 'The final rehearsal differs from the held bridge archive'
-  step 'Verify the signed Ops ingress and restored identity'
-  (
-    ops_spec="$held_workspace/ops/compose.rehearsal.json"
-    link_compose=(docker compose -f "$ops_spec")
-    trap '"${link_compose[@]}" down --timeout 25 >> "$output/ops-link-probe.log" 2>&1 || true' EXIT
-    "${link_compose[@]}" up -d --pull never --wait --wait-timeout 150 oathweave hivexui ingress > "$output/ops-link-probe.log" 2>&1
-    ingress_id=$("${link_compose[@]}" ps -q ingress)
-    ingress_network="$(jq -er .name "$ops_spec")_default"
-    ingress_ip=$(docker inspect "$ingress_id" | jq -er --arg network "$ingress_network" '.[0].NetworkSettings.Networks[$network].IPAddress|select(length>0)')
-    "${console_curl[@]}" --connect-to "$name:$port:$ingress_ip:8443" "$origin/runtime.json" |
-      jq -ce 'select(.edition=="ops" and .products.oathweave!=null) | {edition}' > "$output/ops-runtime-probe.json"
-    "${console_curl[@]}" --connect-to "$name:$port:$ingress_ip:8443" "$origin$identity_keys" |
-      jq -ceS '.keys|select(type=="array" and length>0)|sort_by(.kid)' > "$output/ops-identity-keys.json"
-    cmp -s "$output/bridge-identity-keys.json" "$output/ops-identity-keys.json" || die 'The restored ingress served different identity signing keys'
-    if jq -e '.components.magnus!=null' "$ops" >/dev/null; then
-      "${link_compose[@]}" exec -T oathweave node --input-type=module - \
-        < "$ROOT/scripts/suite/ops-split-link-proof.mjs" > "$output/ops-link-probe.json"
-      jq -e '.directoryAccessible and .scopeVerified' "$output/ops-link-probe.json" >/dev/null || die 'The restored Ops directory probe failed'
-    fi
-  )
-  [[ -z $(docker compose -f "$installation/compose.json" ps --status running -q) ]] || die 'Rehearsal reopened bridge writes'
-  "$new/hive.sh" migrate-split prepare-cutover "${split_args[@]}" --workspace "$held_workspace" --yes > "$output/bridge-qualified.json"
-  jq -e --slurpfile hold "$output/bridge-hold.json" '
-    .qualified==true and del(.qualified)==$hold[0]
-  ' "$output/bridge-qualified.json" >/dev/null || die 'The held bridge did not record the exact archive qualification'
-  if [[ -n "${HIVE_SPLIT_PROMOTION:-}" ]]; then
-    step 'Promote the exact held archive and join the Agent server'
-    "$new/hive.sh" migrate-split apply "${split_args[@]}" --workspace "$held_workspace" --yes > "$output/ops-live.json"
-    node "$ROOT/scripts/suite/split-promote-join.mjs" "$output" "$new" "$to"
-    "$new/hive.sh" migrate-split apply "${split_args[@]}" --workspace "$held_workspace" --yes > "$output/agents-live.json"
-    for site in "$ops" "$agents"; do "$new/hive.sh" doctor --config "$site" --release "$to" --non-interactive; done
-    "${console_curl[@]}" "$origin$identity_keys" | jq -ceS '.keys|sort_by(.kid)' > "$output/live-identity-keys.json"
-    cmp -s "$output/bridge-identity-keys.json" "$output/live-identity-keys.json" || die 'Signing keys changed on promotion'
-    route_status() {
-      curl --silent --show-error --max-time 15 --noproxy '*' --cacert "$output/tls/console.crt" -o /dev/null -w '%{http_code}' "$origin/v1/models"
-    }
-    [[ $(route_status) == 401 ]] || die 'The legacy model route did not reach the protected Agent API'
-    if [[ "$HIVE_SPLIT_PROMOTION" == finish ]]; then
-      for receipt in first retry; do
-        "$new/hive.sh" migrate-split finish "${split_args[@]}" --yes > "$output/finish-$receipt.json"
-      done
-      cmp "$output/finish-first.json" "$output/finish-retry.json"
-      jq -e '.stage=="split-complete"' "$output/finish-first.json" >/dev/null
-      # The console handles unknown paths on releases with SPA fallback.
-      case $(route_status) in
-        404) ;;
-        200)
-          "${console_curl[@]}" "$origin/" > "$output/console.html"
-          grep -qi '<html' "$output/console.html" || die 'Missing Ops console'
-          "${console_curl[@]}" "$origin/v1/models" | cmp -s - "$output/console.html" || die 'The retired route did not return the console'
-          ;;
-        *) die 'The old model route remained after finish' ;;
-      esac
-      step 'Verified retained keys, product reach and idempotent finish'
-      exit 0
-    fi
-  fi
-  "$new/hive.sh" migrate-split rollback "${split_args[@]}" --yes > "$output/bridge-resume.out"
-  jq -e '.phase=="complete" and .operation=="migrate-split"' "$installation/transaction.json" >/dev/null ||
-    die 'The bridge hold did not close after rollback'
-  "$new/hive.sh" migrate-split rollback "${split_args[@]}" --yes > "$output/bridge-resume-retry.json"
-  cmp -s "$output/bridge-resume.out" "$output/bridge-resume-retry.json" || die 'Rollback retry did not recognize the previously resumed bridge'
-  run "$old" doctor --release "$from"
-  exit 0
-fi
 
 # The embermend profile: the operator grant narrowed by hand, double-quoted and escaped, first in the
 # file. Every other grant and line stays as setup wrote it.

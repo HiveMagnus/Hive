@@ -80,48 +80,6 @@ Supply `--ops-config PATH` alongside the Agent configuration to include installe
 profiles through their linked Ops backup coordinator. To recover the previous Agent release,
 use the verified pre-change archive and its original signed controller.
 
-## Activating reviewed recovered product stores
-
-For a cross-tenant adoption, first join and approve a **new** Agent in the destination tenant.
-Run `init` with its fresh bootstrap configuration to generate the Agent's TLS, runtime and link
-configuration. Use the same signed release for initialization, rehearsal and adoption. An
-initializer from an earlier release needs a fresh target layout. Keep the target inactive.
-Prepare an explicit deployment configuration without `bootstrap` and run `plan`.
-
-The adoption path is limited to the Emberpath, HiveMem and Qdrant stores of a qualified stopped
-Suite 3 bridge, plus the new Agent's HiveXUI and ingress. Both signed releases must agree on all
-three storage formats and service owners. Keep the original Suite 3 installation fenced.
-Rehearse the exact archive in isolation, then stage only the reviewed product data and config
-under the initialized Agent. Rebind the old account to its reviewed new issuer and subject while
-preserving the product-local account IDs and store keys. Preserve the generated Agent runtime,
-link, trust and TLS independently of the recovered files. Remove HiveMem's initial-account
-setting from the recovered environment.
-
-Keep four private evidence files under the new Agent's `config/.agent-adoption` directory.
-
-- `held.json` records the qualified, held bridge and exact stopped archive.
-- `rehearsal.json` records the successful stock isolated rehearsal of that archive.
-- `staged.json` binds that source to the target plan, initializer and Agent link and records the
-  exact file hashes, modes and numeric owners in the staged product trees.
-- `plan.json` is the exact signed plan for the no-bootstrap Agent deployment configuration.
-
-Use an owner-only approval file on the controller with `schema` 1 and the
-`planDigest`, `manifestSHA256`, `reviewSHA256`, `heldReceiptSHA256`,
-`rehearsalReceiptSHA256`, `stagedReceiptSHA256`, `targetPlanSHA256` and
-`linkKeyFingerprint` reached during independent operator review.
-
-```sh
-./hive.sh install --config agent-deployment.json --release VERSION --agent-adoption approval.json --yes
-```
-
-The controller verifies that the approved Ops key is active and checks the staged evidence and
-empty target Docker project under the host lock. It checks the payload again before starting
-anything. This path skips fresh product initialization so the recovered stores keep their
-existing accounts. Keep external writers fenced until both Agent link and product checks pass.
-If activation was interrupted after any target container started, use the held receipts to
-review recovery before retrying. Preserve and reconcile any newly accepted writes before
-returning to the original bridge.
-
 ## Maintain an approved server
 
 On an Agent server use `./hive.sh link rotate-key --config installation.json` for

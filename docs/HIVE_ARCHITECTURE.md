@@ -6,8 +6,7 @@
 signed manifests and consoles. Ops provides identity and fleet management. Each
 Agent server accepts scoped access to its own products. The approved link carries
 inventory and observations back to Ops. See the [deployment reference](../deployment/README.md)
-for a sample of each installation and the [migration guide](../deployment/SPLIT_MIGRATION.md)
-for the transition from Suite 3.
+for a sample of each installation. [Suite 3 migration is retired](../deployment/SPLIT_MIGRATION.md).
 
 ## Suite 3 single installation
 

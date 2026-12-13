@@ -25,7 +25,7 @@ pinned here by image digest. See [docs/HIVE_ARCHITECTURE.md](docs/HIVE_ARCHITECT
 - `hive.sh` launches the strict Bash controller in `scripts/suite/`. The TypeScript
   installation catalog lives in `services/hive-registry/`. HiveSkills has its own registry.
 - For Hive 4 distinguish Ops and linked Agent servers. See [Agent operations](deployment/AGENT_SERVERS.md),
-  [split migration](deployment/SPLIT_MIGRATION.md) and [upgrade paths](UPGRADING.md).
+  [retired Suite 3 migration](deployment/SPLIT_MIGRATION.md) and [upgrade paths](UPGRADING.md).
   Keep both kinds’ configurations, backup evidence and signed manifests distinct.
 - `scripts/release/` builds and checks releases. Treat signed artifacts under `releases/`,
   including `agents/`, as immutable. Publisher trust lives in `trust/`.

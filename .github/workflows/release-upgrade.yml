@@ -6,7 +6,6 @@ name: Release upgrade round trip
 # release workflow calls it with the release it just published and the one before it (a release
 # published with GITHUB_TOKEN starts no other workflow by itself); it also runs weekly and on pull
 # requests that change the round trip for the two newest releases, and by hand for any pair.
-# The first split rehearses both target kinds from the signed core and full bridge installations.
 # scripts/release/upgrade-pair.sh chooses the pair.
 on:
   workflow_call:
@@ -33,7 +32,6 @@ on:
   pull_request:
     paths:
       - scripts/suite/release-upgrade-roundtrip.sh
-      - scripts/suite/ops-split-link-proof.mjs
       - scripts/release/upgrade-pair.sh
       - scripts/release/upgrade-control-host.sh
       - scripts/release/environment-added.sh
@@ -126,21 +124,7 @@ jobs:
         if: always()
         run: |
           if sudo test -f /srv/hive-round-trip/run/steps.log; then { echo '```'; sudo cat /srv/hive-round-trip/run/steps.log; echo '```'; } >> "$GITHUB_STEP_SUMMARY"; fi
-          for name in split-storage-rehearsal bridge-restore; do
-            receipt="/srv/hive-round-trip/run/$name.json"
-            if sudo test -s "$receipt"; then
-              { echo '```json'; sudo cat "$receipt"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
-            fi
-          done
       - name: Command logs
         if: failure()
         run: |
           for log in $(sudo find /srv/hive-round-trip/run -maxdepth 1 -name '*.log'); do echo "::group::${log##*/}"; sudo tail -n 200 "$log"; echo '::endgroup::'; done
-          for site in ops agents; do
-            log="/srv/hive-round-trip/run/split-rehearsal/$site/storage-rehearsal.log"
-            if sudo test -f "$log"; then
-              echo "::group::$site storage rehearsal"
-              sudo tail -n 200 "$log"
-              echo '::endgroup::'
-            fi
-          done

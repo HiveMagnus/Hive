@@ -108,7 +108,7 @@ release's bytes only from the controller source of that release's tag.
    and pins it in the manifest (see [below](#the-signed-reviewed-extension-list)).
 
    From suite 4.0.0 a release is two manifests. When the inputs carry `link`
-   (`{"protocol": N, "accepts": [N, ...]}`) and `upgrade` (`{"minSuiteFrom": "X.Y.Z"}`), the same
+   (`{"protocol": N, "accepts": [N, ...]}`) and `upgrade` (`{"sameKindOnly": true}`), the same
    command also writes `releases/agents/X.Y.Z.json`: the manifest of an Agent server, while
    `releases/X.Y.Z.json` becomes the manifest of the Ops server. Both carry `kind`, the same
    `controllerSHA256`, `link` and `upgrade`; which component belongs to which kind is
@@ -176,10 +176,9 @@ release's bytes only from the controller source of that release's tag.
    must pass before publication. These include a fresh pair and browser sign-in,
    link lifecycle, three-server isolation, recovery after an Ops outage, protocol
    skew, upgrade and recovery of the linked Agent server, and both firewall families
-   across a Docker restart. A tag declaring `upgrade.minSuiteFrom` also promotes
-   the exact Suite 3 bridge from both core and full installations. It checks
-   identity continuity and retirement of the temporary model route, and exercises
-   rollback after promotion on a separate runner.
+   across a Docker restart. The upgrade and skew tests use the previous
+   published release of the same kind. Never select the unpublished 4.0.10
+   tag as a baseline. Suite 3 conversion is retired from 4.0.11.
 
    The same checks run nightly. Pull requests touching controller scripts, services,
    deployments, releases or the split workflow run fresh setup and link lifecycle

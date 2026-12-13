@@ -141,42 +141,12 @@ fi
 create_runtime_directories() {
   install -d -m 700 "$directory" "$directory/releases" "$directory/data" "$directory/config" "$directory/backups" "$directory/rehearsals"
 }
-if [[ "$action" == prepare ]] && ! jq -e '.agentAdoption!=null' <<< "$input" >/dev/null; then
+if [[ "$action" == prepare ]]; then
   create_runtime_directories
 fi
 [[ -d "$directory" && ! -L "$directory/controller.lock" ]] || die 'Installation is not initialized'
 exec 9>"$directory/controller.lock"
 flock -n 9 || die 'Another controller holds this host'
-agent_adoption='null'
-if jq -e '.agentAdoption!=null' <<< "$input" >/dev/null; then
-  [[ "$action" =~ ^(prepare|stage|compatibility|adapters-preflight|adapters-stage|activate|adapters-accept|complete|abort|hold)$ ]] ||
-    die 'Unsupported action for Agent adoption'
-  adoption_record="$directory/agent-adoption.$plan.json"
-  agent_adoption=$(jq -ce .agentAdoption <<< "$input")
-  [[ ! -L "$adoption_record" ]] || die 'Unsafe Agent adoption record'
-  if [[ -e "$adoption_record" ]]; then
-    [[ -f "$adoption_record" ]] && cmp -s <(jq -Sc . <<< "$agent_adoption") <(jq -Sc . "$adoption_record") ||
-      die 'An unrelated Agent adoption already owns the reviewed plan'
-  else
-    [[ "$action" == prepare && ! -e "$directory/installation.json" && ! -L "$directory/installation.json" &&
-       ! -e "$directory/transaction.json" && ! -L "$directory/transaction.json" ]] ||
-      die 'Agent adoption requires a freshly initialized target without deployment ownership'
-  fi
-  if [[ "$action" == prepare || "$action" == activate ]]; then
-    [[ ! -e "$directory/compose.json" && ! -L "$directory/compose.json" &&
-       ! -e "$directory/receipt.json" && ! -L "$directory/receipt.json" &&
-       ! -e "$directory/data-formats.json" && ! -L "$directory/data-formats.json" ]] ||
-      die 'Agent adoption cannot replace a deployed installation'
-    if [[ -e "$directory/transaction.json" || -L "$directory/transaction.json" ]]; then
-      [[ -f "$directory/transaction.json" && ! -L "$directory/transaction.json" ]] &&
-        jq -e --arg plan "$plan" '.plan==$plan and .operation=="install" and (.phase|IN("prepared","aborted"))' \
-          "$directory/transaction.json" >/dev/null || die 'A previous activation needs recovery before Agent adoption'
-    fi
-    hive_verify_agent_adoption || die 'Reviewed Agent staging verification failed'
-    [[ -f "$adoption_record" ]] || atomic_json "$adoption_record" <<< "$agent_adoption"
-    if [[ "$action" == prepare ]]; then create_runtime_directories; fi
-  fi
-fi
 if [[ -e "$directory/installation.json" ]]; then
   jq -e --arg id "$installation" --arg host "$host" '.installation==$id and .host==$host' "$directory/installation.json" >/dev/null || die 'Installation or host ownership differs'
 elif [[ "$action" == prepare ]]; then
@@ -186,62 +156,6 @@ elif [[ "$action" == prepare ]]; then
 elif [[ "$action" != adopt-check ]]; then die 'Installation ownership record is missing'; fi
 identity=$(jq -er .uuid "$directory/installation.json" 2>/dev/null || true)
 transaction="$directory/transaction.json"
-split_bridge_transaction_record=''
-split_live_phase=''
-if jq -e '.splitCutover.opsStage!=null' <<< "$input" >/dev/null; then
-  [[ "$action" =~ ^(prepare|stage|compatibility|adapters-preflight|activate|complete|abort)$ && -f "$transaction" && ! -L "$transaction" ]] ||
-    die 'Invalid action for the staged Ops release'
-  ops_stage_bridge=$(jq -er --slurpfile journal "$transaction" '
-    $journal[0] as $bridge |
-    select(.kind=="ops" and .operation=="migrate-split" and $bridge.operation=="migrate-split" and
-      ((.action=="complete" and ($bridge.phase|IN("ops-live","agents-starting","agents-live"))) or
-       (.action!="complete" and $bridge.phase=="ops-files-ready")) and .splitCutover.opsStage.bridgePlan==$bridge.plan and
-      .plan==$bridge.split.opsPromotion.planDigest and ($bridge.split.archive|test("^before-split-[0-9]{14}-[a-f0-9]{8}$"))) |
-    $bridge.split.archive
-  ' <<< "$input") || die 'The signed Ops release does not match the staged split'
-  if [[ "$action" == stage || "$action" == activate ]]; then
-    ops_stage_compose="$directory/split-ops.$ops_stage_bridge/compose.json"
-    [[ -f "$ops_stage_compose" && ! -L "$ops_stage_compose" &&
-       $(digest "$ops_stage_compose") == "$(jq -er .split.opsPromotion.composeSHA256 "$transaction")" &&
-       $(digest "$directory/candidate.$plan.json") == "$(digest "$ops_stage_compose")" ]] ||
-      die 'The live Ops Compose definition differs from the verified promotion'
-  fi
-  split_bridge_transaction_record=$transaction
-  split_live_phase=ops
-  transaction="$directory/ops-transaction.$ops_stage_bridge.$plan.json"
-  [[ ! -L "$transaction" ]] || die 'Unsafe staged Ops transaction record'
-fi
-if jq -e '.splitCutover.agentStage!=null' <<< "$input" >/dev/null; then
-  [[ "$action" =~ ^(prepare|stage|compatibility|adapters-preflight|activate|complete|abort)$ ]] || die 'Invalid action for the staged Agent release'
-  agent_stage_bridge_directory=$(jq -er '.splitCutover.agentStage.bridgeDirectory|select(test("^/[A-Za-z0-9_./-]+$"))' <<< "$input")
-  [[ -d "$agent_stage_bridge_directory" && "$agent_stage_bridge_directory" == "$(realpath -e -- "$agent_stage_bridge_directory")" &&
-     "$agent_stage_bridge_directory" != "$directory" && "$agent_stage_bridge_directory" != "$directory/"* &&
-     "$directory" != "$agent_stage_bridge_directory/"* && ! -L "$agent_stage_bridge_directory/controller.lock" ]] ||
-    die 'Unsafe bridge location for the staged Agent release'
-  exec 8>"$agent_stage_bridge_directory/controller.lock"
-  flock -xn 8 || die 'Another controller holds the split bridge'
-  agent_stage_bridge_record="$agent_stage_bridge_directory/transaction.json"
-  [[ -f "$agent_stage_bridge_record" && ! -L "$agent_stage_bridge_record" ]] || die 'The staged Agent requires an active split transaction'
-  agent_stage_archive=$(jq -er --slurpfile journal "$agent_stage_bridge_record" '
-    $journal[0] as $bridge |
-    select(.kind=="agents" and .operation=="migrate-split" and $bridge.operation=="migrate-split" and
-      ((.action=="complete" and $bridge.phase=="agents-live") or (.action!="complete" and $bridge.phase=="ops-live")) and
-      .splitCutover.agentStage.bridgePlan==$bridge.plan and
-      .plan==$bridge.split.agentPromotion.planDigest and $bridge.split.agentFilesReady==true and
-      .directory==$bridge.split.agentTarget.directory and .installation==$bridge.split.agentTarget.installation and
-      .host==$bridge.split.agentTarget.host and ($bridge.split.archive|test("^before-split-[0-9]{14}-[a-f0-9]{8}$"))) |
-    $bridge.split.archive
-  ' <<< "$input") || die 'The signed Agent release does not match the staged split'
-  if [[ "$action" == stage || "$action" == activate ]]; then
-    agent_stage_compose="$agent_stage_bridge_directory/split-agents.$agent_stage_archive/compose.json"
-    [[ -f "$agent_stage_compose" && ! -L "$agent_stage_compose" &&
-       $(digest "$agent_stage_compose") == "$(jq -er .split.agentPromotion.composeSHA256 "$agent_stage_bridge_record")" &&
-       $(digest "$directory/candidate.$plan.json") == "$(digest "$agent_stage_compose")" ]] ||
-      die 'The live Agent Compose definition differs from the verified promotion'
-  fi
-  split_bridge_transaction_record=$agent_stage_bridge_record
-  split_live_phase=agents
-fi
 phase() { jq -r '.phase // "none"' "$transaction" 2>/dev/null || printf 'none\n'; }
 # A complete transaction, or one aborted before it changed anything, lets the next plan start.
 closed() { [[ $(phase) == complete || $(phase) == aborted ]]; }
@@ -435,15 +349,6 @@ hive_unchanged_failed_rehearsal() (
 )
 RESTORE_RECOVERY_MODE=''
 case "$action" in
-  split-bridge-status|split-bridge-prepare|split-bridge-evidence|split-bridge-stage-ops|split-bridge-stage-agents|split-bridge-stage-agent-files|split-bridge-switch-ops-files|split-bridge-ops-active|split-bridge-agents-active|split-bridge-compatibility|split-bridge-finish) split_bridge_action "$action"; exit 0;;
-  split-bridge-resume)
-    split_bridge_action "$action"
-    record split-resuming
-    compose up -d --wait --wait-timeout 180
-    adapter_agents_service start
-    native_backup_finish
-    record complete
-    printf '{"stage":"bridge-resumed"}\n'; exit 0;;
   restore-recovery-check)
     (restore_recovery_preflight "$(jq -ce .nativeRecovery <<< "$input")") || die 'Restore continuation preflight refused; original state remains held'
     printf '{"verified":true,"prePromotion":true}\n'; exit 0;;
@@ -454,9 +359,6 @@ case "$action" in
     restore_recovery_resume "$(jq -ce .nativeRecovery <<< "$input")" || die 'Restore continuation activation refused; retain its protected evidence'
     RESTORE_RECOVERY_MODE=resume; action=resume-current; input=$(jq -c '.action="resume-current"' <<< "$input");;
 esac
-if [[ $(jq -r .operation <<< "$input") == migrate-split && "$action" =~ ^(native-backup-begin|quiesce|backup)$ ]]; then
-  split_bridge_validate_operation
-fi
 case "$action" in
   adapters-preflight) assert_transaction; adapter_preflight;;
   adapters-stage) assert_transaction; adapter_stage_agents;;
@@ -466,7 +368,7 @@ case "$action" in
     adapter_accept_agents true;;
   prepare)
     if [[ -f "$transaction" ]] && ! closed; then
-      if jq -e '.operation=="migrate-split"' "$transaction" >/dev/null; then die 'A split cutover is holding this bridge; use migrate-split rollback or continue the split'; fi
+      if jq -e '.operation=="migrate-split"' "$transaction" >/dev/null; then die 'An earlier cutover is incomplete. Recover with its original signed controller before upgrading.'; fi
       if [[ $(jq -r .operation <<< "$input") == restore ]]; then
         # Restore is the way back from a held upgrade. Its preview (--prepare-reconciliation) only
         # holds services and prints the approval template, so it needs no approval yet; the
@@ -488,7 +390,7 @@ case "$action" in
       else assert_transaction; fi
     fi
     if [[ -f "$directory/receipt.json" && $(jq -r .version "$directory/receipt.json") != "$version" ]]; then
-      [[ -n "$split_bridge_transaction_record" || $(jq -r .operation <<< "$input") =~ ^(upgrade|rollback|restore|rehearse)$ ]] ||
+      [[ $(jq -r .operation <<< "$input") =~ ^(upgrade|rollback|restore|rehearse)$ ]] ||
         die 'Use upgrade or rollback for a different release'
     fi
     if [[ ! -f "$transaction" ]] || closed; then
@@ -603,11 +505,7 @@ case "$action" in
     [[ "$archive" =~ ^[a-zA-Z0-9][a-zA-Z0-9.-]{0,95}$ ]] || die 'A backup ID is required'
     backup="$directory/backups/$archive"
     if [[ -e "$backup" ]]; then
-      if [[ $(jq -r .operation <<< "$input") == migrate-split ]]; then
-        # The verified archive can have reached disk before the phase receipt did.
-        split_bridge_verify_archive "$(split_bridge_source)"
-        record backed-up "$archive"
-      else verify_archive; fi
+      verify_archive
       exit 0
     fi
     # This transaction already took this archive: retaking it now would archive what the first
@@ -742,10 +640,6 @@ case "$action" in
     done < <(jq -r '.services|keys[]' "$candidate")
     prepare_data_directories "$candidate"
     record activating
-    if [[ -n "$split_bridge_transaction_record" ]]; then
-      jq --arg role "$split_live_phase" '.phase=($role+"-starting")' "$split_bridge_transaction_record" |
-        atomic_json "$split_bridge_transaction_record" "$split_bridge_transaction_record"
-    fi
     if jq -e '.kind!=null' <<< "$input" >/dev/null; then
       jq -e '.firewall!=null' <<< "$input" >/dev/null || die 'Hive 4 activation requires reviewed firewall source classes'
       # Compose creates the installation bridge here, before it starts an ingress listener.
@@ -762,14 +656,9 @@ case "$action" in
     save_release_artifacts "$candidate"
     mv -T -- "$candidate" "$directory/compose.json"
     jq --slurpfile inputs "$directory/deployment-inputs.$plan.json" '
-      {schema:1,installation,host,version,digest,plan,controllerSourceSHA256,controllerArchiveSHA256,deploymentInputSHA256:$inputs[0].sha256} +
-      (if .agentAdoption!=null then {agentAdoption:(.agentAdoption.approval|{stagedReceiptSHA256,reviewSHA256})} else {} end)
+      {schema:1,installation,host,version,digest,plan,controllerSourceSHA256,controllerArchiveSHA256,deploymentInputSHA256:$inputs[0].sha256}
     ' <<< "$input" | atomic_json "$directory/receipt.json"
     record ready
-    if [[ -n "$split_bridge_transaction_record" ]]; then
-      jq --arg role "$split_live_phase" '.phase=($role+"-live")' "$split_bridge_transaction_record" |
-        atomic_json "$split_bridge_transaction_record" "$split_bridge_transaction_record"
-    fi
     ;;
   complete)
     assert_transaction

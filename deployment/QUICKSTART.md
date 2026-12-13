@@ -6,9 +6,7 @@ Install one **Ops server** for identity and fleet management. Join an **Agent
 server** for model routing, memory and skills. Repeat the Agent steps for each
 additional host.
 
-Already on Suite 3? Use the [Suite 3 guide](QUICKSTART_SUITE3.md) and
-[upgrade paths](../UPGRADING.md) to reach 3.25.9 before the
-[split migration](SPLIT_MIGRATION.md).
+Hive 4 upgrades keep each server’s kind. [Suite 3 migration is retired](SPLIT_MIGRATION.md).
 
 ## What you need
 
@@ -245,6 +243,5 @@ applies to the older combined installation only.
 ## When something goes wrong
 
 Check `doctor` and `status` on each host. For an interrupted join, verify the
-fingerprint and link state before issuing another token. For a held migration
-follow the [split recovery steps](SPLIT_MIGRATION.md). Keep the original
-controllers and backups until the new installations have been verified.
+fingerprint and link state before issuing another token. Preserve the original
+controller and verified backups for [recovery](BACKUPS.md).

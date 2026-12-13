@@ -119,6 +119,8 @@ refresh_ingress() {
 # Reports what this host actually runs. Never fails on an absent or stopped service.
 observe() {
   local compose="$directory/compose.json" services='' row service image container state health running local_image matches reference active=false receipt=null phase=null catalog=null version
+  # Older installations may still have separate role receipts. Interpret them
+  # for status only, without resuming or promoting a held transaction.
   local split_phase=null split_archive split_plan role_transaction
   if [[ -f "$directory/receipt.json" && -f "$compose" ]] && jq -e '.services|type=="object"' "$compose" >/dev/null 2>&1; then
     active=true

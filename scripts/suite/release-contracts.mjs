@@ -552,8 +552,12 @@ export function checkReleaseLink(link) {
   if (!link.accepts.includes(link.protocol)) throw new Error('link.accepts includes link.protocol');
   return { protocol: link.protocol, accepts: [...link.accepts] };
 }
-// The oldest suite release an installation upgrades or converts from.
+// Keep the earlier signed upgrade contract readable for historical verification.
 export function checkReleaseUpgrade(upgrade, version) {
+  if (compareVersions(version, '4.0.10') > 0) {
+    if (upgrade?.sameKindOnly !== true || Object.keys(upgrade).length !== 1) throw new Error('Hive upgrades require the same installation kind');
+    return { sameKindOnly: true };
+  }
   if (!upgrade || typeof upgrade !== 'object' || Array.isArray(upgrade) || Object.keys(upgrade).join() !== 'minSuiteFrom') throw new Error('upgrade is {minSuiteFrom}');
   if (typeof upgrade.minSuiteFrom !== 'string' || !/^\d+\.\d+\.\d+$/.test(upgrade.minSuiteFrom)) throw new Error('upgrade.minSuiteFrom is an exact X.Y.Z');
   if (compareVersions(upgrade.minSuiteFrom, version) >= 0) throw new Error('upgrade.minSuiteFrom is older than the release');

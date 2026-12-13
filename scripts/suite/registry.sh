@@ -26,9 +26,7 @@ hive_registry_configuration() {
     case "$command" in
       plan|join|leave|link|init|status|doctor|logs|support-bundle|tls-refresh|magnus-agent|backup|rehearse|restore|upgrade) ;;
       install)
-        if [[ -z "${HIVE_AGENT_ADOPTION_FILE:-}" ]]; then
-          jq -e '.bootstrap!=null' "$HIVE_CONFIG" >/dev/null || hive_die 'Agent installation needs fresh bootstrap configuration'
-        fi;;
+        jq -e '.bootstrap!=null' "$HIVE_CONFIG" >/dev/null || hive_die 'Agent installation needs fresh bootstrap configuration';;
       *) hive_die 'Agent server lifecycle requires the linked controller workflow';;
     esac
     return 0

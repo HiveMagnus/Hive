@@ -1,9 +1,8 @@
 # Suite 3 installation reference
 
-This is the historical one-host procedure for the 3.25.9 bridge. For a new
-installation use the [Hive 4 quickstart](QUICKSTART.md). For an existing
-installation [upgrade to the bridge](../UPGRADING.md) and then follow the
-[split procedure](SPLIT_MIGRATION.md). Never initialize over existing data.
+This is a historical reference for Suite 3.25.9. Hive 4 no longer converts Suite 3
+installations. For a new tenant use the [Hive 4 quickstart](QUICKSTART.md).
+Never initialize over existing data.
 Use the signed 3.25.9 checkout for these commands.
 
 ## What you need

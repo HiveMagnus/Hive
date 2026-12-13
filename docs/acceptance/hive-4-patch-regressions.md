@@ -2,8 +2,8 @@
 
 On 2026-12-12 the controller tests used by hosted CI were replayed locally on
 the parent of each repair and on the repair itself. Each test failed on the parent
-and passed with the fix. These checks run under `npm test`. The split rehearsal
-uses both en_US.UTF-8 and C.UTF-8. CI now explicitly requires that locale pair.
+and passed with the fix. This table records the historical tests, including the retired Suite 3 rehearsal. That rehearsal
+used both en_US.UTF-8 and C.UTF-8.
 
 | Defect | First passing commit | Test | Parent failure |
 |---|---|---|---|
