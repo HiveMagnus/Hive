@@ -6,6 +6,9 @@ A suite release is a signed manifest that pins the exact images `hive.sh` instal
 start at 2.0.0 and use tags `vX.Y.Z`. The `v1.Y.Z` tags belong to the retired npm 1.x line; a
 suite release publishes nothing to npm.
 
+Publish at most one stable Hive release per calendar day. Check the latest published
+release before tagging. Batch ready changes and skip days without a release.
+
 ## What a release contains
 
 | File | Meaning |

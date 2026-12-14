@@ -6,6 +6,17 @@ All notable changes to this project are documented in this file. The format is b
 
 ## [Unreleased]
 
+## [4.0.13] - 2026-12-14
+
+### Changed
+
+- Upgrade Agent servers to Emberpath 2.16.1 and HiveMem 1.19.0. Exact TypeSafe Jev
+  release pins reject mismatched responses. Rolling channels continue to follow upgrades.
+  HiveMem reconciles interrupted private preference writes and protects withdrawn choices.
+- Reviewed extension list 4 adds Lucent 0.6.0 for Ardent 3.10.3 and retains four
+  earlier compatibility entries. Existing profiles keep their settings.
+- Verify the exact Lucent, Emberfold and HiveMem release tags together before publication.
+
 ### Added
 
 - Pin the optional Lucent Codex Memory Linux preview in both suite manifests and verify its

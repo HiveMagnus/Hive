@@ -26,6 +26,24 @@ Crossing a storage boundary can require restoring the archive and reconciling la
 If a step stops or its outcome is uncertain, [recover the held transaction](deployment/README.md#when-a-command-stops-transactions-and-recovery).
 Never delete receipts to force a retry.
 
+## Suite 4.0.13 preference recovery and model pins
+
+From 4.0.12, verify a backup and rehearse restoration. Upgrade Ops first and check
+sign-in and product health. Upgrade each linked Agent in turn, sync its inventory
+and verify the link in Ops. This step needs no migration flag. For earlier releases
+follow the [upgrade matrix](deployment/QUICKSTART.md#8-upgrade) first.
+
+Check Emberpath 2.16.1 and HiveMem 1.19.0 on each Agent. If a provider returns
+a different release for an exact TypeSafe Jev pin, check availability of that pin.
+Use a rolling channel only when model changes are acceptable. Before retrying a
+pending preference write, check that the owner binding and durable store are available.
+
+Reviewed list 4 retains Lucent 0.3.2 on Ardent 3.10.0 and 3.10.1 and Lucent
+0.4.0 and 0.5.0 on Ardent 3.10.3. It also permits 0.6.0 on Ardent 3.10.3.
+Verify the installed list before choosing the new version for a profile.
+[Codex Memory](docs/RELEASING.md#optional-codex-memory) remains a separate
+workstation opt-in. A Hive upgrade leaves Codex settings unchanged.
+
 ## Suite 4.0.12 decision history and review
 
 From 4.0.11, verify a backup, upgrade Ops, check sign-in and product health,
