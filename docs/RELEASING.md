@@ -197,6 +197,34 @@ release's bytes only from the controller source of that release's tag.
 7. **Make new packages public.** A first push to GitHub Container Registry creates a private
    package. Set every new package to public before announcing the release.
 
+## Optional Codex Memory
+
+For paired Hive 4 releases after 4.0.12 the builder adds
+`optionalIntegrations["lucent-codex-memory"]` to both signed manifests. The entry records
+the preview version, Linux platform, manual opt-in, archive URL, SHA-256 and [setup
+guide](https://github.com/HiveMagnus/Lucent/blob/codex-memory-v0.1.0-rc.1/integrations/codex-memory/README.md).
+No product image, profile, Magnus reviewed extension or installation configuration changes.
+Building a manifest and checking it offline never downloads the archive. The online
+`check-suite-release.sh X.Y.Z --registry` gate verifies its compressed bytes over HTTPS
+with curl. A missing or changed asset fails that gate. Keep earlier version ranges intact in
+`scripts/release/codex-memory.mjs` when reviewing a replacement.
+
+For a manual installation, start from a verified signed manifest containing the entry.
+In an empty directory set `manifest` to that file's path, then run
+
+```bash
+set -euo pipefail
+entry=$(jq -ec '.optionalIntegrations["lucent-codex-memory"] | select(.installation=="manual-opt-in")' "$manifest")
+curl -q --fail --location --proto '=https' --proto-redir '=https' --max-filesize 1048576 \
+  --output preview.tar.gz "$(jq -er .archive <<<"$entry")"
+printf '%s  preview.tar.gz\n' "$(jq -er .sha256 <<<"$entry")" | sha256sum --check -
+```
+
+Only extract the archive after verification. Follow its README for offline tests, staging,
+explicit enablement, hook review and removal. The preview does not replace an existing
+hooks file. The three-project extension expires after seven days. The Hive reader and
+observer continue until disabled. This standalone archive has no separate signature.
+
 ## The signed reviewed-extension list
 
 A Magnus node agent installs an Ardent extension in place only when the extension is on its

@@ -80,6 +80,15 @@ See the [release list](https://github.com/HiveMagnus/Hive/releases) and
 | [**Hive Registry**](docs/hive-registry-api.md) | Tenant inventory and lookup API on Ops |
 | **Hive Ingress** | The single HTTPS entry point, with explicit browser and native path mappings |
 
+## Optional Codex workstation integration
+
+[Lucent Codex Memory 0.1.0-rc.1](https://github.com/HiveMagnus/Lucent/releases/tag/codex-memory-v0.1.0-rc.1)
+is a Linux x86-64 preview for looking up reviewed public snapshots in Codex. Hive installation
+and upgrades leave Codex untouched. To try it, [verify the download](docs/RELEASING.md#optional-codex-memory)
+and review the five hooks in a dedicated local profile. The preview assigns half of sessions to
+stock behavior and keeps numeric measurements locally. Its historical facts do not establish
+current deployment status.
+
 ## The retired npm packages
 
 Before the suite, this repository published Router, IAM, HiveMem and Skills as npm packages

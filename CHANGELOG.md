@@ -6,6 +6,11 @@ All notable changes to this project are documented in this file. The format is b
 
 ## [Unreleased]
 
+### Added
+
+- Pin the optional Lucent Codex Memory Linux preview in both suite manifests and verify its
+  archive during registry checks. Installation requires a separate workstation opt-in.
+
 ## [4.0.12] - 2026-12-13
 
 - Update Emberfold to 0.11.0 and HiveMem to 1.18.0 for private decision state and source evidence.

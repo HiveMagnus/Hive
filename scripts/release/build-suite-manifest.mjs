@@ -36,6 +36,7 @@ import { basename, dirname, join, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
 import { addFullComponents, coreRelease, CORE_PRODUCTS, DATASTORE_IMAGES, DATASTORE_VERSIONS, FULL_PRODUCTS, OPTIONAL_PRODUCTS, datastoreProfileReferences, datastoreProfileComponent, assertDatastoreProfileCurrent, applyDatastoreProfile, applyStorageRecovery, applyProductFormats, applyProductInitializations, applyMagnusUpgradeContract, KIND_RELEASES_SINCE, checkReleaseLink, checkReleaseUpgrade, kindRelease } from '../suite/release-contracts.mjs';
 import { applySuiteCatalog, compareVersions } from '../suite/suite-catalog.mjs';
+import { optionalIntegrations, verifyCodexMemory } from './codex-memory.mjs';
 
 const root = resolve(import.meta.dirname, '../..');
 const { values: args } = parseArgs({ options: { version: { type: 'string' }, check: { type: 'boolean', default: false }, 'resolve-tags': { type: 'boolean', default: false }, inputs: { type: 'string' }, output: { type: 'string' }, pinned: { type: 'string' }, 'lab-images': { type: 'string' }, 'lab-id': { type: 'string' } } });
@@ -307,8 +308,11 @@ applySuiteCatalog(manifest);
 // Keep product contracts identical to the intended stable release.
 if (args['lab-id']) manifest.version = version + '-' + args['lab-id'];
 const serialize = (value) => JSON.stringify(value, null, 2) + '\n';
-const document = serialize(kinds ? kindRelease(manifest, 'ops', { link, upgrade }) : manifest);
-const agentsDocument = kinds ? serialize(kindRelease(manifest, 'agents', { link, upgrade, consoleImage: pinned['hivexui-agents'] })) : undefined;
+// Attach only to the signed documents, outside components and all install plans.
+const extras = kinds ? optionalIntegrations(version) : {};
+if (args['resolve-tags'] && extras.optionalIntegrations) verifyCodexMemory();
+const document = serialize(kinds ? { ...kindRelease(manifest, 'ops', { link, upgrade }), ...extras } : manifest);
+const agentsDocument = kinds ? serialize({ ...kindRelease(manifest, 'agents', { link, upgrade, consoleImage: pinned['hivexui-agents'] }), ...extras }) : undefined;
 
 if (args.check) {
   assert.equal(readFileSync(manifestFile, 'utf8'), document, manifestFile + ' differs from the reviewed contracts and its pinned digests');

@@ -16,6 +16,7 @@
 # Usage: scripts/release/check-suite-release.sh VERSION [--registry]
 #   --registry also checks that every pinned image digest resolves in its registry, and that every
 #   reviewed extension's integrity is the one the npm registry publishes for that version.
+#   It also checks the optional Codex Memory archive against its reviewed SHA-256 when present.
 set -Eeuo pipefail
 root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd)
 lab_args=()
