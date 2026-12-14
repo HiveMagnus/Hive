@@ -23,7 +23,9 @@ const commit = execFileSync('git', ['-C', repository, 'rev-parse', '--verify', `
 
 const work = mkdtempSync(join(tmpdir(), 'hive-registry-1x-'));
 try {
-  execFileSync('sh', ['-c', 'git -C "$1" archive "$2" services/hive-registry | tar -x -C "$3"', 'archive', repository, commit, work]);
+  const archive = join(work, 'registry.tar');
+  execFileSync('git', ['-C', repository, 'archive', '--format=tar', '--output', archive, commit, 'services/hive-registry']);
+  execFileSync('tar', ['-xf', archive, '-C', work]);
   const old = join(work, 'services/hive-registry');
   symlinkSync(join(service, 'node_modules'), join(old, 'node_modules'));
   execFileSync(join(service, 'node_modules/.bin/tsc'), ['-p', join(old, 'tsconfig.json')], { stdio: 'inherit' });

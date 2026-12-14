@@ -78,6 +78,13 @@ describe('migration 0002 on a populated 1.x database', () => {
     }
   };
 
+  it('runs the fixture archive tools directly without a shell', () => {
+    const source = readFileSync(new URL('../test-fixtures/registry-1x/generate.mjs', import.meta.url), 'utf8');
+    assert.match(source, /execFileSync\('git', \['-C', repository, 'archive',/);
+    assert.match(source, /execFileSync\('tar', \['-xf', archive, '-C', work\]/);
+    assert.doesNotMatch(source, /execFileSync\(['"](?:sh|bash)['"]|shell\s*:\s*true/);
+  });
+
   it('is the fixture of an unchanged migration 0001', () => {
     assert.equal(fixture.rows['schema_migrations']![0]!['sha256'], checksum(migrations[0]!.sql));
     assert.ok(fixture.reads.length > 60 && fixture.writes.length > 5 && (fixture.rows['history']?.length ?? 0) > 20);
