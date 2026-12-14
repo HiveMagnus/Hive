@@ -4,7 +4,7 @@ Each column lists the pins from one signed release pair. A dash means the compon
 from that manifest. Optional components appear even when a profile leaves them out.
 Follow the [upgrade guide](../UPGRADING.md) before changing versions.
 
-| Installation | Component | Hive 4.0.12 | Hive 4.0.11 |
+| Installation | Component | Hive 4.0.13 | Hive 4.0.12 |
 | --- | --- | --- | --- |
 | Ops | Link protocol | 1 | 1 |
 | Ops | ardentstudio | 0.15.0 | 0.15.0 |
@@ -27,9 +27,9 @@ Follow the [upgrade guide](../UPGRADING.md) before changing versions.
 | Agents | Link protocol | 1 | 1 |
 | Agents | chattermost | 0.14.0 | 0.14.0 |
 | Agents | chattermost-postgres | 17.12 | 17.12 |
-| Agents | emberfold | 0.11.0 | 0.10.0 |
-| Agents | emberpath | 2.16.0 | 2.16.0 |
-| Agents | hivemem | 1.18.0 | 1.17.0 |
+| Agents | emberfold | 0.11.0 | 0.11.0 |
+| Agents | emberpath | 2.16.1 | 2.16.0 |
+| Agents | hivemem | 1.19.0 | 1.18.0 |
 | Agents | hivemem-qdrant | 1.18.3 | 1.18.3 |
 | Agents | hiveskills | 1.15.0 | 1.15.0 |
 | Agents | hivexui | 0.27.0 | 0.27.0 |
@@ -38,7 +38,7 @@ Follow the [upgrade guide](../UPGRADING.md) before changing versions.
 
 ## Signed manifests and image digests
 
+- Hive 4.0.13 ([Ops](../releases/4.0.13.json), [Agents](../releases/agents/4.0.13.json))
 - Hive 4.0.12 ([Ops](../releases/4.0.12.json), [Agents](../releases/agents/4.0.12.json))
-- Hive 4.0.11 ([Ops](../releases/4.0.11.json), [Agents](../releases/agents/4.0.11.json))
 
 Regenerate with `node scripts/release/compatibility.mjs --write` after signing both manifests.

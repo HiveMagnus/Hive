@@ -520,6 +520,13 @@
       "flag": "no",
       "note": "Upgrade Ops first, then each linked Agent. Verify the reviewed extension list and memory services.",
       "upgrading": "suite-4012-decision-history-and-review"
+    },
+    {
+      "to": "4.0.13",
+      "from": "4.0.12 Ops and Agents",
+      "flag": "no",
+      "note": "Upgrade Ops first, then each linked Agent. Check reviewed list 4, Emberpath and HiveMem.",
+      "upgrading": "suite-4013-preference-recovery-and-model-pins"
     }
   ]
 }

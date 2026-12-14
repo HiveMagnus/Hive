@@ -6,7 +6,7 @@ and model gateway. This walkthrough uses a llama.cpp endpoint directly.
 
 ## Before you start
 
-- Two supported Linux hosts, each with the verified 4.0.12 checkout, Git and
+- Two supported Linux hosts, each with the verified 4.0.13 checkout, Git and
   a sudo-capable operator. Use a fresh account with UID and GID 1000. The
   installer can set up Docker and the native agent’s Node.js runtime.
 - Two HTTPS names, each resolving from the other server and the browser.
@@ -33,7 +33,7 @@ The examples use `ops` for both the Ops installation and the tenant, and
 On the Ops host, as the operator, run
 
 ```sh
-./hive.sh --release 4.0.12
+./hive.sh --release 4.0.13
 ```
 
 Answer **yes** to local preparation and review the proposed prerequisite
@@ -100,7 +100,7 @@ the Ops shell open for reconciliation. Never put the token in a command line.
 On the Agent host run
 
 ```sh
-./hive.sh --release 4.0.12
+./hive.sh --release 4.0.13
 ```
 
 Follow the preparation prompts and the Agent column in step 1. Choose
