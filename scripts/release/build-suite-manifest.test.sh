@@ -14,7 +14,7 @@ source "$root/scripts/suite/controller.sh"
 while IFS= read -r file; do
   mkdir -p "$fixture/$(dirname -- "$file")"
   cp "$root/$file" "$fixture/$file"
-done < <({ hive_runtime_files; printf '%s\n' scripts/release/build-suite-manifest.mjs scripts/release/check-suite-release.sh \
+done < <({ hive_runtime_files; printf '%s\n' scripts/release/codex-memory.mjs scripts/release/build-suite-manifest.mjs scripts/release/check-suite-release.sh \
   scripts/suite/release-contracts.mjs scripts/suite/suite-catalog.mjs scripts/suite/suite-catalog.json examples/installation.json; })
 # The fixture controller's ingress does not allow the captured-skill review routes: the builder
 # ships those only with Magnus 4.5.0 or newer, and most builds below pin an older Magnus on
@@ -584,6 +584,45 @@ jq -e --slurpfile agents "$agents" '
   ($a.components.hivexui.image|startswith("ghcr.io/hivemagnus/hivexui-agents@")) and
   all((.components,$a.components)[]; .catalog!=null and (.image|test("@sha256:[a-f0-9]{64}$")))
 ' "$ops" >/dev/null || { echo 'The two manifests of a release miss a reviewed contract' >&2; exit 1; }
+# New signed manifests advertise a manual workstation preview. No profile, component,
+# agent package or reviewed extension changes. Keep earlier manifests byte-compatible.
+for suite in 4.0.12 4.0.13; do
+  preview="$temporary/preview-$suite"
+  mkdir "$preview"
+  jq --arg suite "$suite" '.version=$suite | .upgrade={sameKindOnly:true}' "$temporary/kinds-inputs.json" > "$preview/inputs.json"
+  build --version "$suite" --inputs "$preview/inputs.json" --pinned "$temporary/kinds-pinned.json" --output "$preview/$suite.json" >/dev/null
+  for sub in '' agents/; do
+    file="$preview/$sub$suite.json"
+    sign "$file"
+    if [[ $suite == 4.0.12 ]]; then
+      jq -e 'has("optionalIntegrations")|not' "$file" >/dev/null
+    else
+      jq -e --slurpfile old "$temporary/preview-4.0.12/${sub}4.0.12.json" '
+        del(.version,.optionalIntegrations)==($old[0]|del(.version)) and
+        (.optionalIntegrations["lucent-codex-memory"] |
+          .installation=="manual-opt-in" and .platform=="linux/amd64" and .version=="0.1.0-rc.1" and
+          .archive=="https://github.com/HiveMagnus/Lucent/releases/download/codex-memory-v0.1.0-rc.1/lucent-codex-memory-0.1.0-rc.1.tar.gz" and
+          .sha256=="7c69f206ab4ec4edb79de7cd773bedff9d9b5763970ee67ea71e8768d3bf30d5")
+      ' "$file" >/dev/null
+    fi
+  done
+  HIVE_RELEASE_MANIFEST="$preview/$suite.json" HIVE_RELEASE_INPUTS="$preview/inputs.json" "$root/scripts/release/check-suite-release.sh" "$suite" >/dev/null
+done
+for sub in '' agents/; do
+  file="$preview/${sub}4.0.13.json"
+  cp "$file" "$preview/original"
+  jq '.optionalIntegrations["lucent-codex-memory"].sha256=("0"*64)' "$preview/original" > "$file"
+  if build --version 4.0.13 --check --inputs "$preview/inputs.json" --output "$preview/4.0.13.json" >/dev/null 2>&1; then
+    echo 'Accepted modified Codex Memory digest' >&2; exit 1
+  fi
+  mv "$preview/original" "$file"
+done
+node --input-type=module - "$root/scripts/release/codex-memory.mjs" <<'JS'
+import assert from 'node:assert/strict';
+const { verifyCodexMemory } = await import(process.argv[2]);
+assert.throws(() => verifyCodexMemory(() => Buffer.from('modified')), /archive differs/);
+JS
+echo 'Optional Codex Memory metadata passed both signed profiles, historical and tamper checks'
 # The product version boundary changes only the Ops storage contract in correcting releases.
 for pin in 4.0.3:4.6.0 4.0.4:4.5.5 4.0.4:4.6.0; do
   suite=${pin%:*}; magnus_version=${pin#*:}
@@ -702,8 +741,8 @@ kinds_check >/dev/null || { echo 'The restored release of two kinds was refused'
 # Simulate a builder emitting invalid Agents-only metadata so the signature and reproducibility
 # checks pass. Both signed fixtures must reach the controller's integration validators.
 cp "$root/scripts/release/build-suite-manifest.mjs" "$temporary/builder.original"
-sed -i "s/serialize(kindRelease(manifest, 'agents', { link, upgrade, consoleImage: pinned\['hivexui-agents'\] }))/serialize({ ...kindRelease(manifest, 'agents', { link, upgrade, consoleImage: pinned['hivexui-agents'] }), ...JSON.parse(process.env.FIXTURE_AGENT_METADATA ?? '{}') })/" \
-  "$root/scripts/release/build-suite-manifest.mjs"
+sed -i "/^const agentsDocument =/s/\.\.\.extras/...extras, ...JSON.parse(process.env.FIXTURE_AGENT_METADATA ?? '{}')/" "$root/scripts/release/build-suite-manifest.mjs"
+grep -q FIXTURE_AGENT_METADATA "$root/scripts/release/build-suite-manifest.mjs" || { echo 'Agents fixture injection failed' >&2; exit 1; }
 refuse_agent_metadata() {
   local metadata=$1 diagnostic=$2
   FIXTURE_AGENT_METADATA=$metadata build --version 4.0.0 --inputs "$temporary/kinds-inputs.json" --pinned "$temporary/kinds-pinned.json" --output "$ops" >/dev/null
