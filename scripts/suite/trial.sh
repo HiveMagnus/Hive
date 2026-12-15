@@ -301,7 +301,7 @@ hive_trial_summary() {
   printf '  First sign-in    user admin, password in %s/ops/config/initial-credentials.env\n' "$directory"
   printf '\nAnyone your Tailscale policy lets reach this machine can open the sign-in page.\n'
   if [[ $(hive_trial_get agent) == ready ]]; then
-    printf 'Next: open the Ops console, then Agents, %s, and send it a message.\n' "$HIVE_TRIAL_PROFILE"
+    printf 'Next: sign in, open your agent %s here, and give it a task:\n  https://%s/fleet/ardent/profiles\n' "$HIVE_TRIAL_PROFILE" "$(hive_trial_get name)"
   else
     printf 'Next: give the trial a model server to create the first agent:\n  ./hive.sh trial up --model-url URL --model NAME\n'
   fi

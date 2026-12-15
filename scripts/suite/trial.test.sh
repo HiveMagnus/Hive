@@ -174,6 +174,13 @@ for mark in true null; do
     hive_local_docker_group() { :; }; hive_host control $'IFS= read -r packet\njq -c ".magnusControlHostNodes" <<< "$packet"\n')
   [[ "$names" == "$([[ $mark == true ]] && printf null || printf '["lab.example.ts.net"]')" ]] || fail "unexpected Magnus host names: $names"
 done
+# The real controller lets a trial's Agent server be uninstalled, and still no other one.
+for mark in true null; do
+  jq --argjson mark "$mark" 'if $mark then . else del(.trial) end' "$XDG_CONFIG_HOME/hive/trial-agents/installation.json" > "$temporary/agents.json"
+  result=accepted
+  (HIVE_ROOT=$ROOT; source "$ROOT/scripts/suite/controller.sh"; source "$ROOT/scripts/suite/registry.sh"; HIVE_CONFIG="$temporary/agents.json"; hive_registry_configuration uninstall) 2>/dev/null || result=refused
+  [[ "$result" == "$([[ $mark == true ]] && printf accepted || printf refused)" ]] || fail "uninstall of an Agent server was $result"
+done
 # Neither half can be turned into, or joined to, something real.
 jq '.ops.installation="ops"' "$config" > "$temporary/foreign.json"
 jq 'del(.trial) | .installation="agents"' "$config" > "$temporary/real.json"
