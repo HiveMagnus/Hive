@@ -57,7 +57,7 @@ console origin and Magnus listener port. Configure the listener during initial
 setup if you plan to enroll nodes.
 
 ```bash
-./hive.sh install --kind ops --release 4.0.13
+./hive.sh install --kind ops --release 4.0.14
 ```
 
 Sign in to Ops as described in [step 6](#6-sign-in). Open **Agent servers** and
@@ -68,7 +68,7 @@ installation name. Choose core for Emberpath, HiveMem and HiveSkills. Full
 also includes ChatterMost and Emberfold.
 
 ```bash
-./hive.sh install --kind agents --release 4.0.13
+./hive.sh install --kind agents --release 4.0.14
 ```
 
 Supply the Ops origin, installation name and public CA when prompted. Enter
@@ -93,8 +93,8 @@ even while the link is active. The Agent timer retries automatically.
 On each host substitute its own installation ID for `ID`.
 
 ```bash
-./hive.sh status --config ~/.config/hive/ID/installation.json --release 4.0.13
-./hive.sh doctor --config ~/.config/hive/ID/installation.json --release 4.0.13
+./hive.sh status --config ~/.config/hive/ID/installation.json --release 4.0.14
+./hive.sh doctor --config ~/.config/hive/ID/installation.json --release 4.0.14
 ```
 
 On the Agent host also run `./hive.sh link status --config ~/.config/hive/ID/installation.json`
@@ -131,7 +131,8 @@ configurations and add `--ops-config PATH` to the Agent backup. Check the
 Review [upgrade notes](../UPGRADING.md) and use the target release controller
 with the appropriate configuration for each server. Keep Ops reachable while
 [upgrading an Agent server](AGENT_SERVERS.md#upgrading-an-existing-agent-server).
-In-place Agent upgrades are available from 4.0.7.
+In-place Agent upgrades are available from 4.0.7. Starting with 4.0.14, supply
+`--ops-config PATH` for an Agent with an installer-owned native account.
 
 After the new services start, the current controller verifies Magnus node
 keys, Oathweave browser clients and Ardent packages wherever they apply. It
@@ -219,6 +220,7 @@ reported issue and run `./hive.sh post-upgrade` to check again.
 | [4.0.11](../UPGRADING.md#suite-4011-linked-agent-review-and-proxy-retirement) | 4.0.9 Ops and Agents | Only when upgrading Ops. | Upgrade Ops first. Use the verified backup for rollback across the Oathweave migration. Same-kind upgrades only. |
 | [4.0.12](../UPGRADING.md#suite-4012-decision-history-and-review) | 4.0.11 Ops and Agents | No | Upgrade Ops first, then each linked Agent. Verify the reviewed extension list and memory services. |
 | [4.0.13](../UPGRADING.md#suite-4013-preference-recovery-and-model-pins) | 4.0.12 Ops and Agents | No | Upgrade Ops first, then each linked Agent. Check reviewed list 4, Emberpath and HiveMem. |
+| [4.0.14](../UPGRADING.md#suite-4014-coordinated-agent-upgrades) | 4.0.13 Ops and Agents | No | Upgrade Ops first. Provide --ops-config for installer-owned native Agents and verify native backup coverage. |
 <!-- upgrade-matrix:end -->
 
 </details>

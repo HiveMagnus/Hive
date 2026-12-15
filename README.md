@@ -6,7 +6,7 @@ Hive helps operators install, link and upgrade self-hosted services for AI agent
 
 ![Installation overview and product health in the Hive console](https://hivemagnus.com/captures/hive-overview.webp)
 
-**Try it on its own.** From a verified 4.0.13 checkout, run `./hive.sh --release 4.0.13` on the Ops host first. Bring a second host for the Agent server and an HTTPS name for each.
+**Try it on its own.** From a verified 4.0.14 checkout, run `./hive.sh --release 4.0.14` on the Ops host first. Bring a second host for the Agent server and an HTTPS name for each.
 
 **In Hive 4.** Ops manages sign-in and fleet administration. Agent servers host model routing, memory and skills. Each server has its own console, signed manifest, data and upgrade schedule.
 
@@ -29,7 +29,7 @@ It hosts the tenant’s sign-in (Oathweave), inventory (Hive Registry) and fleet
 (Magnus). Cindertrace, Embermend and Ardent Project Studio also belong on Ops.
 
 ```bash
-./hive.sh install --kind ops --release 4.0.13
+./hive.sh install --kind ops --release 4.0.14
 ```
 
 In Hive:Magnus Ops, open **Agent servers** and issue a one-time join token. Transfer it
@@ -37,7 +37,7 @@ privately. Run the second command on each **Agent server**, where Emberpath, Hiv
 HiveSkills and optional Emberfold and ChatterMost run. Supply your own model endpoint.
 
 ```bash
-./hive.sh install --kind agents --release 4.0.13
+./hive.sh install --kind agents --release 4.0.14
 ```
 
 Compare the fingerprint printed on the Agent host with the pending request before
@@ -49,8 +49,8 @@ The installation saves a protected configuration for later commands. To review a
 installation, use its configuration and the exact release.
 
 ```bash
-./hive.sh plan --config ~/.config/hive/ID/installation.json --release 4.0.13
-./hive.sh doctor --config ~/.config/hive/ID/installation.json --release 4.0.13
+./hive.sh plan --config ~/.config/hive/ID/installation.json --release 4.0.14
+./hive.sh doctor --config ~/.config/hive/ID/installation.json --release 4.0.14
 ```
 
 Install and upgrade end with the steps that still need a person, such as the Magnus host agent or
@@ -153,14 +153,13 @@ Upgrade each Hive 4 server separately with its own saved configuration. Review
 backup for recovery.
 
 ```bash
-# Ops from 4.0.12 after verifying a backup
-./hive.sh upgrade --config installation.json --release 4.0.13
+# Ops from 4.0.13 after verifying a backup
+./hive.sh upgrade --config installation.json --release 4.0.14
 ```
 
 From 4.0.7, [Agent servers upgrade in place](deployment/AGENT_SERVERS.md#upgrading-an-existing-agent-server).
-Keep Ops reachable for link verification and inventory sync. To include managed native
-profiles, follow the [backup guide](deployment/BACKUPS.md) and provide `--ops-config`
-from the authorized controller.
+Keep Ops reachable for link verification and inventory sync. When Hive installed the native Agent, use the [coordinated backup procedure](deployment/BACKUPS.md)
+and provide `--ops-config PATH` during the Agent upgrade.
 
 Hive 4 upgrades keep the installation kind. [Suite 3 migration is retired](deployment/SPLIT_MIGRATION.md).
 
