@@ -10,8 +10,28 @@ state="$directory/config/agent-link"
 link_die() { printf 'Hive Agent link: %s\n' "$*" >&2; exit 1; }
 [[ "$directory" =~ ^/[A-Za-z0-9_./-]+$ && "$directory" != *'/../'* && "$directory" != */.. ]] || link_die 'Invalid installation directory'
 for path in "$directory" "$directory/config" "$state"; do [[ ! -L "$path" ]] || link_die 'The link state path cannot be a symlink'; done
+# SSH may be privileged for native backups. Use the existing private link
+# owner's UID/GID inside the Registry container, just like Doctor and the timer.
+uid=$(id -u)
+owner="$uid:$(id -g)"
+if [[ -d "$state" ]]; then
+  [[ "$state" == "$(realpath -e -- "$state")" && $(stat -c %a -- "$state") == 700 ]] ||
+    link_die 'The Agent link needs a private directory without symlinks'
+  owner=$(stat -c %u:%g -- "$state")
+  [[ ${owner%:*} == "$uid" || ( "$uid" == 0 && ${owner%:*} == "$(stat -c %u -- "$directory")" ) ]] ||
+    link_die 'The Agent link owner differs from the installation operator'
+fi
+link_lock() {
+  local lock="$state/.registry.lock"
+  [[ ! -L "$lock" && ( ! -e "$lock" || -f "$lock" ) ]] || link_die 'Unsafe Agent Registry lock'
+  # A root-created lock would prevent the operator's timer from flushing.
+  if [[ ! -e "$lock" && "$uid" == 0 && ${owner%:*} != 0 ]]; then
+    setpriv --reuid="${owner%:*}" --regid="${owner#*:}" --clear-groups touch -- "$lock"
+  fi
+  flock -x "$lock" "$@"
+}
 run=(docker run --rm --network host --cap-drop ALL --security-opt no-new-privileges:true --read-only
-  --user "$(id -u):$(id -g)" --mount "type=bind,source=$state,target=/state" --entrypoint node)
+  --user "$owner" --mount "type=bind,source=$state,target=/state" --entrypoint node)
 case "$action" in
   agent-link-join)
     for field in opsCaFile agentCaFile; do
@@ -34,7 +54,7 @@ case "$action" in
     ;;
   agent-link-leave|agent-link-rotate-key|agent-link-rotate-secret)
     [[ -d "$state" && ! -L "$state/.registry.lock" ]] || link_die 'No safe Agent link state has been prepared'
-    flock -x "$state/.registry.lock" "${run[@]}" "$image" /app/dist/cli.js agent-link "${action#agent-link-}" /state
+    link_lock "${run[@]}" "$image" /app/dist/cli.js agent-link "${action#agent-link-}" /state
     ;;
   agent-link-describe)
     [[ -d "$state" ]] || link_die 'No Agent link state has been prepared'
@@ -43,7 +63,7 @@ case "$action" in
   agent-link-sync)
     [[ -d "$state" ]] || link_die 'No Agent link state has been prepared'
     [[ ! -L "$state/.registry.lock" ]] || link_die 'The Agent Registry lock must be a regular file'
-    jq -c '.secret' <<< "$input" | flock -x "$state/.registry.lock" \
+    jq -c '.secret' <<< "$input" | link_lock \
       "${run[@]}" -i "$image" /app/dist/cli.js agent-link sync /state
     ;;
   *) link_die 'Unsupported Agent link action';;
