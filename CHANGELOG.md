@@ -8,6 +8,8 @@ All notable changes to this project are documented in this file. The format is b
 
 ### Fixed
 
+- Allow linked Agent upgrades to verify the signed Ops peer required for native backups.
+
 - Require linked Ops backup coordination before upgrading an installer-owned
   Agent. During a held upgrade, compare Magnus settings with the stopped
   service before retrying the signed upgrade.

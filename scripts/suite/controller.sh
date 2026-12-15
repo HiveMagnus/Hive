@@ -926,6 +926,11 @@ hive_external_validate() {
   ' "$HIVE_CONFIG" >/dev/null || hive_die 'An external Magnus takes the place of the magnus component: remove magnus, magnus-postgres, magnus-redis and magnus-gateway from components, and any console.nativeListeners entry for magnus (host agents connect to the external Magnus directly). It needs the console (HiveXUI and the ingress) and a URL other than the console origin. See deployment/FULL.md#external-magnus'
 }
 
+# Commands that need a signed Ops peer for native profile coordination.
+hive_uses_ops_peer() {
+  [[ "$1" =~ ^(backup|restore|rehearse|upgrade)$ ]]
+}
+
 hive_manifest() {
   local historical=${1:-}
   [[ "$HIVE_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[A-Za-z0-9.-]+)?$ ]] || hive_die 'An exact release version is required'
@@ -1026,7 +1031,7 @@ hive_manifest() {
     if [[ "$historical" == linked-ops-backup ]]; then
       # This validates the running Ops release selected by the other installation.
       # The host action checks its receipt without activating an Ops deployment.
-      [[ "$installation_kind" == ops && "$HIVE_OPERATION" =~ ^(backup|restore|rehearse)$ ]] ||
+      [[ "$installation_kind" == ops ]] && hive_uses_ops_peer "$HIVE_OPERATION" ||
         hive_die 'Linked native backup requires a signed Ops peer'
       HIVE_CONTROLLER_DIGEST=$(jq -er '.controllerSHA256|select(test("^[a-f0-9]{64}$"))' "$HIVE_MANIFEST")
     else
@@ -1537,7 +1542,7 @@ hive_main() {
         (($#>=2)) && [[ -n $2 && $2 != --* ]] || hive_die "Missing value: $1"
         HIVE_OPS_OPERATOR_TOKEN_FILE=$2; shift 2;;
       --ops-config)
-        [[ "$command" =~ ^(backup|restore|rehearse|upgrade)$ ]] || hive_die "--ops-config requires backup, restore, rehearse or upgrade"
+        hive_uses_ops_peer "$command" || hive_die "--ops-config requires backup, restore, rehearse or upgrade"
         (($#>=2)) && [[ -n $2 && $2 != --* ]] || hive_die "Missing value: $1"
         HIVE_LINKED_NATIVE_OPS_CONFIG=$2; shift 2;;
       --profile|--model-url|--model)

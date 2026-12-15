@@ -127,3 +127,26 @@ PATH="$temporary/path:$PATH" FIXTURE_OPS="$ops" FIXTURE_RUNNING_IMAGE="$image" \
 HIVE_CONFIG="$ops_config" HIVE_HOST_ACTION=linked-native-fence HIVE_ARCHIVE=private-agent-archive \
   hive_host control 'read -r input; jq -e "has(\"archive\")|not" <<< "$input"' >/dev/null
 printf '%s\n' 'Passed: the linked Ops receiver requires the verified installed release and exact running image.'
+
+# Verify a real signed peer before contacting any host. The Agent upgrade
+# must be able to take the same coordinated backup as the backup command.
+(
+  source "$HIVE_ROOT/scripts/suite/registry.sh"
+  HIVE_CONFIG="$HIVE_ROOT/examples/agents.json"
+  HIVE_VERSION=4.0.13
+  HIVE_MANIFEST="$HIVE_ROOT/releases/agents/$HIVE_VERSION.json"
+  HIVE_TRUST_KEY="$HIVE_ROOT/trust/publisher.pub"
+  peer="$temporary/signed-ops.json"
+  jq --arg version "$HIVE_VERSION" '.release=$version | .console.nativeListeners=[{component:"magnus", port:4000}]' "$HIVE_ROOT/examples/ops.json" > "$peer"
+  for HIVE_OPERATION in backup restore rehearse upgrade; do
+    hive_linked_native_ops_plan "$peer" | jq -e '.installation=="ops-example" and .version=="4.0.13" and .agentServerId=="agents-example"' >/dev/null
+  done
+  if HIVE_OPERATION=install hive_linked_native_ops_plan "$peer" >/dev/null 2>&1; then
+    echo 'Unexpected Ops peer accepted for install' >&2; exit 1
+  fi
+  jq '.tenant="another-tenant"' "$peer" > "$temporary/wrong-tenant.json"
+  if HIVE_OPERATION=upgrade hive_linked_native_ops_plan "$temporary/wrong-tenant.json" >/dev/null 2>&1; then
+    echo 'Wrong Ops tenant accepted for upgrade' >&2; exit 1
+  fi
+)
+printf '%s\n' 'Passed: a linked upgrade can validate its signed Ops peer, rejecting mismatched tenants and unsupported commands.'
