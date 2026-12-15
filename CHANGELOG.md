@@ -6,6 +6,13 @@ All notable changes to this project are documented in this file. The format is b
 
 ## [Unreleased]
 
+### Fixed
+
+- Ops Setup no longer requires an optional local Magnus agent just because
+  the listener is enabled. Doctor explains the scope of dependency checks.
+- Bound node token issuance explains how to recover from an unavailable
+  Agent link. The first Agent guide covers restricted console access.
+
 ## [4.0.13] - 2026-12-14
 
 ### Changed

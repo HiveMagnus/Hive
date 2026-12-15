@@ -147,6 +147,10 @@ ANSWER='' doctor || fail 'Doctor failed on a Magnus that did not answer'
 grep -qx 'WARNING: Agent dependencies: Magnus did not answer (Magnus refused the agent dependencies: HTTP 503 INTERNAL). Check Magnus with ./hive.sh status.' "$temporary/doctor.err" || { cat "$temporary/doctor.err" >&2; fail 'Doctor did not warn about a Magnus that did not answer'; }
 ANSWER='not json' doctor || fail 'Doctor failed on a malformed reply'
 grep -q '^WARNING: Agent dependencies: Magnus did not answer' "$temporary/doctor.err" || fail 'Doctor accepted a malformed reply'
+jq '.kind="ops"' "$temporary/config.json" > "$temporary/ops.json"
+mv "$temporary/ops.json" "$temporary/config.json"
+ANSWER=$dependencies doctor
+grep -Fq 'selected Agent node' "$temporary/doctor.out" && grep -Fq 'emberpath: unsupported' "$temporary/doctor.out" || fail 'Doctor lost the scope or findings on Ops'
 rm -f "$temporary/actions"
 for state in not-active drift ''; do STATE=$state ANSWER=$dependencies doctor; [[ ! -s "$temporary/doctor.out" && ! -e "$temporary/actions" ]] || fail "Doctor read Magnus on an installation that is $state"; done
 printf '%s\n' '{"components":{"hivemem":{"host":"data"}},"hosts":{"data":{"directory":"/opt/data"}}}' > "$temporary/config.json"

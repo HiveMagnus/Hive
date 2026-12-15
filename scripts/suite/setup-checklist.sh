@@ -57,8 +57,8 @@ hive_checklist_items() {
     ($c.components.oathweave!=null and $c.console!=null) as $identity |
     ($c.bootstrap!=null and $c.console!=null and $c.hosts[$c.console.host].target=="local") as $localConsole |
     [
-      # The Magnus host agent: post-upgrade installs or upgrades it to the release pin.
-      (if $magnus and $agentPort then item("magnus-agent-enrolled"; "Install the Magnus agent on the Magnus host"; "./hive.sh magnus-agent install";
+      # The Ops listener serves linked nodes. Installing on Ops itself is optional.
+      (if $magnus and $agentPort and $c.kind!="ops" then item("magnus-agent-enrolled"; "Install the Magnus agent on the Magnus host"; "./hive.sh magnus-agent install";
         "deployment/FULL.md#installing-the-agent"; {product:"magnus",check:"magnus.agent"}; "release"; ["install","upgrade"]) else empty end),
       # Magnus 3.0.0 or later accepts node keys only: its fleet summary must list no blockers.
       (if $nodeKeys!="absent" then item("magnus-node-keys"; "Verify Magnus node keys"; "./hive.sh post-upgrade";

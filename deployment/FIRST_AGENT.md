@@ -69,6 +69,19 @@ Open **Agent servers**. The list should be empty.
 
 ## 2. Obtain a join token on Ops
 
+If the Ops host itself is outside the console access list, a local login
+request can return 404. Keep the access list narrow. Create the join token
+in **Agent servers** from an allowed workstation. For step 3, pass a recent
+authorized operator access token from a protected file on that workstation
+over SSH to the verified Ops host, substituting your SSH destination:
+
+```sh
+ssh ops.example.com 'cd hive && ./hive.sh agent-servers reconcile --config ~/.config/hive/ops/installation.json --operator-token-file - --non-interactive' < "$protected_file"
+```
+
+Remove the temporary token file after use. Skip the local login example
+below when using this route.
+
 In the Ops terminal, use the following function for the fresh bootstrap
 account. It reads the protected credentials, verifies TLS and passes a recent
 Oathweave access token directly to the controller. The example trusts the
@@ -124,6 +137,11 @@ with Ops**. Leave the terminal waiting at the fingerprint prompt.
 ```bash
 operator | ./hive.sh agent-servers reconcile --config "$config" --operator-token-file - --non-interactive
 ```
+
+Before issuing a node token, check **Agent servers** for **Current**
+inventory. Approval alone can leave a short interval when Magnus refuses
+issuance with HTTP 409. Check reconciliation and allow the Agent timer to
+sync before trying again.
 
 On Ops, open **Agent servers → Access**. Search for `admin`, select that
 user and the **Operator** role, then choose **Assign role**. Confirm the
@@ -200,8 +218,8 @@ opens automatically.
    profile ID and keep the suggested free API port.
 2. **Identity** — review SOUL.md and IDENTITY.md. The trial kept the defaults.
 3. **Model** — choose **llama.cpp server**. Enter the reachable OpenAI-compatible
-   base URL including `/v1` and the exact model name. Select **Enable Lucent
-   0.4.0**. Keep the required HiveMem enrollment and default skills.
+   base URL including `/v1` and the exact model name. Select **Enable Lucent**
+   for the compatible version offered by the installer. Keep the required HiveMem enrollment and default skills.
 4. **Review** — check the node, model and profile, then select **Deploy**.
    Wait for **HiveMem ready** and **Running**. Lucent is installed and starts
    **Off**. Changing its operating mode is separate from this test.

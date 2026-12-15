@@ -654,6 +654,9 @@ hive_agent_dependencies_doctor() {
   fi
   error=$(mktemp)
   if report=$(hive_magnus_ardent_dependencies 2> "$error") && jq -e 'type=="object" and (.supported==false or (.dependencies|type=="array"))' <<< "$report" >/dev/null 2>&1; then
+    if jq -e '.kind=="ops"' "$HIVE_CONFIG" >/dev/null; then
+      printf 'Ops shows Magnus defaults here. Check linked dependencies on the selected Agent node.\n'
+    fi
     hive_agent_dependencies_print "$report"
   else
     detail=$(grep -v '^$' "$error" | tail -n 1 | cut -c1-300 || true)

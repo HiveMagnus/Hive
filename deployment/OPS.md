@@ -48,7 +48,10 @@ one-time Agent join token cannot perform this operation.
 ./hive.sh agent-servers reconcile --config installation.json --operator-token-file /run/hive/operator-token
 ```
 
-Check the reconciled count. The installed timer on each active Agent server
+Check the reconciled count. Wait for **Current** inventory before issuing
+a bound Magnus node token. The listener on Ops accepts linked nodes.
+Running a Magnus host agent on Ops itself is optional.
+The installed timer on each active Agent server
 retries queued inventory. To check immediately, run `./hive.sh link sync --config
 installation.json` on that server with its own configuration. A synchronized
 result confirms delivery.
