@@ -22,10 +22,16 @@ export async function browserSignIn({ ops, agent }) {
     const authorization = new URL('/auth/authorize', ops.origin);
     const target = agent.origin + '/?page=memories';
     let leaked = false;
+    let inspectionFailed = false;
     await context.route(agent.origin + '/**', async route => {
-      const cookie = await route.request().headerValue('cookie');
-      if (cookie?.includes(session + '=')) leaked = true;
-      await route.continue();
+      try {
+        const cookie = await route.request().headerValue('cookie');
+        if (cookie?.includes(session + '=')) leaked = true;
+        await route.continue();
+      } catch {
+        inspectionFailed = true;
+        await route.abort().catch(() => {});
+      }
     });
     await page.goto(target);
     stage = 'redirect to Ops';
@@ -45,8 +51,12 @@ export async function browserSignIn({ ops, agent }) {
     if (!await memory) throw new Error();
     stage = 'check host-only session';
     const opsCookie = (await context.cookies(ops.origin)).find(cookie => cookie.name === session);
-    if (!opsCookie?.secure || opsCookie.domain !== new URL(ops.origin).hostname || leaked ||
-        (await context.cookies(agent.origin)).some(cookie => cookie.name === session)) throw new Error();
+    const agentCookies = await context.cookies(agent.origin);
+    // Drain requests from the landing page before checking the final leak flag
+    // and closing the browser. Never treat an unreadable header as a pass.
+    await context.unrouteAll({ behavior: 'wait' });
+    if (!opsCookie?.secure || opsCookie.domain !== new URL(ops.origin).hostname ||
+        inspectionFailed || leaked || agentCookies.some(cookie => cookie.name === session)) throw new Error();
     console.log('Browser PKCE and host-only Ops session passed');
   } catch {
     // Playwright exceptions can include callback URLs and form values.
