@@ -116,7 +116,7 @@ hive_trial_certificate() {
   local name tls
   name=$(hive_trial_get name) tls="$(hive_trial_get directory)/tls"
   if ! "$HIVE_ROOT/scripts/console-certificate.sh" check --cert "$tls/console.crt" --key "$tls/console.key" --name "$name" >/dev/null 2>&1; then
-    sudo bash "$HIVE_ROOT/scripts/console-certificate.sh" tailscale --guided --dir "$tls" --owner "$(id -un)" --name "$name" >/dev/null ||
+    sudo bash "$HIVE_ROOT/scripts/console-certificate.sh" tailscale --guided --dir "$tls" --owner "$(id -un)" --name "$name" >> "$(dirname -- "$(hive_trial_receipt)")/up.log" 2>&1 ||
       hive_die "Tailscale did not issue a certificate for $name"
   fi
   "$HIVE_ROOT/scripts/console-certificate.sh" trust-anchor --cert "$tls/console.crt" --name "$name" > "$tls/ca.pem" ||
@@ -191,14 +191,14 @@ hive_trial_join() {
   hive_trial_run "$HIVE_TRIAL_AGENTS" link status | jq -e '.status=="active"' >/dev/null || hive_die 'The Agent server does not see its approval'
 }
 
-# The administrator gets, on the Agent server, the same product permissions it has in the suite.
+# The administrator gets every permission the Agent console asks for: what initialize-host.sh gives
+# the browser clients of Emberpath, HiveMem and HiveSkills.
 hive_trial_role() {
-  local roles user role
-  roles=$(hive_trial_ops_call GET /roles) || hive_die 'The Ops roles could not be read'
-  role=$(jq -r '.roles[]|select(.name=="TRIAL_AGENT_ADMIN")|.id' <<< "$roles")
+  local user role
+  role=$(hive_trial_ops_call GET /roles | jq -r '.roles[]|select(.name=="TRIAL_AGENT_ADMIN")|.id') || hive_die 'The Ops roles could not be read'
   if [[ -z "$role" ]]; then
-    role=$(hive_trial_ops_call POST /roles "$(jq -ce '{name:"TRIAL_AGENT_ADMIN",label:"Trial agent server administrator",
-      permissions:[.roles[]|select(.name=="SUITE_ADMIN")|.permissions[]|select(test("^(router|hivemem|hiveskills):"))]|unique}|select(.permissions|length>0)' <<< "$roles")" |
+    role=$(hive_trial_ops_call POST /roles "$(jq -nc '{name:"TRIAL_AGENT_ADMIN",label:"Trial Agent server administrator",permissions:
+      ([("providers","routing","testing","keys","settings","admin")|"router:\(.):read","router:\(.):write"]+["hivemem:admin:all","hiveskills:admin"])}')" |
       jq -er .role.id) || hive_die 'The trial role could not be created'
   fi
   user=$(hive_trial_ops_call GET /auth/me | jq -er '.user.id // .id // .sub') || hive_die 'The administrator account could not be read'

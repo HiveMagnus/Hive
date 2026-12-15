@@ -55,7 +55,7 @@ case "$url" in
   */installations/trial-agents/roles) printf '%s\n' "$*" > "$TRIAL_FIXTURE/assignment";;
   */roles)
     if [[ "$*" == *POST* ]]; then printf '%s\n' "$*" > "$TRIAL_FIXTURE/role"; echo '{"role":{"id":"role-1"}}'
-    else echo '{"roles":[{"id":"suite","name":"SUITE_ADMIN","permissions":["iam:users:write","router:providers:read","hivemem:admin:all","hiveskills:admin","magnus:admin"]}]}'; fi;;
+    else echo '{"roles":[{"id":"suite","name":"SUITE_ADMIN","permissions":["iam:users:write","magnus:admin"]}]}'; fi;;
   *) exit 1;;
 esac
 STUB
@@ -148,7 +148,10 @@ grep -Eq 'first-password|operator-token' "$temporary/out" && fail 'a credential 
 grep -Eq 'first-password|operator-token' "$TRIAL_FIXTURE/calls" "$TRIAL_FIXTURE/role" "$TRIAL_FIXTURE/assignment" && fail 'a credential was passed as an argument'
 
 jq -e '.model=={base_url:"http://192.0.2.10:8080/v1",model:"small-model"} and .hivemem==true and .nodeId=="node-1"' "$TRIAL_FIXTURE/agent.json" >/dev/null || fail 'unexpected first agent'
-grep -Fq '"permissions":["hivemem:admin:all","hiveskills:admin","router:providers:read"]' "$TRIAL_FIXTURE/role" || fail 'the trial role is wider than the Agent products'
+for permission in router:providers:write router:admin:read hivemem:admin:all hiveskills:admin; do
+  grep -Fq "\"$permission\"" "$TRIAL_FIXTURE/role" || fail "the trial role lacks $permission"
+done
+grep -Eq '"(iam|magnus):' "$TRIAL_FIXTURE/role" && fail 'the trial role is wider than the Agent products'
 for kind in ops agents; do
   config="$XDG_CONFIG_HOME/hive/trial-$kind/installation.json"
   jq -e --arg kind "$kind" '.trial==true and .kind==$kind and .console.bindAddress=="100.64.0.10" and
