@@ -150,3 +150,52 @@ printf '%s\n' 'Passed: the linked Ops receiver requires the verified installed r
   fi
 )
 printf '%s\n' 'Passed: a linked upgrade can validate its signed Ops peer, rejecting mismatched tenants and unsupported commands.'
+
+# The protected SSH transport uses sudo. Registry still needs the original
+# operator's identity for both preflight reads and inventory synchronization.
+(
+  state=$temporary/installation/config/agent-link
+  mkdir -p -m 700 "$state"
+  id() { case "$1" in -u|-g) echo 0;; *) command id "$@";; esac; }
+  stat() {
+    case "$2" in
+      %u:%g) echo 1234:2345;;
+      %u) echo "${FIXTURE_INSTALL_OWNER:-1234}";;
+      *) command stat "$@";;
+    esac
+  }
+  export -f id stat
+  export temporary
+  link_action() {
+    jq -nc --arg directory "$temporary/installation" --arg action "agent-link-$1" \
+      '{directory:$directory,action:$action,agentLink:{toolImage:("example.com/tool@sha256:"+("a"*64))},secret:{}}' |
+      PATH="$temporary/lock-bin:$PATH" bash "$HIVE_ROOT/scripts/suite/agent-link-host.sh"
+  }
+  mkdir "$temporary/lock-bin"
+  cat > "$temporary/lock-bin/docker" <<'DOCKER'
+#!/bin/bash
+[[ " $* " == *" --user 1234:2345 "* ]] || exit 55
+echo "called" >> "$temporary/owner-check"
+DOCKER
+  cat > "$temporary/lock-bin/setpriv" <<'SETPRIV'
+#!/bin/bash
+[[ "$*" == "--reuid=1234 --regid=2345 --clear-groups touch -- $temporary/installation/config/agent-link/.registry.lock" ]] || exit 56
+shift 3
+echo "created" >> "$temporary/lock-check"
+exec "$@"
+SETPRIV
+  chmod 700 "$temporary/lock-bin/"{docker,setpriv}
+  link_action read
+  link_action describe
+  link_action sync
+  link_action sync
+  [[ $(wc -l < "$temporary/lock-check") == 1 ]]
+  if FIXTURE_INSTALL_OWNER=9876 link_action read 2>/dev/null; then exit 1; fi
+  unlink "$state/.registry.lock"
+  ln -s "$temporary/owner-check" "$state/.registry.lock"
+  if link_action sync 2>/dev/null; then exit 1; fi
+  chmod 755 "$state"
+  if link_action read 2>/dev/null; then exit 1; fi
+  [[ $(wc -l < "$temporary/owner-check") == 4 ]]
+)
+printf '%s\n' 'Passed: Agent links retain their private operator identity through sudo.'
