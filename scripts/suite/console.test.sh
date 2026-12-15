@@ -53,6 +53,16 @@ jq 'del(.products.oathweave,.identity.clients.oathweave) | .edition="agents" |
   "$temporary/valid-runtime.json" > "$temporary/agents-runtime.json"
 hive_check_public_runtime "$temporary/agents-runtime.json" agents fixture-agents
 reject hive_check_public_runtime "$temporary/agents-runtime.json" agents another-fixture
+# Only a Hive 4 console can carry the mark of a one-machine trial, and only as true.
+for pair in "ops-runtime.json ops" "agents-runtime.json agents fixture-agents"; do
+  read -r -a runtime <<< "$pair"
+  jq '.trial=true' "$temporary/${runtime[0]}" > "$temporary/trial-runtime.json"
+  hive_check_public_runtime "$temporary/trial-runtime.json" "${runtime[@]:1}"
+  jq '.trial=false' "$temporary/${runtime[0]}" > "$temporary/trial-runtime.json"
+  reject hive_check_public_runtime "$temporary/trial-runtime.json" "${runtime[@]:1}"
+done
+jq '.trial=true' "$temporary/valid-runtime.json" > "$temporary/trial-runtime.json"
+reject hive_check_public_runtime "$temporary/trial-runtime.json"
 for change in '.identity.clients.emberpath="hivexui-agents--wrong-site"' '.products.oathweave="/api/oathweave"' \
   '.identity.clientSecret="obviously-fake"' '.enrollmentInstallationId="fixture"' '.links.magnus="https://fixture.example.com"'; do
   jq "$change" "$temporary/agents-runtime.json" > "$temporary/invalid-agents-runtime.json"

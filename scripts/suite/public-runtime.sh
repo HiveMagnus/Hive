@@ -11,7 +11,8 @@ hive_check_public_runtime() {
     def products($allowed):
       .products|type=="object" and (keys-$allowed|length==0) and all(to_entries[];.value==("/api/"+.key));
     .schema==1 and (.mode // "suite")=="suite" and
-    (keys-["schema","mode","edition","products","identity","links","enrollmentInstallationId"]|length==0) and
+    (keys-["schema","mode","edition","products","identity","links","enrollmentInstallationId","trial"]|length==0) and
+    (if has("trial") then .trial==true and $kind!="suite" else true end) and
     (.identity|type=="object" and .apiPrefix=="/api/oathweave" and (.issuer|endpoint) and (.clients|type=="object")) and
     (.identity | if has("authorizationOrigin") then .authorizationOrigin|origin else true end) and
     ((.links // {})|type=="object" and (keys-["magnus"]|length==0) and all(.[];endpoint)) and

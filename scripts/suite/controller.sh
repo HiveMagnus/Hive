@@ -177,7 +177,7 @@ hive_runtime_files() {
     scripts/suite/add-product.sh scripts/suite/add-product-host.sh scripts/suite/product-files-host.sh scripts/suite/remove-product-host.sh \
     scripts/suite/diagnostics.sh scripts/suite/diagnostics-host.sh scripts/suite/link-doctor-host.sh \
     scripts/suite/backup-transfer.sh scripts/suite/backup-transfer-host.sh scripts/suite/backup-signing.sh scripts/suite/backup-signing-host.sh \
-    scripts/suite/uninstall.sh scripts/suite/uninstall-host.sh
+    scripts/suite/uninstall.sh scripts/suite/uninstall-host.sh scripts/suite/trial.sh
 }
 hive_controller_digest() {
   local file
@@ -249,7 +249,7 @@ hive_setup_hosts_ready() {
 
 hive_usage() {
   cat <<'EOF'
-Usage: hive.sh [init|plan|install|join|leave|link|status|doctor|logs|support-bundle|upgrade|post-upgrade|setup|rollback|backup|backups|adopt|restore|rehearse|add|remove|uninstall|agents-accept|skills-prepare|skills-executor|registry|agent-servers|magnus-trust|migrate-native|tls-refresh|cindertrace-collector|magnus-agent|ardent|console-clients|admin-access|entry-point]
+Usage: hive.sh [init|plan|install|join|leave|link|status|doctor|logs|support-bundle|upgrade|post-upgrade|setup|rollback|backup|backups|adopt|restore|rehearse|add|remove|uninstall|trial|agents-accept|skills-prepare|skills-executor|registry|agent-servers|magnus-trust|migrate-native|tls-refresh|cindertrace-collector|magnus-agent|ardent|console-clients|admin-access|entry-point]
   --config FILE          Installation JSON. Commands other than install, init and plan find
                          it themselves when there is exactly one under ~/.config/hive (or
                          $XDG_CONFIG_HOME/hive), or when HIVE_INSTALLATION names it
@@ -781,7 +781,7 @@ hive_validate() {
   jq -e '
     def id: type=="string" and test("^[a-z][a-z0-9-]{0,47}$");
     def path: type=="string" and startswith("/") and test("^/[A-Za-z0-9_./-]+$") and (split("/") | all(. != ".."));
-    (keys-["schema","installation","kind","tenant","ops","release","configurationRevision","profile","origin","hosts","components","console","bootstrap","agents","inference","skillsDeployment","nativeMigration","external","retention","containerLogs","containerLimits","firewall"]|length==0) and
+    (keys-["schema","installation","kind","trial","tenant","ops","release","configurationRevision","profile","origin","hosts","components","console","bootstrap","agents","inference","skillsDeployment","nativeMigration","external","retention","containerLogs","containerLimits","firewall"]|length==0) and
     ((.configurationRevision // "1")|type=="string" and test("^[A-Za-z0-9][A-Za-z0-9._-]{0,95}$")) and
     .schema==1 and (.installation|id) and (.profile|IN("core","full","custom")) and
     (.origin|type=="string" and test("^https://[A-Za-z0-9.-]+(:[0-9]+)?$")) and
@@ -819,6 +819,20 @@ hive_validate() {
         (.linkProtocol|type=="number" and floor==. and .>=1 and .<=65535) and
         (if has("caFile") then .caFile|path else true end)) else true end)
     ' "$HIVE_CONFIG" >/dev/null 2>&1 || hive_die 'Hive 4 installations need kind "ops" or "agents" and one host. Only kind "agents" can name an Ops link at a separate HTTPS origin. See examples/installation.schema.json'
+  fi
+  # A one-machine trial stays one: hive.sh trial writes the mark, and nothing turns it into a real
+  # installation or joins it to one.
+  if jq -e 'has("trial")' "$HIVE_CONFIG" >/dev/null; then
+    jq -e '.trial==true and .hosts.control.target=="local" and
+      ((.kind=="ops" and .installation=="trial-ops") or
+       (.kind=="agents" and .installation=="trial-agents" and .ops.installation=="trial-ops"))' "$HIVE_CONFIG" >/dev/null ||
+      hive_die 'Only hive.sh trial writes "trial". Remove it from this configuration'
+    case "${HIVE_OPERATION:-}" in
+      upgrade|rollback|adopt|restore|rehearse|migrate-native|add|agents-accept)
+        hive_die "A trial does not support $HIVE_OPERATION. Run hive.sh trial remove, then install Hive on separate servers";;
+    esac
+  elif jq -e '.ops.installation=="trial-ops"' "$HIVE_CONFIG" >/dev/null; then
+    hive_die 'A trial Ops server accepts only its own Agent server. Install a separate Ops server first'
   fi
   if jq -e 'has("firewall")' "$HIVE_CONFIG" >/dev/null; then
     jq -e '
@@ -1479,6 +1493,7 @@ hive_main() {
   local -a registry_arguments=() trust_arguments=()
   if (($#)) && [[ "$1" != --* ]]; then command=$1; shift; fi
   if [[ "$command" == entry-point ]]; then hive_entry_point_command "$@"; return; fi
+  if [[ "$command" == trial ]]; then hive_trial "$@"; return; fi
   while (($#)); do
     case $1 in
       --help|-h) hive_usage; return;;

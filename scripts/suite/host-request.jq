@@ -57,6 +57,7 @@
     {opsCaFile:.ops.caFile,opsOrigin:.ops.url,agentServerId:(.ops.agentServerId // .installation)}
   else {} end)
 + (if .kind then {kind} else {} end)
++ (if .trial then {trial} else {} end)
 + (if .firewall and .console.host==$host then
   { firewall:{
       console:(.kind as $kind |

@@ -6,6 +6,13 @@ All notable changes to this project are documented in this file. The format is b
 
 ## [Unreleased]
 
+### Added
+
+- `hive.sh trial up` sets up an Ops server, an Agent server and a first agent on one machine,
+  reached through Tailscale. `trial status` checks it and `trial remove` deletes it. Both servers
+  share the machine and are not isolated, so it is only for looking around. See
+  [the trial guide](deployment/TRIAL.md).
+
 ## [4.0.14] - 2026-12-15
 
 ### Changed
