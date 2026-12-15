@@ -18,13 +18,39 @@ installation. Replace ID and VERSION with the installation ID and exact signed t
 
 Review the plan before upgrading. Add `--allow-migrations` to both commands only for
 approved transitions that require it, including [Magnus storage v2](#suite-405-magnus-and-agent-access).
-For Agent backups covering installer-owned native profiles, include `--ops-config PATH`
+For Agent upgrades and backups covering installer-owned native profiles, include `--ops-config PATH`
 as described in the Agent guide.
 
 Keep the verified pre-change backup, matching rehearsal and original signed controller.
 Crossing a storage boundary can require restoring the archive and reconciling later writes.
 If a step stops or its outcome is uncertain, [recover the held transaction](deployment/README.md#when-a-command-stops-transactions-and-recovery).
 Never delete receipts to force a retry.
+
+## Suite 4.0.14 coordinated Agent upgrades
+
+From 4.0.13, back up and rehearse both installations. No migration flag is
+needed. Keep the original signed pair and the verified archives. Upgrade Ops
+first and check sign-in, Magnus and product readiness before each linked Agent.
+
+When Hive installed the native agent, the Agent upgrade requires the owning
+Ops configuration. Use the local installation owner for the Agent link and
+a trusted transport to the running Ops server. Select its active release in
+the Ops configuration. See [Agent upgrades](deployment/AGENT_SERVERS.md#upgrading-an-existing-agent-server)
+and [native coverage](deployment/BACKUPS.md#magnus-managed-native-profiles).
+
+```bash
+./hive.sh upgrade --config agents.json --ops-config ops.json --release 4.0.14
+./hive.sh link sync --config agents.json --release 4.0.14
+./hive.sh doctor --config agents.json --release 4.0.14
+```
+
+Verify the backup receipt includes the expected native profiles and rehearse
+it with the matching signed controller before relying on it for recovery.
+Check the existing node key, profile health and current inventory in Ops.
+Confirm the native agent version separately with `./hive.sh magnus-agent status
+--config agents.json`. Update the native package to 4.7.1 for signed automatic
+APT activation on managed nodes. Full resource enrollment expands permissions
+beyond Ardent actions. Review it separately before enabling that policy.
 
 ## Suite 4.0.13 preference recovery and model pins
 

@@ -7,7 +7,7 @@ ingress and their own edition of HiveXUI.
 
 ## Inspect a release pair
 
-Use the verified 4.0.13 controller for the [Ops example](../examples/ops.json)
+Use the verified 4.0.14 controller for the [Ops example](../examples/ops.json)
 and [Agent example](../examples/agents.json). Run each command on its intended host
 with a local copy of the example.
 
@@ -37,7 +37,7 @@ git clone https://github.com/HiveMagnus/Hive.git hive && cd hive
 ./hive.sh --release latest
 ```
 
-Replace `latest` with an exact version, such as `4.0.13`, to select it explicitly. The launcher
+Replace `latest` with an exact version, such as `4.0.14`, to select it explicitly. The launcher
 resolves `latest` for `install`/`init`, `plan`, `upgrade` and `admin-access`, and reports the exact
 version before starting setup. It retains matching tagged controllers under
 `${XDG_DATA_HOME:-$HOME/.local/share}/hive/releases/`, verifies their clean Git checkout and signed

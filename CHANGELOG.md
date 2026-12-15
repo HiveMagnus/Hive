@@ -6,10 +6,19 @@ All notable changes to this project are documented in this file. The format is b
 
 ## [Unreleased]
 
+## [4.0.14] - 2026-12-15
+
+### Changed
+
+- Pin Magnus 4.7.1 and both HiveXUI 0.28.0 editions. Fleet shows when
+  automatic APT updates require full node enrollment. Enabling updates is
+  an explicit operator action. See [upgrade steps](UPGRADING.md#suite-4014-coordinated-agent-upgrades).
+- Check Nginx configuration as the runtime user during UI image builds.
+  Readiness distinguishes refused product sessions from unreachable services.
+
 ### Fixed
 
 - Allow linked Agent upgrades to verify the signed Ops peer required for native backups.
-
 - Require linked Ops backup coordination before upgrading an installer-owned
   Agent. During a held upgrade, compare Magnus settings with the stopped
   service before retrying the signed upgrade.
