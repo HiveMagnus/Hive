@@ -99,12 +99,16 @@ hive_trial_check_machine() {
   done
 }
 
-# The two servers look each other up by this name from inside their containers.
+# The two servers look each other up by this name from inside their containers. Their Compose
+# networks ask this machine's resolver; Docker's default network does not, so it proves nothing.
 hive_trial_check_name() {
-  local name image
+  local name image network="hive-trial-check-$$" resolved=false
   name=$(hive_trial_get name) image=$(jq -er .link.toolImage "$HIVE_MANIFEST")
   docker pull -q "$image" >/dev/null || hive_die 'Docker could not download the first image'
-  docker run --rm --cap-drop ALL --entrypoint node "$image" -e 'require("node:dns").lookup(process.argv[1], error => process.exit(error ? 1 : 0))' "$name" >/dev/null 2>&1 ||
+  docker network create "$network" >/dev/null || hive_die 'Docker could not create a network'
+  if docker run --rm --network "$network" --cap-drop ALL --entrypoint node "$image" -e 'require("node:dns").lookup(process.argv[1], error => process.exit(error ? 1 : 0))' "$name" >/dev/null 2>&1; then resolved=true; fi
+  docker network rm "$network" >/dev/null || true
+  [[ "$resolved" == true ]] ||
     hive_die "$name does not resolve inside containers on this machine. Turn on MagicDNS in Tailscale and accept its DNS here (sudo tailscale set --accept-dns=true)"
 }
 
