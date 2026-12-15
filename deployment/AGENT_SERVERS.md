@@ -80,7 +80,15 @@ new inventory with Ops after activation.
 ./hive.sh link sync --config installation.json --release VERSION
 ```
 
-Use a trusted controller with both host transports. An installer-owned Agent
+Run the upgrade from one trusted controller with both host transports. For
+remote hosts, set the SSH target, pinned `sshConfig` and protected
+`sudoPasswordFile` in each controller-side host entry as needed. The two
+files can stay on the controller. The Registry tool uses the private link
+directory owner for existing links even when SSH uses sudo. If that owner
+differs from the installation owner, check installation provenance before
+retrying. Keep the original keys and permissions.
+
+An installer-owned Agent
 requires `--ops-config` for upgrades. Without its ownership marker the option
 can be omitted. A stores-only backup cannot restore a native profile. Rehearse
 a coordinated backup before upgrading and keep the original signed pair. To recover the previous Agent release,

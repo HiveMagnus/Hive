@@ -6,6 +6,11 @@ All notable changes to this project are documented in this file. The format is b
 
 ## [Unreleased]
 
+### Fixed
+
+- Keep the Agent link operator identity when a remote upgrade uses sudo
+  for coordinated native backups.
+
 ## [4.0.14] - 2026-12-15
 
 ### Changed
