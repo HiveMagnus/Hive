@@ -927,10 +927,16 @@ linked_node_token() {
       redirect: "error", signal: AbortSignal.timeout(15000),
       body: JSON.stringify({ ttlSeconds: 900, agentServerId: process.env.HIVE_BOUND_AGENT_SERVER }),
     });
-    const token = (await response.json().catch(() => null))?.data?.token;
-    if (response.status !== 201 || typeof token !== "string" || !/^mne_[A-Za-z0-9_-]{43}$/.test(token))
-      throw new Error("Magnus refused bound node token issuance (HTTP " + response.status + ")");
-    process.stdout.write(token + "\n");
+    const body = await response.json().catch(() => null);
+    if (response.status === 409 && body?.error?.code === "AGENT_SERVER_UNAVAILABLE") {
+      console.error("Magnus has no current active Agent link. Verify approval, run hive.sh agent-servers reconcile on Ops and wait for the Agent inventory to show Current before retrying.");
+      process.exitCode = 1;
+    } else if (response.status !== 201 || typeof body?.data?.token !== "string" || !/^mne_[A-Za-z0-9_-]{43}$/.test(body.data.token)) {
+      console.error("Magnus refused bound node token issuance (HTTP " + response.status + ")");
+      process.exitCode = 1;
+    } else {
+      process.stdout.write(body.data.token + "\n");
+    }
   '
 }
 

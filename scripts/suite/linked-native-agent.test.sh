@@ -83,3 +83,29 @@ if hive_magnus_agent issue-node-token fixture-node fixture-agent > "$fixture/ref
 fi
 [[ $(wc -l < "$issued_calls") == 1 ]]
 printf 'Passed: protected node enrollment uses the approved Agent link and its signed package.\n'
+
+# Exercise the actual container-side response parser without issuing any tokens.
+cat > "$fixture/reply.mjs" <<'JS'
+globalThis.fetch = async () => Response.json(
+  {error:{code:process.env.TEST_CODE,message:"private upstream detail"}},
+  {status:409},
+);
+JS
+docker() {
+  node --import "$fixture/reply.mjs" --input-type=module -e "${!#}"
+}
+export fixture
+export -f docker
+for code in AGENT_SERVER_UNAVAILABLE AGENT_SERVER_BINDING_CONFLICT; do
+  if TEST_CODE=$code bash "$HIVE_ROOT/scripts/suite/magnus-agent-host.sh" >"$fixture/result" 2>"$fixture/error" <<'JSON'
+{"action":"magnus-agent-linked-node-token","magnusAgent":{"compose":"/fixture/compose.json","nodeId":"fixture-node","agentServerId":"agents"}}
+JSON
+  then echo 'Refusal returned success' >&2; exit 1; fi
+  [[ ! -s "$fixture/result" && $(cat "$fixture/error") != *"private upstream detail"* ]]
+  if [[ $code == AGENT_SERVER_UNAVAILABLE ]]; then
+    grep -Fq 'agent-servers reconcile' "$fixture/error"
+  else
+    grep -Fq 'HTTP 409' "$fixture/error"
+    if grep -Fq 'reconcile' "$fixture/error"; then exit 1; fi
+  fi
+done

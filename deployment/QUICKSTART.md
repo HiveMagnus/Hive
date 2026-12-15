@@ -81,6 +81,8 @@ view, create a role in **Oathweave → Roles** with `router:providers:read`, ass
 it to the user under **Agent servers → Access**, and open **Providers** on the
 Agent server after a fresh sign-in. For HiveMem the 4.0.11 browser client accepts
 only `hivemem:admin:all`. Reserve that permission for memory administrators.
+For ChatterMost on a full Agent, grant `chattermost:session` to the
+appropriate server role and sign in again before checking readiness.
 
 After approving in the browser, [reconcile the Ops directory](OPS.md#reconcile-the-directory)
 so Registry can accept the Agent inventory. A pending inventory can remain queued

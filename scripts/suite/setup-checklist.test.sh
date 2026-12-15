@@ -28,6 +28,13 @@ expect() { # ACTUAL EXPECTED MESSAGE
 expect "$(ids "$core" install)" '[["certificate-renewal","pending"],["first-admin","pending"]]' 'Core install'
 expect "$(ids "$full" install)" '[["magnus-agent-enrolled","pending"],["certificate-renewal","pending"],["first-admin","pending"]]' 'Full install'
 expect "$(ids "$full" install null '' true)" '[["magnus-agent-enrolled","pending"],["certificate-renewal","done"],["first-admin","pending"]]' 'A scheduled renewal is found done'
+# In a split installation the listener is for linked nodes. It does not imply
+# that the Ops control host is an Agent server.
+jq '.kind="ops"' "$full" > "$temporary/ops.json"
+for operation in install upgrade; do
+  items "$temporary/ops.json" "$operation" | jq -e 'all(.[]; .id!="magnus-agent-enrolled")' >/dev/null ||
+    fail "Ops $operation requested a local node for its linked Agent port"
+done
 # Magnus without a host agent port cannot run the agent command, so it is not listed.
 jq 'del(.console.nativeListeners)' "$full" > "$temporary/no-port.json"
 expect "$(ids "$temporary/no-port.json" install)" '[["certificate-renewal","pending"],["first-admin","pending"]]' 'Magnus without an agent port'

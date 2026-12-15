@@ -32,6 +32,10 @@ listener port and bound enrollment token ready. The privileged host service uses
 root-owned `/opt/magnus-agent` directory. Review and re-enroll any independent native
 installation before assigning it to this Agent server.
 
+If issuance returns HTTP 409 with `AGENT_SERVER_UNAVAILABLE`, verify approval,
+[reconcile on Ops](OPS.md#reconcile-the-directory) and wait for **Current**
+inventory. Other conflicts require checking the specific node binding.
+
 From the Ops controller, use the registered Magnus node ID and the linked Agent server ID to
 issue the token into a new owner-only file. Deliver it securely to the Agent host operator.
 
