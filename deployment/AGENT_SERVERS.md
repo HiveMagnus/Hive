@@ -76,12 +76,14 @@ staging. It takes a stopped backup, rehearses the signed release on a copy, and 
 new inventory with Ops after activation.
 
 ```sh
-./hive.sh upgrade --config installation.json --release VERSION
+./hive.sh upgrade --config installation.json --ops-config ops.json --release VERSION
 ./hive.sh link sync --config installation.json --release VERSION
 ```
 
-Supply `--ops-config PATH` alongside the Agent configuration to include installer-owned native
-profiles through their linked Ops backup coordinator. To recover the previous Agent release,
+Use a trusted controller with both host transports. An installer-owned Agent
+requires `--ops-config` for upgrades. Without its ownership marker the option
+can be omitted. A stores-only backup cannot restore a native profile. Rehearse
+a coordinated backup before upgrading and keep the original signed pair. To recover the previous Agent release,
 use the verified pre-change archive and its original signed controller.
 
 ## Maintain an approved server

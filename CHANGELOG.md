@@ -8,6 +8,9 @@ All notable changes to this project are documented in this file. The format is b
 
 ### Fixed
 
+- Require linked Ops backup coordination before upgrading an installer-owned
+  Agent. During a held upgrade, compare Magnus settings with the stopped
+  service before retrying the signed upgrade.
 - Ops Setup no longer requires an optional local Magnus agent just because
   the listener is enabled. Doctor explains the scope of dependency checks.
 - Bound node token issuance explains how to recover from an unavailable

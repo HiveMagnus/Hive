@@ -1094,6 +1094,27 @@ JWT_DIGEST_SCRIPT='import { createHash } from "node:crypto"; process.stdout.writ
 # it assigns, and with magnusStart whether the running container holds the file's JWT_SECRET: names
 # and states only, never a value. A fleet that cannot be read is reported, not fatal: the
 # controller decides.
+# A held upgrade has deliberately stopped the old Compose project. Compare the
+# single exited service's configured secret without starting it or returning its
+# environment. The host still verifies the archive and unchanged stores before
+# it may supersede the held transaction.
+held_magnus_digest() (
+  local dir=$1 id image
+  [[ -f "$dir/transaction.json" && ! -L "$dir/transaction.json" ]] || return 1
+  jq -e '.operation=="upgrade" and .phase=="recovery-required"' "$dir/transaction.json" >/dev/null || return 1
+  image=$(jq -er '.services.magnus.image | select(test("@sha256:[a-f0-9]{64}$"))' "$dir/compose.json") || return 1
+  id=$(docker compose -f "$dir/compose.json" ps --all --quiet magnus) || return 1
+  [[ "$id" =~ ^[a-f0-9]{64}$ ]] || return 1
+  set -o pipefail
+  docker container inspect "$id" | jq -ej --arg image "$image" --arg id "$id" '
+    select(length==1) | .[0] |
+    select(.Id==$id and .State.Status=="exited" and .Config.Image==$image and
+           .Config.Labels["com.docker.compose.service"]=="magnus") |
+    [.Config.Env[] | select(startswith("JWT_SECRET="))] |
+    select(length==1) | .[0] | ltrimstr("JWT_SECRET=") | select(length>0)
+  ' | sha256sum | cut -d " " -f1
+)
+
 upgrade_readiness() {
   local directory environment version='' pinned='' running=false mode fleet=null error='' errors settings removed name value digest running_jwt
   directory=$(jq -er .directory <<< "$request"); environment=$(jq -er .magnusEnvironment <<< "$request")
@@ -1126,7 +1147,7 @@ upgrade_readiness() {
     # match what runs now: a JWT_SECRET edited but not applied yet would change at the upgrade.
     if [[ $(jq -r '.magnusStart==true' <<< "$request") == true && "$running" == true ]] && jq -e '.readable' <<< "$settings" >/dev/null; then
       running_jwt=unavailable
-      if digest=$(docker compose -f "$directory/compose.json" exec -T magnus node --input-type=module -e "$JWT_DIGEST_SCRIPT" 2>/dev/null) && [[ "$digest" =~ ^[a-f0-9]{64}$ ]]; then
+      if digest=$(docker compose -f "$directory/compose.json" exec -T magnus node --input-type=module -e "$JWT_DIGEST_SCRIPT" 2>/dev/null || held_magnus_digest "$directory" 2>/dev/null) && [[ "$digest" =~ ^[a-f0-9]{64}$ ]]; then
         value=$(hive_env_get "$environment" JWT_SECRET)
         if [[ "$digest" == "$(printf '%s' "$value" | sha256sum | cut -d ' ' -f1)" ]]; then running_jwt=match; else running_jwt=differs; fi
       fi
