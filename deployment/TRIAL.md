@@ -2,6 +2,8 @@
 
 `hive.sh trial up` sets up an Ops server, an Agent server and a first agent on one Linux machine.
 
+It takes a few minutes, most of it downloading.
+
 **Read this first**
 
 - It is for looking around only. Both servers share the machine, so nothing isolates them. A real
@@ -53,7 +55,8 @@ Without questions:
 ```
 
 `remove` deletes both servers with their data, the host agent and its account, every agent it
-made, and the directory. Docker, its images and Node.js stay.
+made, and the directory. Docker, its images and Node.js stay, and so do
+small leftovers: empty Hive folders, npm's download cache and one empty Docker volume.
 
 ## How it fits together
 
