@@ -27,6 +27,8 @@ hive_registry_configuration() {
       plan|join|leave|link|init|status|doctor|logs|support-bundle|tls-refresh|magnus-agent|backup|rehearse|restore|upgrade) ;;
       install)
         jq -e '.bootstrap!=null' "$HIVE_CONFIG" >/dev/null || hive_die 'Agent installation needs fresh bootstrap configuration';;
+      # A trial goes away together with its Ops server, so there is no link to end first.
+      uninstall) jq -e '.trial==true' "$HIVE_CONFIG" >/dev/null || hive_die 'Agent server lifecycle requires the linked controller workflow';;
       *) hive_die 'Agent server lifecycle requires the linked controller workflow';;
     esac
     return 0

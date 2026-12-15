@@ -39,6 +39,7 @@
     {"run": ["bash", "scripts/suite/add-product.test.sh"], "seconds": 128},
     {"run": ["bash", "scripts/suite/product-files-host.test.sh"]},
     {"run": ["bash", "scripts/suite/uninstall.test.sh"]},
+    {"run": ["bash", "scripts/suite/trial.test.sh"]},
     {"run": ["bash", "scripts/suite/purge-reinstall.test.sh"]},
     {"run": ["bash", "scripts/suite/transaction.test.sh"]},
     {"run": ["bash", "scripts/suite/new-component.test.sh"]},

@@ -40,6 +40,7 @@ if [[ "$installation_kind" == ops ]] && has_component magnus; then magnus_memory
 # use it as their Magnus, and Hive writes the entries it needs for the operator to add there.
 external_magnus=$(jq -r '.external.magnus.url // empty' <<< "$input")
 # The products the console and Oathweave serve: the selected components, and an external Magnus.
+trial=$(jq '.trial==true' <<< "$input")
 console_selection=$(jq -c '.bootstrapServiceUsers + (if .external.magnus then {magnus:"external"} else {} end)' <<< "$input")
 console_hostname=${origin#https://}; console_hostname=${console_hostname%%:*}
 certificate_references=()
@@ -570,9 +571,10 @@ fi
 hive_full_configuration
 if has_component hivexui; then
 if [[ "$installation_kind" == agents ]]; then
-  hive_agents_public_runtime "$agent_link" "$console_selection" | publish_file hivexui "$directory/config/runtime.json" 644
+  hive_agents_public_runtime "$agent_link" "$console_selection" | jq --argjson trial "$trial" 'if $trial then .trial=true else . end' |
+    publish_file hivexui "$directory/config/runtime.json" 644
 else
-jq -n --arg issuer "$issuer" --arg installation "$installation" --arg kind "$installation_kind" --argjson selection "$console_selection" '{schema:1,mode:"suite",enrollmentInstallationId:$installation,products:{oathweave:"/api/oathweave",emberpath:"/api/emberpath",hivemem:"/api/hivemem",hiveskills:"/api/hiveskills"},identity:{issuer:$issuer,apiPrefix:"/api/oathweave",clients:{oathweave:"hivexui-oathweave",emberpath:"hivexui-emberpath",hivemem:"hivexui-hivemem",hiveskills:"hivexui-hiveskills"}}} |
+jq -n --arg issuer "$issuer" --arg installation "$installation" --arg kind "$installation_kind" --argjson trial "$trial" --argjson selection "$console_selection" '{schema:1,mode:"suite",enrollmentInstallationId:$installation,products:{oathweave:"/api/oathweave",emberpath:"/api/emberpath",hivemem:"/api/hivemem",hiveskills:"/api/hiveskills"},identity:{issuer:$issuer,apiPrefix:"/api/oathweave",clients:{oathweave:"hivexui-oathweave",emberpath:"hivexui-emberpath",hivemem:"hivexui-hivemem",hiveskills:"hivexui-hiveskills"}}} |
  if $selection.cindertrace then .products.cindertrace="/api/cindertrace" | .identity.clients.cindertrace="hivexui-cindertrace" else . end |
  if $selection.chattermost then .products.chattermost="/api/chattermost" | .identity.clients.chattermost="hivexui-chattermost" else . end |
  if $selection.magnus then .products.magnus="/api/magnus" | .identity.clients.magnus="hivexui-magnus" else . end |
@@ -580,6 +582,7 @@ jq -n --arg issuer "$issuer" --arg installation "$installation" --arg kind "$ins
  if $selection.ardentstudio then .products.ardentstudio="/api/ardentstudio" | .identity.clients.ardentstudio="hivexui-ardentstudio" else . end |
  .products |= with_entries(select(.key as $name|$selection[$name]!=null)) | .identity.clients |= with_entries(select(.key as $name|$selection[$name]!=null)) |
  if ($selection.emberpath and $selection.hivemem) then . else del(.enrollmentInstallationId) end |
+ if $trial then .trial=true else . end |
  if $kind=="ops" then .edition="ops" else . end' | publish_file hivexui "$directory/config/runtime.json" 644
 fi
 fi

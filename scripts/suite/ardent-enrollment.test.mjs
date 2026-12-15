@@ -57,4 +57,14 @@ test('linked scope requires fresh approval of both live keys and the exact activ
     change(copy);
     assert.throws(() => verify(copy));
   }
+  // A one-machine trial shares the Ops name; no other Agent server may, marked or not.
+  const trial = structuredClone(sample);
+  trial.input.linked.opsOrigin = 'https://agent.example.com:8443';
+  trial.input.linked.serverId = trial.node.agentServerId = trial.links[0].id = 'trial-agents';
+  assert.throws(() => verify(trial), /Ops node/);
+  trial.input.trial = true;
+  verify(trial);
+  const marked = structuredClone(sample);
+  marked.input.trial = true;
+  assert.throws(() => verify(marked), /Unexpected trial/);
 });

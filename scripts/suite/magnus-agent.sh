@@ -171,9 +171,9 @@ hive_linked_ardent_review() {
     # Pick only evidence fields. An Agent cannot supply code, a Compose path or an approval.
     request=$(jq -nec --argjson remote "$evidence" --argjson expected "$request" --arg mode "$mode" --arg sha "$sha" \
       --argjson issued "$issued" --arg compose "$ops_directory/compose.json" --argjson gateway "$(jq '.components["magnus-gateway"]!=null' "$HIVE_CONFIG")" \
-      --arg script "$(base64 -w0 "$HIVE_ROOT/scripts/suite/ardent-enrollment.mjs")" '
+      --argjson trial "$(jq '.trial==true' "$HIVE_CONFIG")" --arg script "$(base64 -w0 "$HIVE_ROOT/scripts/suite/ardent-enrollment.mjs")" '
       $remote | select(.linked.nodeId==$expected.nodeId and .linked.serverId==$expected.serverId and .linked.opsOrigin==$expected.opsOrigin) |
-      {owner,initializerSHA256,linked,issuedAt:$issued,compose:$compose,gatewaySelected:$gateway,reviewScript:$script,mode:$mode,reviewSHA256:$sha}') ||
+      {owner,initializerSHA256,linked,issuedAt:$issued,compose:$compose,gatewaySelected:$gateway,reviewScript:$script,mode:$mode,reviewSHA256:$sha}+(if $trial then {$trial} else {} end)') ||
       hive_die 'Agent evidence does not match this review'
     review=$(HIVE_HOST_REMOTE_SUDO=true hive_magnus_agent_action "$HIVE_MAGNUS_HOST" magnus-agent-ardent-linked "$request" true) ||
       hive_die 'Linked review failed. Inspect the node and any existing drain before retrying.'

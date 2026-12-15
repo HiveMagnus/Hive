@@ -10,5 +10,5 @@ set -euo pipefail
 [[ $# == 2 && -f "$1" && -f "$2" ]] || { printf 'Use: upgrade-control-host.sh TO_MANIFEST INSTALLATION_JSON\n' >&2; exit 2; }
 jq -e '(.components.magnus.version // "") as $v | ($v|type=="string" and test("^[0-9]+\\.[0-9]+\\.[0-9]+$")) and (($v|split(".")|map(tonumber)) >= [4,5,0])' "$1" >/dev/null || exit 0
 jq -r '((.origin // "")|sub("^https://";"")|split(":")[0] // ""|ascii_downcase) as $name |
-  if .components.magnus!=null and .console.host!=null and .components.magnus.host==.console.host and
+  if .trial!=true and .components.magnus!=null and .console.host!=null and .components.magnus.host==.console.host and
     ($name|test("^[a-z0-9]([a-z0-9.-]{0,251}[a-z0-9])?$")) then $name else empty end' "$2"

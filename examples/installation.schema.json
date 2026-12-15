@@ -29,6 +29,10 @@
       ],
       "description": "Suite 4 only. \"ops\" is the tenant's one Ops server (identity, the Hive Registry, Magnus); \"agents\" is an Agent server (models, memory, skills, chat) joined to it. Each kind installs from its own signed manifest. Without it the file describes a suite 3 installation, which is unchanged."
     },
+    "trial": {
+      "const": true,
+      "description": "Suite 4 only, written by `hive.sh trial up`: this installation shares one machine with its peer and is for looking around. It cannot be upgraded, restored or joined to a real server. Leave it out everywhere else."
+    },
     "tenant": {
       "$ref": "#/$defs/id",
       "description": "The tenant this installation belongs to: one Ops server and the Agent servers joined to it. Only with kind."
