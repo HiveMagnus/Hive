@@ -1207,7 +1207,7 @@ linked_ardent_review() {
     gateway=$(gateway_processes "$container") || return 1
   fi
   proof=$(jq -ce --argjson gateway "$gateway" '
-    {mode,reviewSHA256,owner,initializerSHA256,linked,issuedAt,freshInstallation:true,gatewayProcesses:$gateway}' <<< "$request")
+    {mode,reviewSHA256,owner,initializerSHA256,linked,issuedAt,freshInstallation:true,gatewayProcesses:$gateway}+(if .trial==true then {trial} else {} end)' <<< "$request")
   jq -er .reviewScript <<< "$request" | base64 -d | docker compose -f "$(jq -er .compose <<< "$request")" exec -T \
     -e "HIVE_ARDENT_REVIEW=$proof" magnus node --input-type=module
 }

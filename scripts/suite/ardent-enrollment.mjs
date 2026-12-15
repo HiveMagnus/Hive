@@ -68,7 +68,9 @@ export function assertLinkedBinding(input, node, credential, links, now = Date.n
   assert.equal(node.status, 'ONLINE', 'Wait for a healthy Agent heartbeat');
   assert.equal(node.agentServerId, linked.serverId);
   assert.equal(node.hostname, new URL(linked.origin).hostname);
-  assert.notEqual(node.hostname, new URL(linked.opsOrigin).hostname, 'The Ops node cannot host profiles');
+  // Only the controller's own configuration marks a one-machine trial, whose two servers share a name.
+  if (input.trial === true) assert.equal(linked.serverId, 'trial-agents', 'Unexpected trial Agent server');
+  else assert.notEqual(node.hostname, new URL(linked.opsOrigin).hostname, 'The Ops node cannot host profiles');
   assert.equal(credential.nodeId, node.id);
   assert.equal(credential.status, 'ACTIVE');
   assert.equal(credential.revokedAt, null);
