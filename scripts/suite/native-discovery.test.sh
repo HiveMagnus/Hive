@@ -88,6 +88,16 @@ installer_agent() {
   native_backup_storage_root() { printf '%s/storage\n' "$temporary"; }
   export FIXTURE_AGENT="$temporary/fleet-agent"; fleet_agent "$FIXTURE_AGENT"
 
+  (
+    source <(sed "s|/opt/magnus-agent.native-owner.json|$temporary/linked.native-owner.json|g" "$ROOT/scripts/suite/native-backup-host.sh")
+    input='{"kind":"agents","operation":"upgrade"}'
+    native_backup_discover >/dev/null || fail 'Plain Agent upgrade refused'
+    touch "$temporary/linked.native-owner.json"
+    if native_backup_discover > /dev/null 2>"$temporary/linked-error"; then fail 'Upgrade allowed a non-restorable backup'; fi
+    grep -q -- --ops-config "$temporary/linked-error" || fail 'Missing linked recovery guidance'
+    input='{"kind":"agents","operation":"backup"}'
+    jq -e '.included==false' <<< "$(native_backup_discover)" >/dev/null || fail 'Store-only backup refused'
+  )
   # Without this installation's Magnus on the host, discovery does not run at all.
   input='{"operation":"backup","placements":{},"agents":[]}'
   : > "$FIXTURE_SYSTEMCTL"

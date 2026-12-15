@@ -120,10 +120,10 @@ native_backup_discover() {
   local required=${1:-false} root reported load owner uid home profile_root install_root present=false binding marker file path agent_version capability=0
   if jq -e '.kind=="agents" and .linkedNative==null' <<< "$input" >/dev/null; then
     if [[ "$required" == true ]] || {
-      jq -e '.operation=="restore"' <<< "$input" >/dev/null &&
+      jq -e '.operation=="restore" or .operation=="upgrade"' <<< "$input" >/dev/null &&
         [[ -e /opt/magnus-agent.native-owner.json || -L /opt/magnus-agent.native-owner.json ]];
     }; then
-      native_backup_error 'Linked native profile recovery needs --ops-config for the owning Ops installation'; return 1
+      native_backup_error 'Linked native profile recovery needs --ops-config for the owning Ops installation. Upgrade from a trusted controller with both configurations so the pre-upgrade archive can restore native profiles.'; return 1
     fi
     printf '{"available":false,"present":false,"included":false,"reason":"linked-ops-config-required"}\n'; return
   fi

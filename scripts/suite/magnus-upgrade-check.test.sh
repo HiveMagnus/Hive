@@ -252,6 +252,31 @@ jq -e '.environment=={present:true,readable:true,jwtSecret:"set",iamCoreUrl:"uns
 ! grep -q 'obviously-fake\|identity.example.com' <<< "$result" || fail 'A setting value left the Magnus host'
 jq -e '.environment.runningJwtSecret=="differs"' <<< "$(FIXTURE_JWT=obviously-fake-jwt-secret-edited-0123456789 start)" >/dev/null || fail 'A JWT_SECRET edited without a restart was not reported'
 jq -e '(.environment|has("runningJwtSecret")|not) and .environment.removed==[]' <<< "$(host_action ".magnusAgent.magnusEnvironment=\"$custom\"")" >/dev/null || fail 'The running Magnus was compared or removed settings reported without being asked for'
+# The running-container probe fails during a recovery hold. Only the unique
+# exited service with the expected image and one credential may substitute.
+mv "$temporary/bin/docker" "$temporary/bin/docker-live"
+cat > "$temporary/bin/docker" <<'DOCKER'
+#!/usr/bin/env bash
+id=$(printf 'a%.0s' {1..64})
+case "$*" in
+  "compose -f "*" ps --all --quiet magnus") echo "$id"; if [[ -n ${DUPLICATE:-} ]]; then echo "$id"; fi;;
+  "container inspect $id") jq -nc --arg id "$id" --arg image "$FIXTURE_IMAGE" '
+    [{Id:$id,State:{Status:"exited"},Config:{Image:$image,Labels:{"com.docker.compose.service":"magnus"},Env:["JWT_SECRET="+env.FIXTURE_JWT]}}]' ;;
+  *) exit 1;;
+esac
+DOCKER
+chmod +x "$temporary/bin/docker"
+export FIXTURE_IMAGE="example/magnus@sha256:$(printf 'b%.0s' {1..64})"
+jq -n --arg image "$FIXTURE_IMAGE" '{services:{magnus:{image:$image}}}' > "$directory/compose.json"
+jq -e '.environment.runningJwtSecret=="unavailable"' <<< "$(start)" >/dev/null || fail 'Stopped Magnus accepted outside recovery'
+echo '{"phase":"recovery-required","operation":"upgrade"}' > "$directory/transaction.json"
+result=$(start)
+jq -e '.environment.runningJwtSecret=="match"' <<< "$result" >/dev/null || fail 'Held Magnus comparison failed'
+[[ "$result" != *"$jwt"* ]] || fail 'Held secret left the host'
+jq -e '.environment.runningJwtSecret=="differs"' <<< "$(FIXTURE_JWT=changed start)" >/dev/null || fail 'Held secret drift missed'
+jq -e '.environment.runningJwtSecret=="unavailable"' <<< "$(DUPLICATE=1 start)" >/dev/null || fail 'Ambiguous stopped services accepted'
+jq -e '.environment.runningJwtSecret=="unavailable"' <<< "$(FIXTURE_IMAGE=other start)" >/dev/null || fail 'Wrong image accepted'
+mv "$temporary/bin/docker-live" "$temporary/bin/docker"
 printf 'IAM_CORE_URL: https://identity.example.com\n' >> "$custom"
 jq -e '.environment.iamCoreUrl=="set"' <<< "$(start)" >/dev/null || fail 'A set IAM_CORE_URL in KEY: VALUE form was not reported'
 printf 'IAM_CORE_URL=\nJWT_SECRET=too-short\n' >> "$custom"
