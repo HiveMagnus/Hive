@@ -108,7 +108,7 @@ else {} end)
 # under which hive.sh magnus-agent install registers the agent of the console host. A one-machine
 # trial has none: its Agent server shares that name, and Magnus would refuse every agent there.
 + (((.origin // "")|sub("^https://";"")|split(":")[0] // ""|ascii_downcase) as $name |
-   if $magnusControlHost==true and .trial!=true and .components.magnus!=null and .console.host!=null and
+   if .trial!=true and $magnusControlHost==true and .components.magnus!=null and .console.host!=null and
      .components.magnus.host==.console.host and ($name|test("^[a-z0-9]([a-z0-9.-]{0,251}[a-z0-9])?$"))
    then {magnusControlHostNodes:[$name]} else {} end)
 # Backup exports are signed with a key in Oathweave's key store (hive_oathweave_key_store): only

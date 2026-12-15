@@ -60,7 +60,13 @@ hive_trial_step() { # LABEL INSTALLATION COMMAND...
   local label=$1 log started=$SECONDS; shift
   log="$(dirname -- "$(hive_trial_receipt)")/up.log"
   printf '  %s ... ' "$label"
-  if hive_trial_run "$@" >> "$log" 2>&1; then printf 'done (%ss)\n' "$((SECONDS-started))"; return; fi
+  # Magnus reads the list of Agent servers from Oathweave once a minute, so it may not know the one
+  # approved a moment ago. Only that answer is worth asking again; it changes nothing.
+  while true; do
+    if hive_trial_run "$@" >> "$log" 2>&1; then printf 'done (%ss)\n' "$((SECONDS-started))"; return; fi
+    tail -n 3 "$log" | grep -Fq 'Magnus has no current active Agent link' && ((SECONDS-started < 180)) || break
+    sleep "${HIVE_TRIAL_RETRY_SECONDS:-5}"
+  done
   printf 'failed\n'
   tail -n 12 "$log" >&2
   hive_die "That step failed; the full log is $log. Run the same command again to continue, or ./hive.sh trial remove to start over"
@@ -250,6 +256,7 @@ hive_trial_host_agent() {
     hive_trial_record '.nodeId=$node' --arg node "$node"
   fi
   if ! hive_trial_run "$HIVE_TRIAL_AGENTS" magnus-agent status 2>/dev/null | jq -e '.service=="active" and .nodeCredential.state=="bound"' >/dev/null 2>&1; then
+    rm -rf -- "$(dirname -- "$(hive_trial_receipt)")"/.node.??????
     work=$(mktemp -d "$(dirname -- "$(hive_trial_receipt)")/.node.XXXXXX")
     hive_trial_record '.hostAgent=true'
     hive_trial_step 'Issue the host agent its one-time token' "$HIVE_TRIAL_OPS" magnus-agent issue-node-token "$node" "$HIVE_TRIAL_AGENTS" --token-output "$work/token" --yes

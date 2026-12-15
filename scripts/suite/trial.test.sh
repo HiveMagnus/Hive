@@ -4,6 +4,7 @@
 set -Eeuo pipefail
 umask 077
 ROOT=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd)
+export HIVE_TRIAL_RETRY_SECONDS=0
 temporary=$(mktemp -d); trap 'rm -rf -- "$temporary"' EXIT
 fail() { printf 'trial.test: %s\n' "$*" >&2; [[ ! -f "$temporary/out" ]] || tail -30 "$temporary/out" >&2; exit 1; }
 export TRIAL_FIXTURE="$temporary/state" XDG_CONFIG_HOME="$temporary/settings" HOME="$temporary/home"
@@ -74,6 +75,9 @@ case "$id $1 ${2:-}" in
   'trial-agents join '*) echo pending > "$state/link";;
   'trial-agents link status') [[ -e "$state/link" ]] && jq -n --arg status "$(cat "$state/link")" '{$status,keyFingerprint:"0000:1111:2222:3333"}';;
   'trial-agents magnus-agent status') exit 1;;
+  'trial-ops magnus-agent issue-node-token')
+    # The first answer comes before Magnus has read the new Agent server from Oathweave.
+    if [[ ! -e "$state/link-seen" ]]; then touch "$state/link-seen"; echo 'Magnus has no current active Agent link. Verify approval' >&2; exit 1; fi;;
   *' uninstall '*) read -r typed; [[ "$typed" == "$id" ]] || exit 1; rm -rf -- "$directory" "$(dirname -- "$config")";;
 esac
 STUB
@@ -140,6 +144,7 @@ refused 'the step broke' up --yes --directory "$directory" --model-url http://19
 rm "$TRIAL_FIXTURE/fail"; : > "$TRIAL_FIXTURE/calls"
 trial up --yes > "$temporary/out" 2>&1 || fail 'the second run did not finish'
 grep -Fq 'hive trial-ops install' "$TRIAL_FIXTURE/calls" && fail 'the second run installed Ops again'
+[[ $(grep -c 'hive trial-ops magnus-agent issue-node-token' "$TRIAL_FIXTURE/calls") == 2 ]] || fail 'the host agent token was not asked for again'
 grep -Fq 'hive trial-agents join' "$TRIAL_FIXTURE/calls" && fail 'the second run joined again'
 grep -Fq 'They' "$temporary/out" || grep -Fq 'not isolated' "$temporary/out" || fail 'the summary does not say the servers are not isolated'
 grep -Fq 'https://lab.example.ts.net:8443' "$temporary/out" || fail 'the summary misses the Agent address'

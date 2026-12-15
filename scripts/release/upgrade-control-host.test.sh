@@ -20,8 +20,11 @@ for release in 3.22.2 3.23.0; do
   if [[ -n $(name "$ROOT/releases/$release.json" "$temporary/console.json") ]]; then found=yes; else found=no; fi
   [[ "$wanted" == "$found" ]] || fail "The controller and this helper disagree about release $release"
 done
+# A one-machine trial names no control host.
+jq '.trial=true' "$temporary/console.json" > "$temporary/trial.json"
+[[ -z $(name "$ROOT/releases/3.23.0.json" "$temporary/trial.json") ]] || fail 'A trial names no control host'
 # The placement conditions of scripts/suite/host-request.jq, which this helper repeats.
-grep -qF '$magnusControlHost==true and .components.magnus!=null and .console.host!=null and' "$ROOT/scripts/suite/host-request.jq" &&
+grep -qF 'if .trial!=true and $magnusControlHost==true and .components.magnus!=null and .console.host!=null and' "$ROOT/scripts/suite/host-request.jq" &&
   grep -qF '.components.magnus.host==.console.host and ($name|test("^[a-z0-9]([a-z0-9.-]{0,251}[a-z0-9])?$"))' "$ROOT/scripts/suite/host-request.jq" ||
   fail 'The controller decides the control host differently now; update upgrade-control-host.sh with it'
 # No Magnus, a Magnus on another host than the console, and a name that is not a host name: nothing.
