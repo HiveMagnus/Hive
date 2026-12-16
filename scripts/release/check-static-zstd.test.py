@@ -34,6 +34,13 @@ class StaticCheck(unittest.TestCase):
             with self.assertRaises(ValueError):
                 gate.pins(ops)
 
+    def test_controller_helpers_use_verified_runtime(self):
+        root = Path(__file__).resolve().parents[1] / "suite"
+        for file, key in (("host-runtime.sh", "recovery_image"), ("migrate-native-host.sh", "utility_image")):
+            assignments = [line for line in (root / file).read_text().splitlines() if line.startswith(key + "=")]
+            self.assertEqual(assignments, [f"{key}='{gate.NODE_RUNTIME}'"])
+        self.assertIn(f"'{gate.NODE_RUNTIME}', 'node'", (root / "backup-proof.mjs").read_text())
+
     def test_loopback_requires_private_candidate_version(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
