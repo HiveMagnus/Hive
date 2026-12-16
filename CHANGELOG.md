@@ -6,6 +6,17 @@ All notable changes to this project are documented in this file. The format is b
 
 ## [Unreleased]
 
+## [4.0.15] - 2026-12-16
+
+### Changed
+
+- Pin HiveXUI 0.29.0 with simplified navigation, clearer Agent enrollment and
+  mobile chat improvements. HiveMem 1.20.0 includes an optional synthetic
+  Engineering Memory preview. It remains off by default.
+- Update Ardent Project Studio to 0.15.1, ChatterMost and its migrator to
+  0.14.2, Cindertrace to 0.14.2, Emberfold to 0.11.1 and Embermend to 0.9.1.
+  See the [upgrade guide](UPGRADING.md#suite-4015-linked-recovery-and-installation-checks).
+
 ### Added
 
 - Status and Doctor compare each host's installed release with the saved configuration
@@ -23,6 +34,9 @@ All notable changes to this project are documented in this file. The format is b
   for CVE-2026-97044 and CVE-2026-97047.
 
 ### Fixed
+
+- Explain unreadable TLS private keys during installation and stop incomplete
+  Magnus host actions before dispatch.
 
 - [Repeat restores](deployment/BACKUPS.md#repeating-a-restore) report retained evidence
   before stopping services and refuse to overwrite prior originals.
