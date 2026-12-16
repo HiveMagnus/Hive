@@ -1441,9 +1441,11 @@ hive_discover_config() {
 # hive.sh status: one JSON report per host, read on the host after it proves it holds this
 # installation. REGISTRY_REPORT (hive_registry_report) is added to the registry host's report.
 hive_status_hosts() { # REGISTRY_REPORT
-  local host registry_report=$1 registry_host
+  local host registry_report=$1 registry_host installation_state
   registry_host=$(hive_registry_host)
   while IFS= read -r host; do
+    installation_state=$(hive_installation_state "$host")
+    if [[ ${HIVE_JSON:-false} != true ]]; then hive_print_installation_warnings "$host" "$installation_state"; fi
     { hive_host "$host" 'set -euo pipefail; read -r input; directory=$(jq -r .directory <<< "$input");
       test -f "$directory/installation.json";
       test "$(jq -r .installation "$directory/installation.json")" = "$(jq -r .installation <<< "$input")";
@@ -1469,6 +1471,7 @@ hive_status_hosts() { # REGISTRY_REPORT
       authLimits="{\"relaxed\":false,\"products\":[]}";
       if [[ -f "$directory/compose.json" ]]; then authLimits=$(jq -c "[.services|to_entries[]|select(.value.environment.RELAX_AUTH_LIMITS==\"true\")|.key]|sort|{relaxed:(length>0),products:.}" "$directory/compose.json"); fi;
       jq -n --arg host "$(jq -r .host <<< "$input")" --slurpfile containers <(printf "%s" "$containers") --slurpfile agents <(printf "%s" "$agents") --argjson authLimits "$authLimits" "{schema:1,host:\$host,authLimits:\$authLimits,containers:\$containers[0],nativeAgents:\$agents[0]}"'; } |
+      jq --argjson installationState "$installation_state" '.installationState=$installationState' |
       if [[ "$host" == "$registry_host" ]]; then jq --slurpfile registry <(printf '%s' "$registry_report") '.registry=$registry[0]'; else cat; fi
   done < <(jq -r '.hosts|keys[]' "$HIVE_CONFIG")
 }
@@ -1721,6 +1724,10 @@ hive_main() {
       return;;
     doctor)
       if [[ "$HIVE_JSON" == true ]]; then hive_doctor_json; return; fi
+      local diagnostic_host
+      while IFS= read -r diagnostic_host; do
+        hive_print_installation_warnings "$diagnostic_host" "$(hive_installation_state "$diagnostic_host")"
+      done < <(jq -r '.hosts|keys[]' "$HIVE_CONFIG")
       hive_profile_coverage_notice >&2
       hive_registry_preflight; hive_firewall_doctor; hive_registry_doctor; hive_agent_dependencies_doctor
       local link_checks

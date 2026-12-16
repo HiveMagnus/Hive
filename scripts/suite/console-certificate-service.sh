@@ -59,3 +59,13 @@ hive_certificate_pins() { # CHECKOUT
     sha256sum -- "$checkout/$file" || return 1
   done
 }
+
+# Explicit scheduling can create a missing service or reuse one bound to this config.
+# A refresh may ignore another installation, but scheduling must never overwrite it.
+hive_certificate_schedule_check() {
+  local service=$1 config=$2 hive=$3 owner=${4:-0} overrides
+  [[ -e "$service" || -L "$service" ]] || return 0
+  overrides=$(systemctl show hive-console-certificate.service --property=DropInPaths --value) || return 1
+  [[ -z "$overrides" ]] || return 1
+  hive_certificate_service_plan "$service" "$config" "$hive" "$owner" >/dev/null
+}

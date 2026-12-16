@@ -8,6 +8,10 @@ All notable changes to this project are documented in this file. The format is b
 
 ### Added
 
+- Status and Doctor compare each host's installed release with the saved configuration
+  and report which installation the certificate and Agent delivery timers serve.
+  Certificate scheduling preserves services belonging to another configuration.
+
 - `hive.sh trial up` sets up an Ops server, an Agent server and a first agent on one machine,
   reached through Tailscale. `trial status` checks it and `trial remove` deletes it. Both servers
   share the machine and are not isolated, so it is only for looking around. See
