@@ -68,10 +68,10 @@ new version.
 |---|---|---|
 | `hive-registry` | `services/hive-registry/Dockerfile`, built with Node 26.15.0 and run on the shared hardened Node 26.15.0 image | Only runtime dependencies and compiled registry artifacts; no npm, yarn or apt |
 | `hive-node-runtime` 26.15.0-1 | `deployment/runtime/node.Dockerfile` | Digest-pinned official Node security binary on the hardened glibc base, with native-addon libraries and package metadata; verified TLS/HTTP2 and embedded SQLite on both architectures |
-| `hive-ingress` 2.0.10 | `deployment/ingress.Dockerfile` | Caddy 2.11.9 compiled from its pinned Go modules and run on Wolfi as UID 1000, with the existing certificate, configuration and state paths |
+| `hive-ingress` 2.0.13 | `deployment/ingress.Dockerfile` | Caddy 2.11.9 compiled from its pinned Go modules and run on Wolfi as UID 1000, with the existing certificate, configuration and state paths |
 | `hive-postgres` 17.12-2, 18.7-2 | `deployment/datastores/postgres.Dockerfile` | gosu and apt removed. The suite runs PostgreSQL as its non-root service owner, so the entrypoint never reaches its root-only gosu step; initdb and data checksums are unchanged |
 | `hive-redis` 8.2.12-1 | `deployment/datastores/redis.Dockerfile` | Official Redis binaries and modules on Wolfi, with the existing AOF and RDB formats |
-| `hive-qdrant` 1.18.3-2 | `deployment/datastores/qdrant.Dockerfile` | pending Debian security updates applied, apt and the unused web dashboard (`/qdrant/static`) removed; the Qdrant binary and its storage format are upstream's |
+| `hive-qdrant` 1.18.3-5 | `deployment/datastores/qdrant.Dockerfile` | Standalone-only 1.18.3 source build with Zstandard 1.6.0 and embedded Cargo inventory. See [build and verification](datastores/qdrant/README.md). |
 
 To rebuild one locally, pass the base digest from `deployment/images.json`, for example
 `docker build -f deployment/datastores/postgres.Dockerfile --build-arg
@@ -83,14 +83,12 @@ Qdrant stays on 1.18.x so existing storage opens unchanged. A copy of 1.18.1-wri
 storage opened with `hive-qdrant` 1.18.3-2 returned the same collections, point counts and exact
 vector query results as upstream 1.18.1.
 
-`scripts/release/scan-suite-images.sh releases/X.Y.Z.json` is the release gate: every pinned
-image, on both architectures, has no CRITICAL or HIGH finding with a fix available. Accepted
-exceptions are kept per image in `deployment/trivy/`, each scoped to one advisory and package:
-
-- `hive-qdrant`: GHSA-36hh-v3qg-5jq4 (pyo3) and GHSA-4w2j-m93h-cj5j (quinn-proto) appear in
-  Qdrant's bundled SBOM `/qdrant/qdrant.spdx.json`, which lists the whole Cargo workspace. Neither
-  crate is linked into the binary: none of the 218 crate source paths embedded in the 1.18.3 binary
-  is pyo3 or quinn-proto. The SBOM is kept unmodified.
+Use `HIVE_IMAGE_SECURITY_MODE=all bash scripts/release/scan-suite-images.sh releases/X.Y.Z.json`
+to scan both platforms including unfixed findings. New builds use no exclusions.
+Two expiring false positives for pyo3 and quinn-proto apply only to the old 1.18.3-4
+index in `deployment/trivy/legacy`. Its upstream SPDX includes development and optional
+packages absent from the binary. The new build omits pyo3 and locks quinn-proto
+to 0.11.19, including in the conservative inventory.
 
 The ingress source no longer needs a go-jose v3 exception. Smallstep crypto 0.92.0 uses go-jose
 v4.1.9; its certificates consumer needs the compatibility changes merged in upstream

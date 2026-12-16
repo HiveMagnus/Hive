@@ -34,7 +34,7 @@
         "--version"
       ],
       "buildArgs": {
-        "POSTGRES_IMAGE": "postgres:17.12-trixie@sha256:dbb9623d5121b5d2c2c9e2fba56e40193cbb3510d4af7f035b1ab1823aff3205",
+        "POSTGRES_IMAGE": "mirror.gcr.io/library/postgres:17.12-trixie@sha256:dbb9623d5121b5d2c2c9e2fba56e40193cbb3510d4af7f035b1ab1823aff3205",
         "POSTGRES_MAJOR": "17",
         "POSTGRES_VERSION": "17.12",
         "POSTGRES_SHA256": "9cf136a703d8ee2f83465c43be4e9e8e7930c82b0bfba13be7e2537be769ac55"
@@ -51,7 +51,7 @@
         "--version"
       ],
       "buildArgs": {
-        "POSTGRES_IMAGE": "postgres:18.7-trixie@sha256:9f4fd4aa918f52ae3d6f3b687f1de90d8f867cd4d520021545a9a50c120eae3b",
+        "POSTGRES_IMAGE": "mirror.gcr.io/library/postgres:18.7-trixie@sha256:9f4fd4aa918f52ae3d6f3b687f1de90d8f867cd4d520021545a9a50c120eae3b",
         "POSTGRES_MAJOR": "18",
         "POSTGRES_VERSION": "18.7",
         "POSTGRES_SHA256": "441dfae4280cae3e0425e5f876f80559fb0731c140f1aae22b3e5a54d0411bfd"
@@ -73,7 +73,7 @@
     },
     {
       "image": "hive-qdrant",
-      "version": "1.18.3-4",
+      "version": "1.18.3-5",
       "context": "deployment/datastores",
       "file": "deployment/datastores/qdrant.Dockerfile",
       "check": [

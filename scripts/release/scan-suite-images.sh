@@ -2,8 +2,7 @@
 # Release gate: every image a suite manifest pins (components and initialization images),
 # on linux/amd64 and linux/arm64, must satisfy the selected HIGH/CRITICAL policy.
 # The all policy includes unfixed findings; fixable retains the historical default.
-# Accepted exceptions live in deployment/trivy/<image>.trivyignore.yaml, one file per image
-# repository, each entry scoped to one advisory and package with its justification.
+# Historical false positives are bound to one immutable Qdrant index digest.
 # The vulnerability database is downloaded at most once per UTC day into the cache directory
 # (TRIVY_CACHE_DIR, default ~/.cache/hive-trivy), then every scan of both architectures reuses it
 # with --skip-db-update. It is downloaded again when it was built more than 24 hours ago (Trivy
@@ -66,7 +65,10 @@ fi
 while IFS= read -r image; do
   name=${image%@*}; name=${name##*/}
   ignore=()
-  if [[ -f "$root/deployment/trivy/$name.trivyignore.yaml" ]]; then ignore=(--ignorefile "/ignore/$name.trivyignore.yaml"); fi
+  legacy="legacy/${image##*:}.trivyignore.yaml"
+  if [[ "$name" == hive-qdrant && -f "$root/deployment/trivy/$legacy" ]]; then
+    ignore=(--ignorefile "/ignore/$legacy")
+  fi
   for platform in linux/amd64 linux/arm64; do
     report="$reports/$name-${image##*:}-${platform#linux/}.json"; report=${report//sha256:/}
     docker run --rm "${auth[@]}" -v "$cache:/root/.cache/trivy" -v "$root/deployment/trivy:/ignore:ro" "$trivy" image --quiet --skip-db-update \

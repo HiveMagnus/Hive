@@ -145,8 +145,8 @@ release's bytes only from the controller source of that release's tag.
    Then run the image gate, `HIVE_IMAGE_SECURITY_MODE=all scripts/release/scan-suite-images.sh releases/X.Y.Z.json`. It requires
    that no pinned image, on either architecture, has a CRITICAL or HIGH finding, including
    unfixed findings, when `HIVE_IMAGE_SECURITY_MODE=all` is set. New tagged releases enforce
-   this full policy automatically. Exceptions go in `deployment/trivy/IMAGE.trivyignore.yaml`, one advisory per entry
-   with its justification and an `expired_at` date, after which the finding is reported again and
+   this full policy automatically. Only verified historical false positives may use digest-specific entries in `deployment/trivy/legacy`
+   with evidence for each package and advisory and an `expired_at` date, after which the finding is reported again and
    must be re-reviewed. Keep the unfiltered reports and document every accepted scoped exception.
    After publication, the *Published image re-scan* workflow (`image-rescan.yml`) re-scans the
    newest published release daily with that day's Trivy database and opens or updates an issue when
@@ -395,7 +395,10 @@ the image scanners cannot see (a library linked statically into a binary), is re
 that resolves it. `scripts/release/check-residual-risks.sh` (run by `npm test`) fails as soon as
 that pin changes in `deployment/images.json`, so the next upstream release is checked on purpose:
 remove the entry when the new pin resolves the risk, or confirm it and update `reviewedPin` and
-`reviewed`. Today it tracks Qdrant 1.18.3's bundled Zstandard 1.5.x (CVE-2026-124851).
+`reviewed`. The [standalone 1.18.3-5 rebuild](../deployment/datastores/qdrant/README.md)
+replaces Zstandard 1.5.7 for CVE-2026-124851. Older published images remain affected.
+The daily image workflow also fails on a new stable upstream release or changed advisory.
+Review upstream locks, executable evidence and storage compatibility before updating its baseline.
 
 ## Datastore profile history
 
