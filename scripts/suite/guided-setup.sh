@@ -207,6 +207,11 @@ hive_setup_finish() {
   [[ ${HIVE_GUIDED_SETUP:-false} == true && ${HIVE_SETUP_LOCAL:-no} == yes ]] || return 0
   local enrollment_status
   local -a release_arguments=(--release "$HIVE_VERSION" --manifest "$HIVE_MANIFEST" --signature "$HIVE_SIGNATURE" --trust-key "$HIVE_TRUST_KEY")
+  if [[ ${HIVE_SETUP_TAILSCALE:-false} == true ]] && declare -F hive_installation_state >/dev/null; then
+    local console_host
+    console_host=$(jq -r .console.host "$HIVE_CONFIG")
+    hive_print_installation_warnings "$console_host" "$(hive_installation_state "$console_host")"
+  fi
   if [[ ${HIVE_SETUP_TAILSCALE:-false} == true ]] && hive_setup_ask 'Keep the HTTPS certificate current with a weekly renewal timer?'; then
     hive_setup_sudo bash "$HIVE_ROOT/scripts/console-certificate.sh" schedule --config "$HIVE_CONFIG"
     hive_setup_record_done certificate-renewal

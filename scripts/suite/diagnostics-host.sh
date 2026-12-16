@@ -11,6 +11,72 @@ directory=$(jq -r .directory <<< "$input")
 request=$(jq -c '.diagnostics // {}' <<< "$input")
 compose="$directory/compose.json"
 case "$(jq -r '.action // empty' <<< "$request")" in
+  installation-state)
+    # Only compare a receipt bound to this installation and host. A config release
+    # is an operator hint, and may differ from the release selected on the CLI.
+    id=$(jq -r .installation <<< "$input")
+    host=$(jq -r .host <<< "$input")
+    receipt="$directory/receipt.json"
+    installed=''
+    if [[ -f "$receipt" && ! -L "$receipt" && -r "$receipt" ]]; then
+      installed=$(jq -ser --arg id "$id" --arg host "$host" '
+        select(length==1) | .[0] | select(.installation==$id and .host==$host) |
+        .version | strings | select(length<=64 and test("^[0-9]+[.][0-9]+[.][0-9]+(-[A-Za-z0-9.-]+)?\\z"))
+      ' "$receipt" 2>/dev/null) || installed=''
+    fi
+    # Only inspect unit names and the effective systemd bindings. Never run
+    # ExecStart, open a path from a unit, or send command lines back.
+    inspect_timers() {
+      local inventory unit enabled ignored service active binding owner command key expected path target
+      # A pattern with no matches exits 1 even on a working systemd host.
+      # Filter the inventory here so an empty list differs from a failed query.
+      inventory=$(systemctl list-unit-files --no-pager --no-legend --type=timer 2>/dev/null) || return 1
+      expected=$(jq -r '.config // empty' <<< "$request")
+      while read -r unit enabled ignored; do
+        [[ "$unit" == hive-console-certificate.timer || "$unit" =~ ^hive-agent-registry-([a-f0-9]{16})\.timer$ ]] || continue
+        case "$enabled" in enabled|enabled-runtime|disabled|masked|static) ;; *) enabled=unknown;; esac
+        active=$(systemctl show "$unit" --property=ActiveState --value 2>/dev/null) || active=unknown
+        case "$active" in active|inactive|failed|activating|deactivating) ;; *) active=unknown;; esac
+        binding=unknown owner=''
+        service=${unit%.timer}.service
+        target=$(systemctl show "$unit" --property=Unit --value 2>/dev/null) || target=''
+        command=''
+        if [[ "$target" == "$service" ]]; then
+          command=$(systemctl show "$service" --property=ExecStart --value 2>/dev/null) || command=''
+        fi
+        if [[ "$unit" == hive-console-certificate.timer ]]; then
+          if [[ "$command" =~ argv\[\]=/[A-Za-z0-9_./+-]+/scripts/console-certificate[.]sh\ renew\ --config\ (/[A-Za-z0-9_./+-]+)\ --hive\  ]]; then
+            path=${BASH_REMATCH[1]}
+            if [[ "$path" == "$expected" ]]; then
+              binding=current owner=$id
+            elif [[ "$path" =~ /[.]config/hive/([a-z][a-z0-9-]{0,47})/installation[.]json$ ]]; then
+              owner=${BASH_REMATCH[1]}
+              [[ "$owner" == "$id" ]] || binding=other
+            fi
+          fi
+        else
+          key=${unit#hive-agent-registry-}; key=${key%.timer}
+          if [[ "$command" =~ argv\[\]=/bin/bash\ /etc/hive/agent-registry/$key[.]sh\ (/[A-Za-z0-9_./-]+)/config/agent-link\  ]]; then
+            path=${BASH_REMATCH[1]}
+            if [[ "$path" == "$directory" && "$key" == "$(printf %s "$id-$host" | sha256sum | cut -c1-16)" ]]; then
+              binding=current owner=$id
+            elif [[ "$path" != "$directory" ]]; then
+              binding=other
+              # Custom directory names may differ from the installation ID.
+              if [[ "${path##*/}" =~ ^[a-z][a-z0-9-]{0,47}$ && "$key" == "$(printf %s "${path##*/}-$host" | sha256sum | cut -c1-16)" ]]; then
+                owner=${path##*/}
+              fi
+            fi
+          fi
+        fi
+        jq -nc --arg unit "$unit" --arg enabled "$enabled" --arg active "$active" --arg binding "$binding" --arg owner "$owner" \
+          '{$unit,$enabled,$active,$binding,owner:($owner|select(length>0) // null)}'
+      done <<< "$inventory"
+    }
+    if timers=$(inspect_timers | jq -cs .); then :; else timers=null; fi
+    jq -nc --arg installed "$installed" --argjson timers "$timers" \
+      '{installed:($installed|select(length>0) // null),timers:$timers}'
+    ;;
   profile-coverage)
     archive=$(jq -r '.archive // ""' <<< "$request")
     [[ -z "$archive" || "$archive" =~ ^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$ ]] || refuse 'Invalid backup name'

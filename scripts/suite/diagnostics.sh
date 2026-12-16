@@ -2,6 +2,33 @@
 # Operator diagnostics: status --json, doctor --json, logs and support-bundle. Like status and
 # doctor, none changes a container, configuration or installation file.
 
+# Keep release selection separate from the saved setting. A remote controller's
+# path cannot establish which certificate configuration a host is using.
+hive_installation_state() {
+  local host=$1 request observation
+  request=$(jq -nc --arg host "$host" --arg path "${HIVE_OPERATOR_CONFIG:-}" --slurpfile config "$HIVE_CONFIG" \
+    '{action:"installation-state",config:(if $config[0].hosts[$host].target=="local" then $path else null end)}')
+  observation=$(hive_diagnostics_host "$host" "$request" 2>/dev/null) || observation=''
+  jq -nc --slurpfile config "$HIVE_CONFIG" --argjson state "${observation:-null}" '
+    (($config[0].release | strings |
+      select(length<=64 and test("^[0-9]+[.][0-9]+[.][0-9]+(-[A-Za-z0-9.-]+)?\\z"))) // null) as $configured |
+    {configured:$configured,installed:$state.installed,
+     drift:(if $configured and $state.installed then $configured!=$state.installed else null end),
+     timers:$state.timers}'
+}
+
+hive_installation_warnings() {
+  jq -c --arg host "$1" '[
+    (select(.drift==true) | "Configured release \(.configured) differs from installed receipt \(.installed). Check the active installation and saved configuration before upgrading."),
+    (.timers[]? | select(.binding!="current" and (.active=="active" or (.enabled|startswith("enabled")))) |
+      "\(.unit) is bound to \(.owner // "an unverified installation"). Review the timer before reusing this host.")
+  ]|map({host:$host,warning:.})' <<< "$2"
+}
+
+hive_print_installation_warnings() {
+  hive_installation_warnings "$1" "$2" | jq -r '.[]|"WARNING: \(.host): \(.warning)"' >&2
+}
+
 # status --json: every host's report and the pending setup items, as one document.
 hive_status_json() {
   local registry_report hosts
@@ -17,7 +44,7 @@ hive_diagnostics_last_line() { grep -v '^[[:space:]]*$' "$1" 2>/dev/null | tail 
 # doctor --json: the checks of doctor, as one document. Unlike doctor, a failed check does not
 # stop the others; "ok" is false and the exit status 1 when any check failed.
 hive_doctor_json() {
-  local host effective error result detail hosts='[]' registry='null' dependencies='null' report state ok=true warnings='[]' firewall='null'
+  local installation_state host effective error result detail hosts='[]' registry='null' dependencies='null' report state ok=true warnings='[]' firewall='null'
   error=$(mktemp)
   # The configuration as written, as doctor's preflight uses it, for an installation whose
   # registry placement this run only derived.
@@ -27,8 +54,10 @@ hive_doctor_json() {
     : > "$error"
     if (hive_host "$host" "$(cat "$HIVE_ROOT/scripts/suite/env-file-host.sh" "$HIVE_ROOT/scripts/suite/public-runtime.sh" "$HIVE_ROOT/scripts/suite/preflight-host.sh")") > /dev/null 2> "$error"; then result=passed; else result=failed; ok=false; fi
     detail=$(hive_diagnostics_last_line "$error")
-    hosts=$(jq -c --arg host "$host" --arg result "$result" --arg detail "$detail" \
-      '.+[{host:$host,preflight:$result}+(if $result=="failed" then {error:$detail} else {} end)]' <<< "$hosts")
+    installation_state=$(hive_installation_state "$host")
+    hosts=$(jq -c --argjson installationState "$installation_state" --arg host "$host" --arg result "$result" --arg detail "$detail" \
+      '.+[{host:$host,preflight:$result,$installationState}+(if $result=="failed" then {error:$detail} else {} end)]' <<< "$hosts")
+    warnings=$(jq -c --argjson notices "$(hive_installation_warnings "$host" "$installation_state")" '.+$notices' <<< "$warnings")
     # Warnings a passing preflight printed, such as an external Magnus that did not answer.
     warnings=$(jq -c --arg host "$host" --rawfile text "$error" '.+[$text|split("\n")[]|select(startswith("WARNING"))|{host:$host,warning:.}]' <<< "$warnings")
   done < <(jq -r '.hosts|keys[]' "$HIVE_CONFIG")
