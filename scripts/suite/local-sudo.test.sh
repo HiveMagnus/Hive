@@ -103,7 +103,7 @@ set -Eeuo pipefail
 IFS= read -r packet
 action=$(jq -r .action <<< "$packet")
 case "$action" in
-  snapshot|native-backup-begin|backup|rehearse|restore-check|restore-preview-check|restore-preview|restore|resume-current|complete|abort|native-backup-recover|restore-recovery-*)
+  snapshot|native-backup-begin|backup|rehearse|restore-destinations|restore-check|restore-preview-check|restore-preview|restore|resume-current|complete|abort|native-backup-recover|restore-recovery-*)
     native_backup_guard;;
 esac
 printf '%s:%s\n' "$action" "$(id -u)" >> "$HIVE_SUDO_FIXTURE/lifecycle-actions"
@@ -142,6 +142,9 @@ for scenario in backup stopped-backup password-backup rehearse restore restore-p
     grep -qx -- '-n bash -c set -euo pipefail' "$temporary/arguments" || fail "Local $scenario did not use the cached stdin transport"
   fi
   grep -Eq '^(snapshot|backup|rehearse|restore|restore-preview):0$' "$temporary/lifecycle-actions" || fail "Local $scenario did not reach its native boundary as root"
+  if [[ "$scenario" == restore ]]; then
+    grep -qx 'restore-destinations:0' "$temporary/lifecycle-actions" || fail 'Restore destinations missed the restore check privilege scope'
+  fi
   [[ "$HIVE_HOST_LOCAL_SUDO" == false ]] || fail 'Lifecycle sudo leaked into other commands'
 done
 HIVE_BACKUP_STOPPED=false HIVE_PREPARE_RECONCILIATION=false

@@ -97,6 +97,13 @@ printf 'Agent upgrades verify the approved link before staging, then back up, re
   if (hive_lifecycle restore) > "$fixture/result" 2>&1; then exit 1; fi
   [[ ! -s "$fixture/steps" ]]
   fixture_status=$active
+  (
+    hive_all() { [[ "$1" != restore-destinations ]]; }
+    hive_transfer() { touch "$fixture/transferred"; }
+    if (hive_lifecycle restore) > "$fixture/result" 2>&1; then exit 1; fi
+    grep -q 'No approval was transferred' "$fixture/result"
+    [[ ! -e "$fixture/transferred" ]]
+  )
   for sync_status in '{"status":"queued","remaining":1}' '{"status":"synchronized","remaining":1}' ''; do
     if (hive_lifecycle restore) > "$fixture/result" 2>&1; then exit 1; fi
     grep -q 'Registry sync is unconfirmed' "$fixture/result"
@@ -104,5 +111,5 @@ printf 'Agent upgrades verify the approved link before staging, then back up, re
   : > "$fixture/steps"
   sync_status='{"status":"synchronized","remaining":0}'
   hive_lifecycle restore
-  printf '%s\n' restore-check prepare native-backup-begin quiesce restore resume-current sync | diff - "$fixture/steps"
+  printf '%s\n' restore-destinations restore-check prepare native-backup-begin quiesce restore resume-current sync | diff - "$fixture/steps"
 )

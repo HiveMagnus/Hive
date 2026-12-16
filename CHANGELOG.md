@@ -19,6 +19,9 @@ All notable changes to this project are documented in this file. The format is b
 
 ### Fixed
 
+- [Repeat restores](deployment/BACKUPS.md#repeating-a-restore) report retained evidence
+  before stopping services and refuse to overwrite prior originals.
+
 - Keep the Agent link operator identity when a remote upgrade uses sudo
   for coordinated native backups.
 - [Linked Agent restore](deployment/BACKUPS.md#linked-agent-restore) checks the outbox before

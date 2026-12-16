@@ -158,6 +158,26 @@ check fails, services are already restored. Check connectivity, retry `hive.sh l
 verify the inventory on Ops before declaring recovery complete. Earlier controllers without
 `linkedAgent` still require exact configuration equality and manual link reconciliation.
 
+### Repeating a restore
+
+Two restores using the same configuration and release can have the same plan digest, even
+with different backup IDs. Hive checks for retained evidence on every host before stopping
+writers or replacing the prior reconciliation file. A collision stops the new attempt.
+
+1. Inspect the transaction, the installed receipt, earlier restore logs and any native recovery
+   journal. A later successful operation alone does not prove the earlier restore completed.
+   If a restore is held, interrupted or uncertain, leave its evidence in place and use the
+   [recovery procedure](README.md#when-a-command-stops-transactions-and-recovery).
+2. Only after confirming that the earlier restore finished, preserve its evidence in a new
+   owner-only directory outside the installation on each affected host. Keep ownership, modes
+   and original names. Preserve copies of the transaction, receipts and reconciliation. Move
+   only the verified earlier `restore.PLAN`, `pre-restore-data.PLAN`, `pre-restore-agents.PLAN`
+   and `pre-restore-PLAN.{compose,receipt,data-formats}.json` entries that exist. For a configured
+   adapter, check its sibling `PROFILE.restore-PLAN` and `PROFILE.pre-restore-PLAN` too.
+   Substitute the exact plan digest and profile path. Never use wildcards or follow links.
+3. Keep the verified backup, rehearsal and native session journals in place. Review the new
+   attempt with `--prepare-reconciliation` and issue a fresh approval.
+
 ### Preparing a restore approval
 
 Restore first needs a successful rehearsal of the exact archive. To obtain current digests

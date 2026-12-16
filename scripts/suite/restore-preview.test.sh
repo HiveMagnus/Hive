@@ -49,8 +49,8 @@ script+=$'\n'
 for file in ownership-host.sh integrity-host.sh adapters-host.sh restore-recovery-host.sh host-runtime.sh; do script+=$(cat "$ROOT/scripts/suite/$file")$'\n'; done
 run() {
   : > "$STUB_CALLS"
-  jq -nc --arg directory "$directory" --arg plan "$plan" --arg action "$1" --arg kind "${kind:-ops}" \
-    '{directory:$directory,installation:"example",host:"control",plan:$plan,kind:$kind,digest:$plan,action:$action,operation:"restore",version:"0.1.0",archive:"example",agents:[],inference:[]}' |
+  jq -nc --arg directory "$directory" --arg plan "$plan" --arg action "$1" --arg kind "${kind:-ops}" --arg profile "${profile:-}" \
+    '{directory:$directory,installation:"example",host:"control",plan:$plan,kind:$kind,digest:$plan,action:$action,operation:"restore",version:"0.1.0",archive:"example",agents:(if $profile=="" then [] else [{profileDirectory:$profile}] end),inference:[]}' |
     bash <(printf '%s\n' "$script") > "$temporary/result" 2> "$temporary/error"
 }
 archive
@@ -169,6 +169,10 @@ refuse_link 'review the held Agent link' restore-check
 run restore-preview
 jq '.hosts.control.subsequentWritesReconciled=true' "$temporary/result" > "$review"
 run restore-check || { cat "$temporary/error" >&2; fail 'Valid Agent approval was refused'; }
+touch "$directory/pre-restore-$plan.receipt.json"
+refuse_link 'Retained restore evidence' restore
+[[ $(cat "$directory/data/state") == 'intervening test data' && ! -e "$directory/restore.$plan" ]] || fail 'Late collision reached promotion'
+rm "$directory/pre-restore-$plan.receipt.json"
 touch "$link/outbox/desired.json"
 refuse_link 'Pending Agent outbox' restore
 rm "$link/outbox/desired.json"
@@ -176,3 +180,33 @@ run restore || { cat "$temporary/error" >&2; fail 'Linked Agent restore failed';
 [[ $(cat "$counter") == '{"epoch":2,"revision":7}' && -f "$marker" && $(cat "$directory/data/state") == 'original suite state' ]] ||
   fail 'Linked recovery lost the high-water mark or failed to restore data'
 echo 'Passed: linked recovery preserves the held outbox counter and migration receipt and rejects configuration drift.'
+
+# A completed restore can have the same plan as the next restore. Never
+# confuse retained originals with permission to overwrite or discard them.
+run resume-current || { cat "$temporary/error" >&2; fail 'Could not complete the first restore'; }
+transaction=$(sha256sum "$directory/transaction.json")
+jq -e '.phase=="complete"' "$directory/transaction.json" >/dev/null
+refuse_link 'Retained restore evidence' restore-preview-check
+refuse_link 'Retained restore evidence' restore-destinations
+refuse_link 'Retained restore evidence' restore-check
+[[ ! -s "$STUB_CALLS" && $(sha256sum "$directory/transaction.json") == "$transaction" ]] ||
+  fail 'A repeated restore reached services or touched its transaction'
+[[ $(cat "$directory/pre-restore-data.$plan/state") == 'intervening test data' ]] || fail 'A retained original changed'
+mkdir -m 700 "$temporary/retained"
+mv "$directory/restore.$plan" "$directory"/pre-restore-* "$temporary/retained/"
+for artifact in "pre-restore-data.$plan" "pre-restore-agents.$plan" "pre-restore-$plan.compose.json" \
+                "pre-restore-$plan.receipt.json" "pre-restore-$plan.data-formats.json"; do
+  printf 'retained fixture' > "$directory/$artifact"
+  refuse_link 'Retained restore evidence' restore-preview-check
+  [[ $(cat "$directory/$artifact") == 'retained fixture' ]] || fail 'Preflight overwrote retained evidence'
+  rm "$directory/$artifact"
+done
+for suffix in restore pre-restore; do
+  mkdir "$temporary/profile.$suffix-$plan"
+  profile="$temporary/profile" refuse_link 'Retained restore evidence' restore-destinations
+done
+ln -s "$temporary/nonexistent" "$directory/restore.$plan"
+refuse_link 'Retained restore evidence' restore-preview-check
+unlink "$directory/restore.$plan"
+run restore-preview-check || { cat "$temporary/error" >&2; fail 'Moving prior evidence did not unblock review'; }
+echo 'Passed: a repeated restore refuses retained evidence before stopping writers.'
