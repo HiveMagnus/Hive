@@ -11,6 +11,7 @@ old=/opt/hive-releases/2.4.1 new=/opt/hive-releases/2.4.2
 plan() { hive_certificate_service_plan "$unit" "$config" "$new" "$owner"; }
 refused() { local status=0; plan > "$work/planned" || status=$?; [[ "$status" == "$1" ]] || fail "expected status $1, got $status"; }
 refused 10
+hive_certificate_schedule_check "$unit" "$config" "$new" "$owner" || fail 'creation was refused'
 for flags in ' --owner deploy' ' --no-tailscale'; do
   # A unit an earlier release installed ran its checkout unchecked; a rebind adds the check.
   hive_certificate_service_text "$old" "$config" "$flags" legacy > "$unit"
@@ -21,6 +22,12 @@ for flags in ' --owner deploy' ' --no-tailscale'; do
   hive_certificate_service_text "$old" "$config" "$flags" > "$unit"
   [[ $(grep -n '^ExecStartPre=/usr/bin/sha256sum --check --quiet --strict /etc/systemd/system/hive-console-certificate.sha256$' "$unit" | cut -d: -f1) -lt $(grep -n '^ExecStart=' "$unit" | cut -d: -f1) ]] || fail 'the service does not check its controller before it runs'
   before=$(sha256sum "$unit")
+  (
+    systemctl() { printf '%s' "${overrides_fixture:-}"; }
+    hive_certificate_schedule_check "$unit" "$config" "$new" "$owner" || fail 'same owner was refused'
+    if hive_certificate_schedule_check "$unit" /opt/other/installation.json "$new" "$owner"; then fail 'schedule could replace another installation'; fi
+    if overrides_fixture=custom hive_certificate_schedule_check "$unit" "$config" "$new" "$owner"; then fail 'schedule could replace a customized unit'; fi
+  )
   plan > "$work/planned" || fail 'legacy managed unit refused'
   cmp -s "$work/planned" <(hive_certificate_service_text "$new" "$config" "$flags") || fail 'renewal options were not retained'
   [[ $(sha256sum "$unit") == "$before" ]] || fail 'planning changed the service'

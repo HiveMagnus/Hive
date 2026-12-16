@@ -232,6 +232,10 @@ case "$command" in
     [[ "$use_tailscale" != true || "$owner" =~ ^[a-z_][a-z0-9_-]*[$]?$ ]] || die "the renewal service cannot be scheduled for the account $owner: pass --owner USER"
     command -v systemctl >/dev/null && [[ -d /run/systemd/system ]] || die 'systemd is not running; schedule renew with your own scheduler instead'
     [[ "$use_tailscale" == true ]] && flags=" --owner $owner" || flags=' --no-tailscale'
+    # The host has a single certificate service. Keep its controller pins
+    # untouched when another installation already owns the schedule.
+    hive_certificate_schedule_check /etc/systemd/system/hive-console-certificate.service "$config" "$hive" ||
+      die 'Certificate renewal belongs to another configuration or has been customized. Inspect hive.sh status and hive-console-certificate.service before rescheduling. Nothing was replaced.'
     record_pins
     hive_certificate_service_text "$hive" "$config" "$flags" > /etc/systemd/system/hive-console-certificate.service
     printf '[Unit]\nDescription=Renew the Hive console certificate weekly\n\n[Timer]\nOnCalendar=weekly\nRandomizedDelaySec=6h\nPersistent=true\n\n[Install]\nWantedBy=timers.target\n' \

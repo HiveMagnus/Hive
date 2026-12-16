@@ -66,7 +66,16 @@ jq -e '.schema==1 and .ok==false and .hosts[0].host=="control" and .hosts[0].pre
   hive_registry_report() { printf '{"state":"in-sync","products":7,"drift":[],"setup":{"items":[],"pending":["synthetic-step"]}}\n'; }
   hive_magnus_ardent_dependencies() { printf '{"supported":true,"dependencies":[{"name":"hivemem","status":"ready","source":"suite"}]}\n'; }
   hive_doctor_json > "$temporary/doctor-ok.json"
-  jq -e '.ok==true and .hosts==[{host:"control",preflight:"passed"}] and .registry.state=="in-sync" and .registry.setup.pending==["synthetic-step"] and .agentDependencies.checked==true and .agentDependencies.dependencies[0].name=="hivemem" and .warnings==[{host:"control",warning:"WARNING: synthetic preflight note"}]' "$temporary/doctor-ok.json" >/dev/null || { cat "$temporary/doctor-ok.json" >&2; exit 1; }
+  jq -e '.ok==true and (.hosts|map(del(.installationState)))==[{host:"control",preflight:"passed"}] and .hosts[0].installationState.drift==null and .registry.state=="in-sync" and .registry.setup.pending==["synthetic-step"] and .agentDependencies.checked==true and .agentDependencies.dependencies[0].name=="hivemem" and .warnings==[{host:"control",warning:"WARNING: synthetic preflight note"}]' "$temporary/doctor-ok.json" >/dev/null || { cat "$temporary/doctor-ok.json" >&2; exit 1; }
+  (
+    hive_diagnostics_host() {
+      printf '%s\n' '{"installed":"0.2.0","timers":[{"unit":"hive-console-certificate.timer","owner":"previous","binding":"other","active":"active","enabled":"enabled"}]}'
+    }
+    hive_doctor_json > "$temporary/version-drift.json"
+    jq -e '.ok and .hosts[0].installationState.drift and
+      any(.warnings[]; .warning|contains("installed receipt 0.2.0")) and
+      any(.warnings[]; .warning|contains("bound to previous"))' "$temporary/version-drift.json" >/dev/null
+  ) || fail 'doctor did not report version and timer differences as warnings'
   # Drift fails doctor --json; a Magnus that does not answer is only a warning.
   hive_registry_report() { printf '{"state":"drift","products":7,"drift":[{"code":"not-running","detail":"x"}]}\n'; }
   if hive_doctor_json > "$temporary/doctor-drift.json"; then exit 2; fi

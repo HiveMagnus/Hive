@@ -451,6 +451,17 @@ file.
 - `./hive.sh status --json` prints one JSON document for monitoring: `hosts` (the per-host
   reports that plain `status` prints one by one) and `setup.pending`, the setup checklist items
   still open, which plain `status` lists on standard error.
+- Both commands report `hosts[].installationState`. Compare `configured` (the saved release)
+  with `installed` (the host receipt). `drift` is a warning because upgrades can leave the
+  saved release unchanged. A CLI override does not change this comparison. A missing,
+  unreadable or foreign receipt gives a null installed version and drift.
+- `installationState.timers` lists systemd certificate renewal and Agent inventory timers,
+  including disabled ones. Check the unit, active state, enablement, binding and owner before
+  reusing a host. Ownership is inferred from the service binding. Custom paths or a remote
+  controller can leave the owner unknown. A null list means systemd inventory was unavailable.
+  Review active or enabled timers for other installations with `systemctl status UNIT` before
+  changing them. Certificate scheduling refuses to replace a service for another configuration.
+  These checks do not change any service or read a configuration named by a unit.
 - `./hive.sh doctor --json` runs the checks of `doctor` and prints them as one document: each
   host's preflight (`passed` or `failed` with its `error`), the Hive Registry state and drift,
   the agent dependencies Magnus reports and any warnings. Unlike `doctor`, a failed check does
