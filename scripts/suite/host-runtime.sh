@@ -225,6 +225,30 @@ check_reconciliation() {
     '.hosts[$host] | .installationUUID==$uuid and .archiveSHA256==$sha and .subsequentWritesReconciled==true and (.currentDataSHA256|test("^[a-f0-9]{64}$"))' \
     "$directory/reconciliation.$plan.json" >/dev/null || die 'Restore requires installation-bound write reconciliation'
 }
+# The same controller-owned transaction that held the writers must have
+# produced the linked review. Recheck the approved view before promotion.
+linked_restore_preflight() {
+  linked_review=null
+  if jq -e '.kind=="agents"' <<< "$input" >/dev/null; then
+    linked_restore_lock
+    linked_review=$(linked_restore_review)
+    case "$action" in
+      restore-preview-check)
+        jq -r '"Agent restore: outbox empty, epoch \(.epoch), archive revision \(.archivedRevision), retaining revision \(.retainedRevision), retaining later migration receipt: \(.retainedMigrationReceipt)"' <<< "$linked_review" >&2;;
+      restore-preview)
+        jq --argjson review "$linked_review" --arg archive "$archive" '.linkedReview={archive:$archive,view:$review}' "$transaction" | atomic_json "$transaction";;
+      restore-check|restore)
+        if [[ "$action" == restore-check ]]; then
+          assert_transaction
+          jq -e --argjson review "$linked_review" --arg archive "$archive" '
+            .phase=="quiesced" and .linkedReview=={archive:$archive,view:$review}' "$transaction" >/dev/null ||
+            die 'Run restore --prepare-reconciliation again and review the held Agent link'
+        fi
+        jq -e --argjson review "$linked_review" --arg host "$host" '.hosts[$host].linkedAgent==$review' \
+          "$directory/reconciliation.$plan.json" >/dev/null || die 'Held Agent link approval is missing or stale';;
+    esac
+  fi
+}
 # A native bundle is verified offline by its owning product before a rehearsal can
 # start any restored service. Old archives have no native bundle and keep working.
 verify_native_archive() (
@@ -792,6 +816,7 @@ case "$action" in
     ;;
   restore-check|restore-preview-check)
     verify_archive
+    linked_restore_preflight
     [[ "$action" != restore-check ]] || check_reconciliation
     native_result=$(verify_native_archive)
     if [[ -z "$native_result" ]] && declare -F native_backup_discover >/dev/null; then
@@ -807,6 +832,7 @@ case "$action" in
     assert_transaction
     assert_stopped
     verify_archive
+    linked_restore_preflight
     native_result=$(verify_native_archive)
     native_reconciliation=null
     if [[ -n "$native_result" ]]; then
@@ -817,9 +843,10 @@ case "$action" in
       jq -nc --arg id "$id" --arg sha "$(adapter_profile_digest "$(jq -er .profileDirectory <<< "$item")")" '{($id):$sha}'
     done < <(jq -c '.agents[]' <<< "$input") | jq -s 'add // {}')
     jq -n --arg host "$host" --arg uuid "$identity" --arg sha "$(digest "$backup/state.tar.gz")" \
-      --arg data "$(tree_digest "$directory/data")" --argjson profiles "$profile_digests" --argjson native "$native_reconciliation" \
+      --arg data "$(tree_digest "$directory/data")" --argjson profiles "$profile_digests" --argjson native "$native_reconciliation" --argjson link "$linked_review" \
       '{hosts:{($host):({installationUUID:$uuid,archiveSHA256:$sha,currentDataSHA256:$data,subsequentWritesReconciled:false,currentProfileSHA256:$profiles} +
-        (if $native==null then {} else {nativeProfiles:$native} end))}}'
+        (if $native==null then {} else {nativeProfiles:$native} end) +
+        (if $link==null then {} else {linkedAgent:$link} end))}}'
     ;;
   restore)
     assert_transaction
@@ -829,7 +856,11 @@ case "$action" in
     [[ $(tree_digest "$directory/data") == "$(jq -er --arg host "$host" '.hosts[$host].currentDataSHA256' "$directory/reconciliation.$plan.json")" ]] || die 'Data changed after write reconciliation'
     # An archive of a release whose Embermend does not know jobs:recover: its operator grant again.
     if declare -F hive_embermend_grant_restore >/dev/null; then hive_embermend_grant_restore "$(jq -r '.release.version // empty' "$backup/receipt.json")"; fi
-    [[ $(tree_digest "$directory/config") == "$(jq -er .configSHA256 "$backup/receipt.json")" ]] || die 'Secrets/configuration changed since backup; reconcile them before restoring'
+    if [[ "$RESTORE_RECOVERY_MODE" != apply ]] && jq -e '.kind=="agents"' <<< "$input" >/dev/null; then
+      linked_restore_preflight
+    else
+      [[ $(tree_digest "$directory/config") == "$(jq -er .configSHA256 "$backup/receipt.json")" ]] || die 'Secrets/configuration changed since backup; reconcile them before restoring'
+    fi
     restored="$directory/restore.$plan"
     [[ ! -e "$restored" ]] || die 'An interrupted restore needs manual reconciliation'
     install -d -m 700 "$restored"

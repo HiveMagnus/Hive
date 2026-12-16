@@ -30,7 +30,7 @@ hive_agent_link() {
   case "$1" in
     read) [[ "$fixture_status" != unavailable ]] || return 1; printf '%s\n' "$fixture_status";;
     describe) printf '%s\n' "$fixture_description";;
-    sync) printf '%s\n' sync >> "$fixture/steps";;
+    sync) printf '%s\n' sync >> "$fixture/steps"; printf '%s' "${sync_status:-}";;
     *) return 2;;
   esac
 }
@@ -84,4 +84,25 @@ printf 'Agent upgrades verify the approved link before staging, then back up, re
     jq -e '.operation=="access-mode" and .id=="agents-one" and .accessMode=="explicit" and .fingerprint==""' "$HIVE_HOST_SECRET_FILE" >/dev/null
   }
   hive_ops_agent_servers access-mode agents-one explicit <<< fixture
+)
+
+# Restored services alone do not establish recovery. Only an acknowledged
+# inventory sync with an empty outbox counts, and a stale link stops preflight.
+(
+  HIVE_ARCHIVE=backup HIVE_PLAN_DIGEST=fixture-plan HIVE_RECONCILIATION=$fixture/approval
+  touch "$HIVE_RECONCILIATION"
+  hive_transfer() { :; }
+  fixture_status=$(jq '.status="left"' <<< "$active")
+  : > "$fixture/steps"
+  if (hive_lifecycle restore) > "$fixture/result" 2>&1; then exit 1; fi
+  [[ ! -s "$fixture/steps" ]]
+  fixture_status=$active
+  for sync_status in '{"status":"queued","remaining":1}' '{"status":"synchronized","remaining":1}' ''; do
+    if (hive_lifecycle restore) > "$fixture/result" 2>&1; then exit 1; fi
+    grep -q 'Registry sync is unconfirmed' "$fixture/result"
+  done
+  : > "$fixture/steps"
+  sync_status='{"status":"synchronized","remaining":0}'
+  hive_lifecycle restore
+  printf '%s\n' restore-check prepare native-backup-begin quiesce restore resume-current sync | diff - "$fixture/steps"
 )

@@ -270,6 +270,7 @@ hive_lifecycle() {
     restore)
       [[ -n "$HIVE_ARCHIVE" ]] || hive_die 'Restore requires --archive ID'
       local host
+      if jq -e '.kind=="agents"' "$HIVE_CONFIG" >/dev/null; then hive_agent_active_link; fi
       # A backup that came in through backups import is checked against its signed export first.
       if declare -F hive_backup_signing_restore_check >/dev/null; then hive_backup_signing_restore_check "$HIVE_ARCHIVE" || hive_die 'Nothing was restored or stopped'; fi
       if [[ "${HIVE_PREPARE_RECONCILIATION:-false}" == true ]]; then
@@ -291,6 +292,10 @@ hive_lifecycle() {
       fi
       hive_all restore || hive_hold
       hive_all resume-current || hive_hold
+      if jq -e '.kind=="agents"' "$HIVE_CONFIG" >/dev/null; then
+        hive_agent_link sync | jq -e '.status=="synchronized" and .remaining==0' >/dev/null ||
+          hive_die 'Agent services were restored. Registry sync is unconfirmed. Check Ops and retry hive.sh link sync before accepting recovery.'
+      fi
       ;;
     adopt)
       # Adoption never imports or reseeds native state. This operation takes custody
