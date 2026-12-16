@@ -38,6 +38,13 @@ cp "$ROOT/scripts/suite/host-request.jq" "$temporary/scripts/suite/host-request.
 HIVE_ROOT=$temporary HIVE_CONFIG=$temporary/config.json HIVE_VERSION=0.1.0 HIVE_ID=example-suite
 HIVE_AGENT_HOST=control HIVE_AGENT_SUDO_FILE=$temporary/password
 jq -nc '{origin:"https://hive.example.com",hosts:{control:{target:"local",directory:"/opt/example"}},components:{},agents:[],inference:[]}' > "$HIVE_CONFIG"
+# A missing helper must stop assembly before sudo or any partial host action.
+cp "$ROOT/scripts/suite/env-file-host.sh" "$temporary/scripts/suite/"
+if ( HIVE_HOST_LOCAL_SUDO=true hive_magnus_agent_action control fixture '{"probe":true}' true ) > "$temporary/missing" 2>&1; then
+  fail 'An incomplete Magnus host action was accepted'
+fi
+[[ ! -e "$temporary/arguments" ]] || fail 'An incomplete Magnus host action reached sudo'
+cp "$ROOT/scripts/suite/magnus-environment-host.sh" "$temporary/scripts/suite/"
 HIVE_HOST_LOCAL_SUDO=true hive_magnus_agent_action control fixture '{"probe":true}' true > "$temporary/result"
 grep -qx ROOT_ACTION_OK "$temporary/result" || fail 'The explicit file did not reach the local root action'
 ! grep -q obviously-fake-sudo-password "$temporary/arguments" || fail 'Sudo password entered command arguments'
