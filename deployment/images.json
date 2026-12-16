@@ -73,7 +73,7 @@
     },
     {
       "image": "hive-qdrant",
-      "version": "1.18.3-4",
+      "version": "1.18.3-5",
       "context": "deployment/datastores",
       "file": "deployment/datastores/qdrant.Dockerfile",
       "check": [
