@@ -25,8 +25,8 @@
     },
     {
       "image": "hive-postgres",
-      "version": "17.12-4",
-      "upgradeFrom": "ghcr.io/cheftaco/hive-postgres:17.12-3@sha256:56a6bb93da0723df5b7a779366eeaa9e484d8242e4f6346fe9ab1f5348fa42c9",
+      "version": "17.12-5",
+      "upgradeFrom": "ghcr.io/hivemagnus/hive-postgres@sha256:4759c27f1f50d40a74a69d68a1e4856a86c11d5d3b354252e27b2c9909a376e8",
       "context": "deployment/datastores",
       "file": "deployment/datastores/postgres.Dockerfile",
       "check": [
@@ -42,8 +42,8 @@
     },
     {
       "image": "hive-postgres",
-      "version": "18.7-4",
-      "upgradeFrom": "ghcr.io/cheftaco/hive-postgres:18.7-3@sha256:b9cef76c04355ccf09edd36dd5f4c93c1685490c63966e659f8ff36ec199f337",
+      "version": "18.7-5",
+      "upgradeFrom": "ghcr.io/hivemagnus/hive-postgres@sha256:7677246589004b744ec10f074c1598b53410974b643e90976e22524a6f2b1115",
       "context": "deployment/datastores",
       "file": "deployment/datastores/postgres.Dockerfile",
       "check": [
