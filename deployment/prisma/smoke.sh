@@ -20,7 +20,7 @@ export POSTGRES_PASSWORD
 POSTGRES_PASSWORD=$(openssl rand -hex 24)
 db=$(docker run -d --rm -e POSTGRES_PASSWORD -e POSTGRES_HOST_AUTH_METHOD=scram-sha-256 \
   --tmpfs /var/lib/postgresql/data:rw,size=512m -p 127.0.0.1::5432 \
-  postgres@sha256:a58e0deb74f7f4e9241cabc21dc18b9ba9d1e6d311fe099edbfd52fc8692c811)
+  mirror.gcr.io/library/postgres@sha256:a58e0deb74f7f4e9241cabc21dc18b9ba9d1e6d311fe099edbfd52fc8692c811)
 trap 'docker rm -f "$db" >/dev/null' EXIT
 port=$(docker port "$db" 5432/tcp | cut -d: -f2)
 for _ in {1..60}; do

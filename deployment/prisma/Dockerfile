@@ -1,4 +1,4 @@
-FROM --platform=$BUILDPLATFORM rust:1.97.1-bookworm@sha256:0e2bcaef56d041a486784e54104a81aebe0da44bd03019bd70bc0401e42e4a97
+FROM --platform=$BUILDPLATFORM mirror.gcr.io/library/rust:1.97.1-bookworm@sha256:0e2bcaef56d041a486784e54104a81aebe0da44bd03019bd70bc0401e42e4a97
 RUN rustup target add aarch64-unknown-linux-gnu
 RUN dpkg --add-architecture arm64 && \
     sed -i -e 's|http://deb.debian.org/debian-security|https://snapshot.debian.org/archive/debian-security/20261215T000000Z/|' -e 's|http://deb.debian.org/debian|https://snapshot.debian.org/archive/debian/20261215T000000Z/|' /etc/apt/sources.list.d/debian.sources && \
