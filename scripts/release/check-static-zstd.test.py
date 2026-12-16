@@ -34,6 +34,23 @@ class StaticCheck(unittest.TestCase):
             with self.assertRaises(ValueError):
                 gate.pins(ops)
 
+    def test_loopback_requires_private_candidate_version(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            ops = root / "4.0.15.json"
+            agents = root / "agents" / ops.name
+            agents.parent.mkdir()
+            pin = "127.0.0.1:14815/lab/example@sha256:" + "a"*64
+            for version in ("4.0.15", "4.0.15-rc.6.0123456789ab"):
+                for path, role in ((ops, "ops"), (agents, "agents")):
+                    path.write_text(json.dumps({"kind": role, "version": version,
+                                               "components": {"fixture": {"image": pin}}}))
+                if "-rc." in version:
+                    self.assertEqual(gate.pins(ops), [pin])
+                else:
+                    with self.assertRaises(ValueError):
+                        gate.pins(ops)
+
     def test_digest_and_platform_closure(self):
         def verify(arches, tamper=False):
             raw = json.dumps({"manifests": [
@@ -49,12 +66,20 @@ class StaticCheck(unittest.TestCase):
         with self.assertRaises(ValueError):
             verify(gate.ARCHES, True)
 
-    def test_stripped_engines_and_separate_gate(self):
+    def test_stripped_engines_and_invalid_qdrant(self):
         for name in ("node", "schema-engine-linux", "libquery_engine-x.so.node", "query-engine"):
             self.assertEqual(gate.classify(name, b"", "arm64", True)["status"], "blocked")
         self.assertEqual(gate.classify("qdrant/qdrant", b"", "arm64", True)["status"],
-                         "separate Qdrant gate")
+                         "blocked")
         self.assertIsNone(gate.classify("qdrant/qdrant", b"", "arm64", False))
+
+    def test_engine_identity_is_platform_bound(self):
+        digest = next(iter(gate.ENGINE_PINS[0]["platforms"]["amd64"].values()))
+        with patch.object(gate.hashlib, "sha256") as sha, patch.dict(
+                gate.elf, {"cargo_metadata": lambda *_: (None, None, [], {})}):
+            sha.return_value.hexdigest.return_value = digest
+            self.assertEqual(gate.classify("schema-engine", b"", "amd64", False)["status"], "verified")
+            self.assertEqual(gate.classify("schema-engine", b"", "arm64", False)["status"], "blocked")
 
     def test_exact_bytes_and_architecture(self):
         binary = b"\x7fELFtest"

@@ -31,7 +31,7 @@ def validate(packages, machine, code):
             require(p["version"] == reviewed[p["name"]], "unreviewed optional dependency")
 
 
-def inspect(path, arch):
+def cargo_metadata(path, arch):
     def readelf(flag):
         return subprocess.check_output(["readelf", "-W", flag, str(path)], text=True, env={"LC_ALL": "C"})
 
@@ -51,7 +51,13 @@ def inspect(path, arch):
     inventory = decoder.decompress(data[start:start+length], 4*1024*1024)
     require(decoder.eof and not decoder.unused_data, "invalid Cargo inventory")
     packages = json.loads(inventory)["packages"]
-    symbol, = [line.split() for line in readelf("-s").splitlines() if line.endswith(" ZSTD_versionNumber")]
+    return data, machine, packages, sections
+
+
+def inspect(path, arch):
+    data, machine, packages, sections = cargo_metadata(path, arch)
+    symbols = subprocess.check_output(["readelf", "-Ws", str(path)], text=True, env={"LC_ALL": "C"})
+    symbol, = [line.split() for line in symbols.splitlines() if line.endswith(" ZSTD_versionNumber")]
     _, addr, offset, _ = sections[symbol[6]]
     start = offset + int(symbol[1], 16) - addr
     validate(packages, machine, data[start:start+int(symbol[2])])

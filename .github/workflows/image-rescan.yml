@@ -74,6 +74,10 @@ jobs:
           set +e
           bash scripts/release/scan-suite-images.sh "releases/$VERSION.json" image-security-reports 2>&1 | tee scan.log
           status=${PIPESTATUS[0]}
+          if [[ $status == 0 ]]; then
+            bash scripts/release/check-cargo-inventory.sh image-security-reports 2>&1 | tee -a scan.log
+            status=${PIPESTATUS[0]}
+          fi
           echo "status=$status" >> "$GITHUB_OUTPUT"
           exit 0
       - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -95,13 +99,13 @@ jobs:
           VERSION: ${{ steps.release.outputs.version }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
-          title="Published image re-scan: HIGH/CRITICAL findings in suite $VERSION"
+          title="Published image re-scan: security verification failed for suite $VERSION"
           {
-            printf 'The daily re-scan of the images pinned by `releases/%s.json` found HIGH or CRITICAL\n' "$VERSION"
-            printf 'vulnerabilities with a fresh Trivy database (policy: all, unfixed included).\n\n'
+            printf 'The daily re-scan of the images pinned by `releases/%s.json` did not clear every gate.\n' "$VERSION"
+            printf 'Review scanner availability, package findings and embedded native dependencies.\n\n'
             printf 'Run: %s (the reports are attached to the run).\n\n```\n' "$RUN_URL"
-            { grep -E 'linux/(amd64|arm64)|HIGH or CRITICAL|Error|error' scan.log || true; } | tail -n 80
-            printf '```\n\nTriage: fix in a new image version and release, or record a reviewed, expiring exception in `deployment/trivy/`.\n'
+            { grep -E 'linux/(amd64|arm64)|BLOCK |blocked |verification failed|Error|error' scan.log || true; } | tail -n 80
+            printf '```\n\nFix confirmed vulnerabilities in new immutable images. Only verified false positives qualify for expiring exceptions bound to the affected digest.\n'
           } > issue.md
           number=$(gh issue list --repo "$GITHUB_REPOSITORY" --state open --search "\"$title\" in:title" --json number,title | jq -r --arg title "$title" 'map(select(.title==$title))[0].number // empty')
           if [[ -n "$number" ]]; then

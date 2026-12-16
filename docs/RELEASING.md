@@ -445,8 +445,7 @@ Suite 3.14.1 and later select `runtime-2026-11-pg1712-zstd`: the same PostgreSQL
 CVE-2026-124851 in zstd 1.5.1 to 1.5.7. A library patch keeps the major, the runtime and its
 collation receipt, so an upgrade from `runtime-2026-11-pg1712-xslt` has no storage transition; the
 image workflow starts data written by 17.12-2 and 18.7-2 on the candidate. Redis and Qdrant keep
-their images: Qdrant 1.18.3 bundles Zstandard 1.5.x inside its binary, and no Qdrant release ships
-1.6.0 yet. `runtime-2026-11-pg1712-xslt` remains selectable up to suite 3.14.0.
+their existing images. The Qdrant binary in that profile still bundles Zstandard 1.5.x. `runtime-2026-11-pg1712-xslt` remains selectable up to suite 3.14.0.
 
 Suite 3.15.0 and later select `runtime-2026-11-pg1712-zstd-openssl`: `hive-redis` 8.2.10-3, the same
 Redis 8.2.10 with OpenSSL 3.5.9-r2 (`libssl3` and `libcrypto3`), which fixes CVE-2026-124709 in
@@ -471,10 +470,40 @@ selectable up to suite 3.21.2.
 `runtime-2026-12-openssl404-hivemagnus` uses the same four image tags and digests in
 `ghcr.io/hivemagnus`. The original profile remains valid for rebuilding the earlier releases.
 
-Select `runtime-2026-12-wolfi` for the next suite release. It pins Redis
+The `runtime-2026-12-wolfi` profile remains selectable through suite 4.0.14. It pins Redis
 8.2.12-1 on Wolfi alongside the existing PostgreSQL and Qdrant images.
 The image workflow tests upgrade and rollback with both RDB and AOF.
 The previous profiles remain selectable through suite 3.25.4.
+
+For 4.0.15 select `runtime-2026-12-zstd160`. The standalone Qdrant
+1.18.3-5 build links Zstandard 1.6.0. The PostgreSQL 17.12-5 and 18.7-5
+images update the glibc 2.44 package revision and retain ICU 79.1 and the
+existing collation receipt. Redis stays at 8.2.12-1. Verify storage reopen,
+backup, isolated restore and rollback against the previous digests.
+
+### Static dependencies
+
+Run the following commands from a clean checkout with Docker Buildx, jq,
+readelf, Python 3.11 or later with venv, and the signed Ops manifest.
+
+```sh
+HIVE_IMAGE_SECURITY_MODE=all bash scripts/release/scan-suite-images.sh releases/X.Y.Z.json image-security-reports
+bash scripts/release/check-cargo-inventory.sh image-security-reports
+```
+
+The first command scans both Linux platforms, including Agent and initialization
+images. It checks actual executable bytes against the reviewed Node and Prisma
+hashes, verifies the Qdrant native version function, and looks for unreviewed
+static decoder code. It can miss heavily stripped or modified implementations.
+The second checks embedded Cargo metadata against a fresh OSV export. Inspect
+the retained lower-severity and unscored matches for applicability.
+
+For a Prisma update, verify the independent source builds, binary inventories,
+published index digest, architecture and migration tests before replacing
+`scripts/release/prisma-binaries.json`. Never add an unverified binary to the
+approved hashes based only on a clean package scan. The daily scan and tag
+workflow run both checks. Historical images can still trigger alerts until
+the operator upgrades.
 
 ## Private preference integration
 
