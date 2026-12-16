@@ -21,6 +21,10 @@ const { once } = require('node:events');
 (async () => {
   assert.equal(process.version, 'v' + process.argv[1]);
   assert.equal(process.getuid(), 1000);
+  const zstd = process.versions.zstd;
+  assert.match(zstd ?? '', /^\d+\.\d+\.\d+$/);
+  const [major, minor] = zstd.split('.').map(Number);
+  assert(major > 1 || (major === 1 && minor >= 6), 'Node must embed Zstandard 1.6 or newer');
   execFileSync('openssl', ['req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-days', '1',
     '-subj', '/CN=localhost', '-addext', 'subjectAltName=DNS:localhost',
     '-keyout', '/tmp/key.pem', '-out', '/tmp/cert.pem'], { stdio: 'ignore' });
@@ -61,7 +65,7 @@ const { once } = require('node:events');
   db.close();
   execFileSync('sh', ['-c', 'flock --exclusive --nonblock /tmp/writer.lock true']);
   assert.throws(() => execFileSync('sh', ['-c', 'command -v npm'], { stdio: 'ignore' }));
-  console.log(JSON.stringify({ node: process.version, sqlite, openssl: process.versions.openssl,
+  console.log(JSON.stringify({ node: process.version, sqlite, zstd, openssl: process.versions.openssl,
     arch: process.arch, streams: 16, tls: 'verified', uid: process.getuid() }));
 })().catch((error) => { console.error(error); process.exitCode = 1; });
 `;
