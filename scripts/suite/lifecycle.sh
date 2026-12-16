@@ -11,7 +11,7 @@ hive_action() {
   case "${HIVE_OPERATION:-}" in
     backup|upgrade|rollback|restore|rehearse)
       case "$2" in
-        snapshot|native-backup-begin|backup|rehearse|restore-check|restore-preview-check|restore-preview|restore|resume-current|complete|abort|native-backup-recover|restore-recovery-check|restore-recovery-apply|restore-recovery-resume)
+        snapshot|native-backup-begin|backup|rehearse|restore-destinations|restore-check|restore-preview-check|restore-preview|restore|resume-current|complete|abort|native-backup-recover|restore-recovery-check|restore-recovery-apply|restore-recovery-resume)
           if [[ -n "${HIVE_LINKED_NATIVE_CONTEXT:-}" ]]; then
             linked_native=true
             if jq -e --arg host "$host" '.hosts[$host].target=="local"' "$HIVE_CONFIG" >/dev/null; then
@@ -277,6 +277,8 @@ hive_lifecycle() {
         hive_all restore-preview-check || hive_die 'Restore archive validation failed; nothing was stopped'
       else
         [[ -f "$HIVE_RECONCILIATION" && ! -L "$HIVE_RECONCILIATION" ]] || hive_die 'Restore requires --reconciliation FILE; --prepare-reconciliation holds services and prints a template for review'
+        # Do not replace the previous approval on any host when its evidence is still present.
+        hive_all restore-destinations || hive_die 'Restore destinations need review. No approval was transferred'
         while IFS= read -r host; do
           hive_transfer "$host" "$HIVE_RECONCILIATION" "reconciliation.$HIVE_PLAN_DIGEST.json"
         done < <(jq -r '.hosts|keys[]' "$HIVE_CONFIG")

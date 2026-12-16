@@ -226,10 +226,10 @@ adapter_restore_profiles() {
     [[ $(digest "$restored/agent-profiles/$id.tgz") == "$expected" ]] || die 'Native profile archive checksum differs'
     staged="$profile.restore-$plan"
     [[ ! -e "$staged" && ! -L "$staged" ]] || die 'An interrupted profile restore requires inspection'
-    install -d -m 700 "$staged"
+    mkdir -m 700 -- "$staged"
     tar -xzf "$restored/agent-profiles/$id.tgz" -C "$staged" --no-same-owner --same-permissions
     [[ $(adapter_profile_digest "$staged") == "$(jq -er --arg id "$id" '.[$id].stateSHA256' "$restored/agent-profiles/profiles.json")" ]] || die 'Native profile restore verification failed'
-    mv -T -- "$profile" "$profile.pre-restore-$plan"
+    restore_move_new "$profile" "$profile.pre-restore-$plan"
     mv -T -- "$staged" "$profile"
   done < <(jq -c '.agents[]' <<< "$input")
 }

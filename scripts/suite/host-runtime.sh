@@ -201,6 +201,28 @@ assert_stopped() {
   running=$(compose ps --status running -q) || die 'Could not verify that installation containers are stopped'
   [[ -z "$running" ]] || die 'All installation containers must be stopped'
 }
+# Plan digests repeat. The paths alone cannot tell a successful prior
+# restore from a partial promotion. Never move either out of the way.
+restore_destinations_clear() {
+  local path profile
+  local -a paths=("$directory/restore.$plan" "$directory/pre-restore-data.$plan" "$directory/pre-restore-agents.$plan"
+    "$directory/pre-restore-$plan.compose.json" "$directory/pre-restore-$plan.receipt.json" "$directory/pre-restore-$plan.data-formats.json")
+  while IFS= read -r profile; do
+    paths+=("$profile.restore-$plan" "$profile.pre-restore-$plan")
+  done < <(jq -r '.agents[]?.profileDirectory' <<< "$input")
+  for path in "${paths[@]}"; do
+    [[ ! -e "$path" && ! -L "$path" ]] && continue
+    # No restore files were written. Do not sweep retained root-owned evidence
+    # into operator ownership on a failed, privileged preflight.
+    case "$action" in restore-destinations|restore-check|restore-preview-check) trap - EXIT;; esac
+    die "Retained restore evidence at $path. Check the previous transaction. Preserve interrupted work in place. For a confirmed completed restore, follow deployment/BACKUPS.md#repeating-a-restore before retrying."
+  done
+}
+# Some mv versions report success when --no-clobber skips a move.
+restore_move_new() {
+  mv -nT -- "$1" "$2" && [[ ! -e "$1" && ! -L "$1" ]] ||
+    die 'Restore destination changed during promotion. Preserve both paths for recovery'
+}
 verify_archive() {
   [[ "$archive" =~ ^[a-zA-Z0-9][a-zA-Z0-9.-]{0,95}$ ]] || die 'Archive must be a backup ID from this installation'
   backup="$directory/backups/$archive"
@@ -814,7 +836,9 @@ case "$action" in
     hive_release_rehearsal_resources "$rehearsal" || die 'Rehearsal resource cleanup failed; protected files and evidence retained'
     [[ "$result" == passed ]] || die 'Rehearsal readiness failed; isolated state and evidence retained'
     ;;
+  restore-destinations) restore_destinations_clear;;
   restore-check|restore-preview-check)
+    restore_destinations_clear
     verify_archive
     linked_restore_preflight
     [[ "$action" != restore-check ]] || check_reconciliation
@@ -851,6 +875,7 @@ case "$action" in
   restore)
     assert_transaction
     assert_stopped
+    restore_destinations_clear
     verify_archive
     check_reconciliation
     [[ $(tree_digest "$directory/data") == "$(jq -er --arg host "$host" '.hosts[$host].currentDataSHA256' "$directory/reconciliation.$plan.json")" ]] || die 'Data changed after write reconciliation'
@@ -862,8 +887,7 @@ case "$action" in
       [[ $(tree_digest "$directory/config") == "$(jq -er .configSHA256 "$backup/receipt.json")" ]] || die 'Secrets/configuration changed since backup; reconcile them before restoring'
     fi
     restored="$directory/restore.$plan"
-    [[ ! -e "$restored" ]] || die 'An interrupted restore needs manual reconciliation'
-    install -d -m 700 "$restored"
+    mkdir -m 700 -- "$restored"
     tar -xzf "$backup/state.tar.gz" -C "$restored" --same-owner --same-permissions
     [[ $(tree_digest "$restored/data") == "$(jq -er .dataSHA256 "$backup/receipt.json")" ]] || die 'Restored data verification failed'
     record restoring
@@ -871,14 +895,18 @@ case "$action" in
     adapter_restore_profiles "$restored"
     # Each original is retained. A crash after the first rename is a held restore,
     # never a reason to start a partly replaced installation automatically.
-    mv -T "$directory/data" "$directory/pre-restore-data.$plan"
+    restore_move_new "$directory/data" "$directory/pre-restore-data.$plan"
     mv -T "$restored/data" "$directory/data"
     if [[ -d "$restored/agents" ]]; then
-      [[ ! -d "$directory/agents" ]] || mv -T "$directory/agents" "$directory/pre-restore-agents.$plan"
+      [[ ! -d "$directory/agents" ]] || restore_move_new "$directory/agents" "$directory/pre-restore-agents.$plan"
       mv -T "$restored/agents" "$directory/agents"
     fi
     for file in compose.json receipt.json data-formats.json; do
-      [[ ! -f "$directory/$file" ]] || cp -- "$directory/$file" "$directory/pre-restore-$plan.$file"
+      if [[ -f "$directory/$file" ]]; then
+        prior=$(mktemp "$restored/previous.XXXXXXXX")
+        cp -- "$directory/$file" "$prior"
+        restore_move_new "$prior" "$directory/pre-restore-$plan.$file"
+      fi
       [[ ! -f "$restored/$file" ]] || mv -T -- "$restored/$file" "$directory/$file"
     done
     # An archive taken after the grant changed holds it widened: the restored release still needs it
