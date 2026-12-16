@@ -73,6 +73,22 @@ class CandidateTest(unittest.TestCase):
             with self.assertRaises(ValueError):
                 rc.source_commit(self.commit)
 
+    def test_leave_uses_the_linked_manifest_and_keeps_confirmation(self):
+        config = self.base / "leave.json"
+        rc.write(config, dict(kind="agents", hosts=dict(control=dict(target="local"))))
+        args = SimpleNamespace(config=config, extra=["--", "leave"], bundle=self.bundle,
+                               proof=None, trust=self.trust)
+        with patch.object(rc, "run") as runner:
+            rc.invoke(args, rc.read(self.bundle / "candidate.json"))
+            command = runner.call_args.args
+            self.assertEqual(command[1], "leave")
+            self.assertNotIn("--yes", command)
+            self.assertIn(self.bundle / "agents/4.0.9.json", command)
+            args.extra.append("--purge")
+            with self.assertRaises(ValueError):
+                rc.invoke(args, rc.read(self.bundle / "candidate.json"))
+            runner.assert_called_once()
+
     def test_wrong_key_and_modified_pair(self):
         rc.verify(self.bundle, self.trust)
         wrong = self.base / "wrong"

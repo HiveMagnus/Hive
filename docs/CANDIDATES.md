@@ -81,16 +81,25 @@ run `candidate join --agent-ca-file PATH --join-token-file FILE`, compare and ap
 fingerprint in Ops, then install. Check `candidate link status` and `candidate link sync`.
 The standard approval, firewall, role, backup and migration requirements still apply.
 Check [both browser paths](../deployment/FIREWALL.md#browser-access-on-a-new-installation)
-from an authorized second device. Keep using the candidate CLI for subsequent lab commands. For a disposable deployment,
-`candidate uninstall --yes` removes services while retaining data and backups.
+from an authorized second device. Keep using the candidate CLI for subsequent lab commands.
+
+For a disposable Ops installation, `candidate uninstall --yes` removes services while retaining
+data and backups. Linked Agent servers do not support this command. Before retiring both hosts,
+run `candidate leave` on the Agent and confirm [disconnection](../deployment/AGENT_SERVERS.md)
+while Ops is still running. Leaving the tenant ends the link only. For repeatable lab teardown,
+save the evidence outside the VMs and revert both disposable VM snapshots together.
 
 ### Recovery
 
 Keep the original configuration, controller, signed pair, keys, verified archive and rehearsal
 together with their installation. Run `candidate backup --archive NAME --yes` and
 `candidate rehearse --archive NAME`. For native profile backups include `--ops-config PATH`
-with the paired Ops configuration at the same candidate version. For a compatible binary
+with the paired Ops configuration at the same candidate version. For a compatible Ops binary
 rollback, select the previous bundle and its configuration and run `candidate rollback --yes`.
+Linked Agent servers reject binary rollback. Keep the original signed controller and
+configuration, rehearse the verified pre-upgrade archive and follow the
+[restore approval procedure](../deployment/BACKUPS.md#preparing-a-restore-approval).
+Reconcile writes and link state before restoring the pair.
 If returning to stable, use its original signed controller and configuration instead.
 For a storage boundary or a held transaction follow [recovery](../deployment/README.md#when-a-command-stops-transactions-and-recovery)
 with the matching controller, using `candidate restore --archive NAME` where indicated.
