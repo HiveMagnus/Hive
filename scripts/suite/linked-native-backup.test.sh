@@ -175,6 +175,12 @@ printf '%s\n' 'Passed: a linked upgrade can validate its signed Ops peer, reject
   cat > "$temporary/lock-bin/docker" <<'DOCKER'
 #!/bin/bash
 [[ " $* " == *" --user 1234:2345 "* ]] || exit 55
+# The real sync CLI consumes stdin. Closing the pipe early can kill jq
+# with SIGPIPE under load, before the ownership assertions run.
+if [[ " $* " == *" agent-link sync /state " ]]; then
+  [[ " $* " == *" -i "* ]] || exit 57
+  IFS= read -r payload && [[ "$payload" == '{}' ]] || exit 58
+fi
 echo "called" >> "$temporary/owner-check"
 DOCKER
   cat > "$temporary/lock-bin/setpriv" <<'SETPRIV'

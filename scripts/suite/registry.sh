@@ -28,7 +28,8 @@ hive_registry_configuration() {
       install)
         jq -e '.bootstrap!=null' "$HIVE_CONFIG" >/dev/null || hive_die 'Agent installation needs fresh bootstrap configuration';;
       # A trial goes away together with its Ops server, so there is no link to end first.
-      uninstall) jq -e '.trial==true' "$HIVE_CONFIG" >/dev/null || hive_die 'Agent server lifecycle requires the linked controller workflow';;
+      uninstall) jq -e '.trial==true' "$HIVE_CONFIG" >/dev/null || hive_die 'Linked Agent servers do not support uninstall. To end the link, run hive.sh leave with the Agent configuration. This does not remove local data.';;
+      rollback) hive_die 'Linked Agent servers do not support binary rollback. Review the verified pre-upgrade backup and restore procedure in deployment/BACKUPS.md before changing data.';;
       *) hive_die 'Agent server lifecycle requires the linked controller workflow';;
     esac
     return 0

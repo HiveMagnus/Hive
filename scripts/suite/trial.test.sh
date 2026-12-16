@@ -183,9 +183,14 @@ done
 for mark in true null; do
   jq --argjson mark "$mark" 'if $mark then . else del(.trial) end' "$XDG_CONFIG_HOME/hive/trial-agents/installation.json" > "$temporary/agents.json"
   result=accepted
-  (HIVE_ROOT=$ROOT; source "$ROOT/scripts/suite/controller.sh"; source "$ROOT/scripts/suite/registry.sh"; HIVE_CONFIG="$temporary/agents.json"; hive_registry_configuration uninstall) 2>/dev/null || result=refused
+  (HIVE_ROOT=$ROOT; source "$ROOT/scripts/suite/controller.sh"; source "$ROOT/scripts/suite/registry.sh"; HIVE_CONFIG="$temporary/agents.json"; hive_registry_configuration uninstall) 2>"$temporary/refusal" || result=refused
   [[ "$result" == "$([[ $mark == true ]] && printf accepted || printf refused)" ]] || fail "uninstall of an Agent server was $result"
 done
+grep -q 'uninstall.*leave' "$temporary/refusal" || fail 'uninstall refusal omitted the link lifecycle'
+if (HIVE_ROOT=$ROOT; source "$ROOT/scripts/suite/controller.sh"; source "$ROOT/scripts/suite/registry.sh"; HIVE_CONFIG="$temporary/agents.json"; hive_registry_configuration rollback) 2>"$temporary/refusal"; then
+  fail 'accepted a linked Agent binary rollback'
+fi
+grep -q 'rollback.*restore' "$temporary/refusal" || fail 'rollback refusal omitted the recovery path'
 # Neither half can be turned into, or joined to, something real.
 jq '.ops.installation="ops"' "$config" > "$temporary/foreign.json"
 jq 'del(.trial) | .installation="agents"' "$config" > "$temporary/real.json"

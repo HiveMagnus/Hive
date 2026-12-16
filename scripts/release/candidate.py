@@ -242,7 +242,7 @@ def invoke(args, meta):
     extra = args.extra
     if extra[:1] == ["--"]:
         extra = extra[1:]
-    require(extra and extra[0] in ("install", "init", "plan", "join", "link", "status", "doctor",
+    require(extra and extra[0] in ("install", "init", "plan", "join", "leave", "link", "status", "doctor",
             "upgrade", "rollback", "backup", "rehearse", "restore", "post-upgrade", "setup", "agent-servers", "uninstall"),
             "Specify a lab lifecycle command after --")
     forbidden = {"--release", "--manifest", "--signature", "--trust-key", "--config", "--kind",
