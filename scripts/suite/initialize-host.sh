@@ -45,10 +45,16 @@ console_selection=$(jq -c '.bootstrapServiceUsers + (if .external.magnus then {m
 console_hostname=${origin#https://}; console_hostname=${console_hostname%%:*}
 certificate_references=()
 check_certificate() {
-  local certificate=$1 private_key=$2 hostname=$3 permissions hostname_option=-verify_hostname
+  local certificate=$1 private_key=$2 hostname=$3 path permissions hostname_option=-verify_hostname
   [[ ! "$hostname" =~ ^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$ ]] || hostname_option=-verify_ip
   for path in "$certificate" "$private_key"; do
-    [[ -f "$path" && ! -L "$path" && -r "$path" && "$path" == "$(realpath -m -- "$path")" ]] || die 'Product certificate/key reference is invalid'
+    [[ -f "$path" && ! -L "$path" && "$path" == "$(realpath -m -- "$path")" ]] || die 'Product certificate/key reference is invalid'
+    if [[ ! -r "$path" ]]; then
+      if [[ "$path" == "$private_key" ]]; then
+        die 'TLS private key is not readable by the installation user. Provide a key file owned by that user with mode 0600. Keep group and other access disabled.'
+      fi
+      die 'TLS certificate is not readable by the installation user. Check the certificate file permissions.'
+    fi
   done
   permissions=$(stat -c %a "$private_key"); (( (8#$permissions & 077)==0 )) || die 'Product private key must be owner-only'
   # x509 -checkhost exits 0 on a mismatch; verify fails. The leaf is its own trust anchor here:

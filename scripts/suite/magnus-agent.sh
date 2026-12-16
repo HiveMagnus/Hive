@@ -84,10 +84,12 @@ hive_magnus_agent_action() {
   local HIVE_HOST_SUDO_FILE=${HIVE_HOST_SUDO_FILE:-}
   if [[ "$host" == "${HIVE_AGENT_HOST:-}" && -n "${HIVE_AGENT_SUDO_FILE:-}" ]]; then HIVE_HOST_SUDO_FILE=$HIVE_AGENT_SUDO_FILE; fi
   target=$(jq -r --arg host "$host" '.hosts[$host].target' "$HIVE_CONFIG")
+  local host_script
+  host_script=$(cat "$HIVE_ROOT/scripts/suite/env-file-host.sh" "$HIVE_ROOT/scripts/suite/magnus-environment-host.sh" "$HIVE_ROOT/scripts/suite/magnus-agent-host.sh") || return 1
   if [[ "$root" == true && "$target" == local && $(id -u) != 0 ]]; then
-    HIVE_HOST_LOCAL_SUDO=true HIVE_HOST_ACTION=$action HIVE_MAGNUS_AGENT_INPUT=$request hive_host "$host" "$(cat "$HIVE_ROOT/scripts/suite/env-file-host.sh" "$HIVE_ROOT/scripts/suite/magnus-environment-host.sh" "$HIVE_ROOT/scripts/suite/magnus-agent-host.sh")"
+    HIVE_HOST_LOCAL_SUDO=true HIVE_HOST_ACTION=$action HIVE_MAGNUS_AGENT_INPUT=$request hive_host "$host" "$host_script"
   else
-    HIVE_HOST_ACTION=$action HIVE_MAGNUS_AGENT_INPUT=$request hive_host "$host" "$(cat "$HIVE_ROOT/scripts/suite/env-file-host.sh" "$HIVE_ROOT/scripts/suite/magnus-environment-host.sh" "$HIVE_ROOT/scripts/suite/magnus-agent-host.sh")"
+    HIVE_HOST_ACTION=$action HIVE_MAGNUS_AGENT_INPUT=$request hive_host "$host" "$host_script"
   fi
 }
 

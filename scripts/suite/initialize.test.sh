@@ -30,6 +30,14 @@ SH
 chmod 700 "$temporary/bin/openssl"
 export PATH="$temporary/bin:$PATH"
 run_init() { "$ROOT/hive.sh" init --config "$temporary/config.json" --manifest "$temporary/release.json" --trust-key "$temporary/publisher.pub" --non-interactive --yes; }
+# A root-owned private key is invisible to the installer even when the certificate is valid.
+if (( EUID != 0 )); then
+  chmod 000 "$temporary/console.key"
+  reject run_init
+  chmod 600 "$temporary/console.key"
+  grep -q 'TLS private key is not readable by the installation user' "$temporary/rejection.log" || fail 'Unreadable key refusal needs ownership guidance'
+  [[ ! -e "$temporary/install" && ! -e "$temporary/interrupted" ]] || fail 'An unreadable key reached initialization'
+fi
 # A certificate for another name is refused before anything is created: x509 -checkhost
 # would report the mismatch and still exit 0.
 openssl req -x509 -newkey rsa:2048 -nodes -keyout "$temporary/wrong.key" -out "$temporary/wrong.crt" -subj '/CN=wrong.example.com' -addext 'subjectAltName=DNS:wrong.example.com' -days 2 >/dev/null 2>&1
