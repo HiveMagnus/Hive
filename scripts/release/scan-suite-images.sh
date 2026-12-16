@@ -19,7 +19,7 @@ mode=${HIVE_IMAGE_SECURITY_MODE:-fixable}
 case "$mode" in fixable|all) ;; *) echo 'HIVE_IMAGE_SECURITY_MODE must be fixable or all' >&2; exit 2;; esac
 unfixed_args=()
 [[ "$mode" != fixable ]] || unfixed_args=(--ignore-unfixed)
-trivy=aquasec/trivy@sha256:be1190afcb28352bfddc4ddeb71470835d16462af68d310f9f4bca710961a41e # 0.70.0
+trivy=mirror.gcr.io/aquasec/trivy@sha256:be1190afcb28352bfddc4ddeb71470835d16462af68d310f9f4bca710961a41e # 0.70.0
 cache=${TRIVY_CACHE_DIR:-${XDG_CACHE_HOME:-$HOME/.cache}/hive-trivy}
 mkdir -p "$reports" "$reports/raw" "$cache"
 failed=0
@@ -84,5 +84,10 @@ while IFS= read -r image; do
     (( count == 0 )) || failed=1
   done
 done <<< "$images"
-(( failed == 0 )) || { echo "HIGH or CRITICAL findings remain in the selected $mode policy; see the reports in $reports" >&2; exit 1; }
+# Always retain raw reports before checking embedded copies. Both signed roles
+# and initialization images are covered by the single Ops manifest.
+if [[ "$mode" == all ]] && jq -e '.kind=="ops"' "$manifest" >/dev/null; then
+  python3 -B "$root/scripts/release/check-static-zstd.py" "$manifest" "$reports" || failed=1
+fi
+(( failed == 0 )) || { echo "Package or native binary verification failed in the selected $mode policy; see the reports in $reports" >&2; exit 1; }
 echo "All pinned images: 0 HIGH/CRITICAL in the $mode policy (reports in $reports)"

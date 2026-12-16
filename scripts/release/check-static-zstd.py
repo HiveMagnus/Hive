@@ -9,6 +9,7 @@ import hashlib
 import json
 from pathlib import Path
 import re
+import runpy
 import subprocess
 import sys
 import tarfile
@@ -17,7 +18,9 @@ import tempfile
 ARCHES = ("amd64", "arm64")
 DIGEST = r"sha256:[a-f0-9]{64}"
 HERE = Path(__file__).resolve().parent
-# Independent evidence for the only currently reviewed embedded copy.
+# Match actual embedded Node bytes and the separately reviewed PostgreSQL engines.
+elf = runpy.run_path(str(HERE / "check-qdrant.py"))
+ENGINE_PINS = json.loads((HERE / "prisma-binaries.json").read_text())
 # On each architecture of the pinned hive-node-runtime compare process.versions.zstd
 # and SHA-256 of process.execPath in an isolated container before adding a new pin.
 NODE_RUNTIME = "ghcr.io/hivemagnus/hive-node-runtime:26.15.0-1@sha256:c552e2e4c18ebaffe176d2baf6e1fc8165b8e327161f5595949b374f764b10c5"
@@ -54,12 +57,18 @@ def pins(manifest):
     paths = run("bash", HERE / "release-manifests.sh", "list", manifest).decode().splitlines()
     images = set()
     for path in paths:
-        for component in json.loads(Path(path).read_bytes())["components"].values():
+        document = json.loads(Path(path).read_bytes())
+        for component in document["components"].values():
             images.add(component["image"])
             if "initialization" in component:
                 images.add(component["initialization"]["image"])
-    if not images or not all(re.fullmatch(r"ghcr\.io/hivemagnus/[a-z0-9_.-]+@" + DIGEST, i)
-                             for i in images):
+    # Private candidate images use the release builder's registry grammar.
+    # Public releases must always resolve under the organization namespace.
+    lab = re.fullmatch(r"[0-9]+[.][0-9]+[.][0-9]+-rc[.][1-9][0-9]{0,8}[.][a-f0-9]{12}",
+                       json.loads(Path(manifest).read_bytes()).get("version", ""))
+    prefix = (r"[a-z0-9][a-z0-9.-]*(?::[0-9]{1,5})?/(?:[a-z0-9][a-z0-9._-]*/)*"
+              if lab else r"ghcr\.io/hivemagnus/")
+    if not images or not all(re.fullmatch(prefix + r"[a-z0-9-]+@" + DIGEST, i) for i in images):
         raise ValueError("Expected pinned suite image indexes")
     return sorted(images)
 
@@ -105,7 +114,27 @@ def native_evidence(data):
 def classify(path, data, arch, qdrant):
     sha = hashlib.sha256(data).hexdigest()
     if qdrant and path == "qdrant/qdrant":
-        return {"status": "separate Qdrant gate", "sha256": sha}
+        try:
+            with tempfile.NamedTemporaryFile() as binary:
+                binary.write(data)
+                binary.flush()
+                result = elf["inspect"](Path(binary.name), arch)
+            return {"status": "verified", "sha256": sha, "zstd": result["zstd"],
+                    "packages": result["packages"]}
+        except (ValueError, subprocess.CalledProcessError):
+            return {"status": "blocked", "sha256": sha, "reason": "missing or invalid Qdrant evidence"}
+    for release in ENGINE_PINS:
+        if sha in release["platforms"][arch].values():
+            if native_evidence(data):
+                raise ValueError("Contradictory Prisma Zstandard evidence")
+            with tempfile.NamedTemporaryFile() as binary:
+                binary.write(data)
+                binary.flush()
+                packages = elf["cargo_metadata"](Path(binary.name), arch)[2]
+            if any(p["name"] == "zstd-sys" for p in packages):
+                raise ValueError("Unexpected Prisma Zstandard dependency")
+            return {"status": "verified", "sha256": sha, "zstd": "absent",
+                    "source": release["image"], "packages": packages}
     if sha == NODE_HASHES[arch]:
         return {"status": "verified", "sha256": sha, "zstd": "1.6.0", "source": NODE_RUNTIME}
     for commit, hashes in PRISMA.items():
@@ -164,6 +193,9 @@ def inspect(image, arch, ref):
                 raise ValueError("Docker export failed")
     finally:
         run("docker", "rm", "-v", container)
+    if image.startswith("ghcr.io/hivemagnus/hive-qdrant@"):
+        if sum(f["path"] == "qdrant/qdrant" for f in results) != 1:
+            raise ValueError("Qdrant executable missing from index")
     return {"index": image, "platform": platform, "image": ref, "elfCount": count,
             "findings": results}
 
@@ -184,7 +216,12 @@ def main():
             records.append(record)
             print(ref, arch, record["elfCount"], "ELFs", flush=True)
     blocked = sum(f["status"] == "blocked" for r in records for f in r["findings"])
-    report.write_text(json.dumps({"blocked": blocked, "images": records}, indent=2) + "\n")
+    dependencies = {}
+    for record in records:
+        for finding in record["findings"]:
+            if "packages" in finding:
+                dependencies[finding["sha256"]] = finding.pop("packages")
+    report.write_text(json.dumps({"blocked": blocked, "images": records, "dependencies": dependencies}, indent=2) + "\n")
     print(f"Static Zstd check blocked {blocked} files across {len(records)} platform images. See {report}")
     return int(bool(blocked))
 

@@ -332,7 +332,9 @@ jobs:
       - name: Require the full release security policy
         env:
           HIVE_IMAGE_SECURITY_MODE: all
-        run: TRIVY_CACHE_DIR="$RUNNER_TEMP/trivy-cache" bash scripts/release/scan-suite-images.sh "releases/${GITHUB_REF_NAME#v}.json" image-security-reports
+        run: |
+          TRIVY_CACHE_DIR="$RUNNER_TEMP/trivy-cache" bash scripts/release/scan-suite-images.sh "releases/${GITHUB_REF_NAME#v}.json" image-security-reports
+          bash scripts/release/check-cargo-inventory.sh image-security-reports
       - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         if: always() && steps.trivy-restore.outputs.cache-hit != 'true'
         continue-on-error: true

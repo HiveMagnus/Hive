@@ -227,7 +227,7 @@ test('versions compare numerically, part by part', () => {
   assert.throws(() => assertDatastoreProfileCurrent('3.21.3', 'runtime-2026-11-pg1712-zstd-openssl3510'), /superseded/);
   assert.doesNotThrow(() => assertDatastoreProfileCurrent('3.25.4', 'runtime-2026-12-openssl404'));
   assert.throws(() => assertDatastoreProfileCurrent('3.25.5', 'runtime-2026-12-openssl404'), /superseded/);
-  assert.doesNotThrow(() => assertDatastoreProfileCurrent('9.9.9', 'runtime-2026-12-wolfi'));
+  assert.doesNotThrow(() => assertDatastoreProfileCurrent('9.9.9', 'runtime-2026-12-zstd160'));
 });
 
 // Suite 4: the components of one release, divided between the Ops and the Agents manifest.
