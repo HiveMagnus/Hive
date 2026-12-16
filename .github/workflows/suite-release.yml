@@ -143,12 +143,16 @@ jobs:
             previous=(); [[ -z "$UPGRADE_FROM" ]] || previous=(--previous "$UPGRADE_FROM")
             python3 scripts/release/check-postgres-runtime.py --platform "linux/$arch" --major "$major" --version "$version" --baseline "$baseline" --candidate "suite-image-check:$arch" "${previous[@]}"
           fi
-          # New runtime images must also clear unfixed findings. Existing scoped
-          # upstream-SBOM exceptions remain visible and independently reviewed.
-          ignore=(); [[ ! -f "deployment/trivy/${{ matrix.image }}.trivyignore.yaml" ]] || ignore=(--ignorefile "/ignore/${{ matrix.image }}.trivyignore.yaml")
-          docker run --rm -v /var/run/docker.sock:/var/run/docker.sock -v "$PWD/deployment/trivy:/ignore:ro" \
+          if [[ '${{ matrix.image }}' == hive-qdrant ]]; then
+            python3 scripts/release/check-qdrant.py "suite-image-check:$arch" "$arch" "$RUNNER_TEMP/qdrant.json"
+            test "$(docker run --rm --network none "suite-image-check:$arch" ./qdrant --hive-build-info)" = 'zstd=10600 cluster=disabled'
+            if output=$(timeout 20 docker run --rm --network none -e QDRANT__CLUSTER__ENABLED=true "suite-image-check:$arch" ./qdrant 2>&1); then exit 1; fi
+            grep -F 'Hive Qdrant supports standalone storage only' <<<"$output"
+          fi
+          # New runtime images must also clear unfixed findings.
+          docker run --rm -v /var/run/docker.sock:/var/run/docker.sock \
             aquasec/trivy@sha256:be1190afcb28352bfddc4ddeb71470835d16462af68d310f9f4bca710961a41e image \
-            --image-src docker --platform "linux/$arch" --scanners vuln --severity HIGH,CRITICAL --exit-code 1 "${ignore[@]}" "suite-image-check:$arch"
+            --image-src docker --platform "linux/$arch" --scanners vuln --severity HIGH,CRITICAL --exit-code 1 "suite-image-check:$arch"
 
 
   images:
