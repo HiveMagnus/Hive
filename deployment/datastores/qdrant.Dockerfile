@@ -1,6 +1,6 @@
-# syntax=docker/dockerfile:1
+# syntax=docker/dockerfile:1@sha256:572cebbc2b15e6f84c077742952674889cb63cd5e9b80abdffcbe587b6f19183
 # Only configuration and the standalone recovery entrypoint come from upstream.
-ARG QDRANT_IMAGE
+ARG QDRANT_IMAGE=qdrant/qdrant:v1.18.3@sha256:0bd98fa7977f1e75694779359ca4e212822e5a71334e28421182f72f209d5286
 FROM ${QDRANT_IMAGE} AS upstream
 FROM rust:1.100.0-bookworm@sha256:75d26c23c24cc6ea1cdabf0714a6bff8fd7bf3248716043fd7ae86dac7f41b94 AS compiler
 RUN rm -f /etc/apt/sources.list.d/debian.sources && \
