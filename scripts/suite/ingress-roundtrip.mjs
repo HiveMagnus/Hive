@@ -11,7 +11,7 @@ import { connect } from 'node:http2';
 const caddyImage = process.env.HIVE_INGRESS_TEST_IMAGE || 'hive-ingress:candidate';
 const uiImage = process.env.HIVEXUI_TEST_IMAGE || 'hivexui:candidate';
 const nodeImage =
-  'node:24.22.3-slim@sha256:dc26ae92c9fb15cf6b1d63e20f0944b2efe0f115b20e00be48fb23fceb061c54';
+  'mirror.gcr.io/library/node:24.22.3-slim@sha256:dc26ae92c9fb15cf6b1d63e20f0944b2efe0f115b20e00be48fb23fceb061c54';
 const root = new URL('../..', import.meta.url).pathname;
 const temporary = mkdtempSync(join(tmpdir(), 'hive-ingress-acceptance-'));
 const network = 'hive-ingress-test-' + randomBytes(5).toString('hex');
