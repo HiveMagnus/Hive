@@ -26,6 +26,12 @@ Crossing a storage boundary can require restoring the archive and reconciling la
 If a step stops or its outcome is uncertain, [recover the held transaction](deployment/README.md#when-a-command-stops-transactions-and-recovery).
 Never delete receipts to force a retry.
 
+### Linked Agent backup and recovery
+
+Retain the signed controller and exact configuration that produced the installed plan. When
+returning to that release, follow its [linked restore review](deployment/BACKUPS.md#linked-agent-restore).
+A newer controller cannot add this workflow to a previously signed release.
+
 ## Suite 4.0.14 coordinated Agent upgrades
 
 From 4.0.13, back up and rehearse both installations. No migration flag is

@@ -46,11 +46,11 @@ native_backup_reconciliation() {
 NATIVE
 )
 script+=$'\n'
-for file in ownership-host.sh integrity-host.sh adapters-host.sh host-runtime.sh; do script+=$(cat "$ROOT/scripts/suite/$file")$'\n'; done
+for file in ownership-host.sh integrity-host.sh adapters-host.sh restore-recovery-host.sh host-runtime.sh; do script+=$(cat "$ROOT/scripts/suite/$file")$'\n'; done
 run() {
   : > "$STUB_CALLS"
-  jq -nc --arg directory "$directory" --arg plan "$plan" --arg action "$1" \
-    '{directory:$directory,installation:"example",host:"control",plan:$plan,action:$action,operation:"restore",version:"0.1.0",archive:"example",agents:[],inference:[]}' |
+  jq -nc --arg directory "$directory" --arg plan "$plan" --arg action "$1" --arg kind "${kind:-ops}" \
+    '{directory:$directory,installation:"example",host:"control",plan:$plan,kind:$kind,digest:$plan,action:$action,operation:"restore",version:"0.1.0",archive:"example",agents:[],inference:[]}' |
     bash <(printf '%s\n' "$script") > "$temporary/result" 2> "$temporary/error"
 }
 archive
@@ -105,3 +105,74 @@ jq -nc --arg plan "$plan" '{schema:1,plan:$plan,operation:"restore",phase:"quies
 run restore-preview || { cat "$temporary/error" >&2; fail 'The held restore produced no template'; }
 jq -e '.hosts.control.subsequentWritesReconciled==false' "$temporary/result" >/dev/null || fail 'The held restore template approved writes'
 printf 'Passed: restore preview verifies native bundles before preparation, binds held inventories, never approves writes or replaces data, refuses running services, and prepares its preview over a held upgrade.\n'
+
+# A linked host checks the outbox before stopping services, then binds the
+# approval to the held link and native inventory. Only data is replaced.
+kind=agents
+link=$directory/config/agent-link
+counter=$link/outbox/counter.json
+marker=$directory/config/.memory-identity-renames.json
+review=$directory/reconciliation.$plan.json
+mkdir -p "$link/outbox" "$directory/native-profiles/bundle"
+chmod 700 "$link" "$link/outbox"
+touch "$link/.registry.lock"
+printf 'fixture profile state' > "$directory/native-profiles/bundle/state"
+printf '{"epoch":2,"revision":3}' > "$counter"
+chmod 600 "$counter"
+jq -nc --arg plan "$plan" '{digest:$plan,plan:$plan,version:"0.1.0"}' > "$directory/receipt.json"
+linked_archive() {
+  archive
+  local receipt=$directory/backups/example/receipt.json
+  jq --arg data "$(tree_digest "$directory/data")" --arg config "$(tree_digest "$directory/config")" \
+    '.dataSHA256=$data|.configSHA256=$config' "$receipt" > "$receipt.new"
+  mv "$receipt.new" "$receipt"
+}
+refuse_link() {
+  if run "${2:-restore-preview-check}"; then fail "Unexpected acceptance of $1"; fi
+  grep -Fq "$1" "$temporary/error" || { cat "$temporary/error" >&2; fail "Missing refusal: $1"; }
+}
+touch "$link/outbox/desired.json"
+linked_archive
+rm "$link/outbox/desired.json"
+refuse_link 'Pending Agent outbox'
+linked_archive
+touch "$link/outbox/4-sync.json"
+refuse_link 'Pending Agent outbox'
+rm "$link/outbox/4-sync.json"
+for invalid in '{"epoch":3,"revision":4}' '{"epoch":2,"revision":2}'; do
+  printf '%s' "$invalid" > "$counter"
+  refuse_link 'epoch differs'
+done
+printf '{"epoch":2,"revision":-1}' > "$counter"
+refuse_link 'Invalid Agent outbox'
+printf '{"epoch":2,"revision":6}' > "$counter"
+printf '{}' > "$marker"
+refuse_link 'Unexpected Agent identity migration'
+printf '{"schema":1,"renames":{"hive-router":"emberpath"}}' > "$marker"
+touch "$directory/config/unreviewed"
+refuse_link 'configuration changed'
+rm "$directory/config/unreviewed"
+ln -s "$counter" "$directory/config/link"
+refuse_link 'link or special file'
+rm "$directory/config/link"
+printf 'intervening test data' > "$directory/data/state"
+run restore-preview-check || { cat "$temporary/error" >&2; fail 'Linked preflight failed'; }
+run restore-preview || { cat "$temporary/error" >&2; fail 'Held linked review failed'; }
+jq -e '.hosts.control | .nativeProfiles!=null and .subsequentWritesReconciled==false and
+  (.linkedAgent | .archivedRevision==3 and .retainedRevision==6 and .epoch==2 and .pendingWrites==0 and .retainedMigrationReceipt)' "$temporary/result" >/dev/null
+cp "$temporary/result" "$temporary/template"
+jq '.hosts.control.subsequentWritesReconciled=true|del(.hosts.control.linkedAgent)' "$temporary/template" > "$review"
+refuse_link 'approval is missing' restore-check
+jq '.hosts.control.subsequentWritesReconciled=true' "$temporary/template" > "$review"
+printf '{"epoch":2,"revision":7}' > "$counter"
+refuse_link 'review the held Agent link' restore-check
+run restore-preview
+jq '.hosts.control.subsequentWritesReconciled=true' "$temporary/result" > "$review"
+run restore-check || { cat "$temporary/error" >&2; fail 'Valid Agent approval was refused'; }
+touch "$link/outbox/desired.json"
+refuse_link 'Pending Agent outbox' restore
+rm "$link/outbox/desired.json"
+run restore || { cat "$temporary/error" >&2; fail 'Linked Agent restore failed'; }
+[[ $(cat "$counter") == '{"epoch":2,"revision":7}' && -f "$marker" && $(cat "$directory/data/state") == 'original suite state' ]] ||
+  fail 'Linked recovery lost the high-water mark or failed to restore data'
+echo 'Passed: linked recovery preserves the held outbox counter and migration receipt and rejects configuration drift.'

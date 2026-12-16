@@ -165,3 +165,75 @@ restore_recovery_record_complete() {
   record=$(jq '.phase="complete"' "$RESTORE_RECOVERY_RECEIPT") || return 1
   native_backup_write "$RESTORE_RECOVERY_RECEIPT" "$record"
 }
+
+# Keep the Registry lock through the host action, including the final promotion.
+# Never put archived credentials, an older counter or an older migration record
+# into the live link, even temporarily.
+linked_restore_lock() {
+  local state="$directory/config/agent-link" owner lock
+  owner=$(stat -c %u -- "$directory")
+  lock="$state/.registry.lock"
+  [[ "$state" == "$(realpath -e -- "$state")" && -d "$state" && $(stat -c %u:%a -- "$state") == "$owner:700" &&
+     -f "$lock" && ! -L "$lock" && $(stat -c %u:%h -- "$lock") == "$owner:1" ]] ||
+    die 'Linked restore requires a private operator-owned Agent directory and Registry lock'
+  exec {linked_restore_fd}<"$lock"
+  flock -w 30 -x "$linked_restore_fd" || die 'Agent Registry is busy. Retry restore after link sync finishes'
+}
+
+linked_restore_counter() {
+  local outbox=$1 counter="$1/counter.json" unexpected
+  [[ -d "$outbox" && -f "$counter" && $(stat -c %s "$counter") -le 256 ]] ||
+    die 'Linked restore requires an Agent outbox counter in both configurations'
+  unexpected=$(find "$outbox" -mindepth 1 -maxdepth 1 ! -name counter.json -print -quit) ||
+    die 'Could not inspect the Agent outbox'
+  [[ -z "$unexpected" ]] || die 'Pending Agent outbox writes require review. Drain the queue with link sync and use a backup with an empty queue'
+  local canonical
+  canonical=$(jq -sce '
+    def safe: type=="number" and .>=0 and .<=9007199254740991 and .==floor;
+    select(length==1) | .[0] | select(keys==["epoch","revision"] and
+      (.epoch|safe and .>0) and (.revision|safe))' "$counter") ||
+    die 'Invalid Agent outbox counter'
+  # The writer emits compact JSON. Reject duplicate fields and lossy number parsing.
+  printf '%s' "$canonical" | cmp -s - "$counter" || die 'Invalid Agent outbox counter encoding'
+  printf '%s\n' "$canonical"
+}
+
+# verify_archive has already checked the installation, archive hash, paths and
+# types. Reconcile only a private copy of the archived configuration. All other
+# files must still match, including the link identity, grants and secrets.
+linked_restore_review() (
+  set -euo pipefail
+  local work old live="$directory/config" file owner previous current sha rename=false
+  local counter=agent-link/outbox/counter.json marker=.memory-identity-renames.json
+  work=$(mktemp -d)
+  trap 'rm -rf -- "$work"' EXIT
+  old="$work/config"
+  tar --no-same-owner --no-same-permissions -xzf "$backup/state.tar.gz" -C "$work" config receipt.json
+  jq -e --arg plan "$plan" --arg digest "$(jq -er .digest <<< "$input")" '
+    .plan==$plan and .digest==$digest' "$work/receipt.json" >/dev/null ||
+    die 'Use the archived Agent installation configuration and signed controller for restore and subsequent sync'
+  tree_digest_matches "$old" "$(jq -er .configSHA256 "$backup/receipt.json")" ||
+    die 'Archived Agent configuration differs from the backup receipt'
+  file=$(find "$live" \( ! -type f ! -type d -o -type f -links +1 \) -print -quit)
+  [[ -z "$file" ]] || die 'Agent configuration contains a link or special file'
+  owner=$(stat -c %u "$directory")
+  [[ $(stat -c %u:%a "$live/agent-link/outbox") == "$owner:700" && $(stat -c %u:%a "$live/$counter") == "$owner:600" ]] ||
+    die 'The Agent outbox and counter must be private and operator-owned'
+  previous=$(linked_restore_counter "$old/agent-link/outbox")
+  current=$(linked_restore_counter "$live/agent-link/outbox")
+  jq -en --argjson previous "$previous" --argjson current "$current" '
+    $current.epoch==$previous.epoch and $current.revision>=$previous.revision' >/dev/null ||
+    die 'Agent link epoch differs or the Registry revision went backwards. Review link state before restoring'
+  cp -- "$live/$counter" "$old/$counter"
+  if [[ ! -e "$old/$marker" && -f "$live/$marker" ]]; then
+    jq -se '.==[{schema:1,renames:{"hive-router":"emberpath"}}]' "$live/$marker" >/dev/null ||
+      die 'Unexpected Agent identity migration receipt'
+    cp -- "$live/$marker" "$old/$marker"
+    rename=true
+  fi
+  sha=$(tree_digest "$live")
+  [[ "$sha" == "$(tree_digest "$old")" ]] || die 'Agent configuration changed beyond the outbox counter or known migration receipt. Reconcile before restoring'
+  jq -nc --argjson archived "$previous" --argjson live "$current" --arg sha "$sha" --argjson rename "$rename" '
+    {epoch:$live.epoch,archivedRevision:$archived.revision,retainedRevision:$live.revision,
+     retainedMigrationReceipt:$rename,pendingWrites:0,configurationSHA256:$sha}'
+)

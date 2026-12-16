@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 
-hive_agent_upgrade_preflight() {
-  local status description
+hive_agent_active_link() {
+  local status
   status=$(hive_agent_link read) ||
     hive_die 'Could not read Ops link status. Check connectivity and run hive.sh link status.'
   if jq -e '.status=="pending"' <<< "$status" >/dev/null; then
@@ -10,6 +10,11 @@ hive_agent_upgrade_preflight() {
   jq -e --slurpfile config "$HIVE_CONFIG" '
     .status=="active" and .serverId==($config[0].ops.agentServerId // $config[0].installation)
   ' <<< "$status" >/dev/null || hive_die 'The active link does not match this Agent server. Check the tenant and run hive.sh agent-servers list on Ops.'
+}
+
+hive_agent_upgrade_preflight() {
+  local description
+  hive_agent_active_link
   description=$(hive_agent_link describe) ||
     hive_die 'Could not verify the approved Agent connection'
   jq -e --slurpfile config "$HIVE_CONFIG" '

@@ -135,6 +135,29 @@ original suite-only coverage; they cannot recover native state they never captur
 one onto an installation that now has Magnus-owned profiles is refused before stopping anything,
 because replacing Magnus's older inventory would orphan those profiles.
 
+### Linked Agent restore
+
+Use the original signed Agent controller and its exact installation configuration. Include
+`--ops-config PATH` on both restore commands for coordinated native profiles. Keep Ops running.
+Controllers with linked restore review require `--prepare-reconciliation` before applying an
+approval. They check the active link and compare the live and archived outboxes **before**
+stopping services. Both must have no pending writes and the same epoch. If writes are queued,
+run `hive.sh link sync`, inspect the result, and use a verified backup with an empty outbox.
+A changed epoch or a revision behind the archive needs operator investigation.
+
+Review the template's `linkedAgent` entry alongside the data and native inventory. It records
+the epoch, archived and retained revisions, pending write count, configuration digest and whether
+a later HiveMem identity migration receipt will stay in place. Hive verifies the archived
+configuration digest and compares a private copy with the live configuration under the Registry
+lock. It allows only a nondecreasing counter and a new, recognized `hive-router` to `emberpath`
+receipt. No link files are replaced. Any other difference stops the restore. If link state
+changes after preview, repeat the held review. Never reset the counter or discard queued writes.
+
+The controller checks for an acknowledged sync with an empty queue after restarting. If that
+check fails, services are already restored. Check connectivity, retry `hive.sh link sync` and
+verify the inventory on Ops before declaring recovery complete. Earlier controllers without
+`linkedAgent` still require exact configuration equality and manual link reconciliation.
+
 ### Preparing a restore approval
 
 Restore first needs a successful rehearsal of the exact archive. To obtain current digests
@@ -148,7 +171,8 @@ This verifies the archive, stops the installation and native writers, and prints
 for each host. It replaces no data and deliberately leaves services held for review. Save the
 templates as one private JSON document with a `hosts` object; retain every printed field. Review
 and reconcile writes made since the backup, including any profiles added or changed since then.
-Restore also requires the configuration directory to be exactly the archive's ("Secrets/
+For linked Agents follow [Linked Agent restore](#linked-agent-restore) above.
+For other installations, restore requires the configuration directory to be exactly the archive's ("Secrets/
 configuration changed since backup" otherwise), so configuration written since the backup, such as
 by an upgrade and `post-upgrade` before you restore their `pre-upgrade-*` archive, must be put back
 first: while the services are held, move `config` aside and extract the archive's `config` from its
