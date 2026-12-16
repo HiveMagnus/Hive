@@ -15,7 +15,7 @@
     },
     {
       "image": "hive-ingress",
-      "version": "2.0.12",
+      "version": "2.0.13",
       "context": "deployment",
       "file": "deployment/ingress.Dockerfile",
       "check": [

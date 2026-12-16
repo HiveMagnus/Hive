@@ -17,6 +17,11 @@ All notable changes to this project are documented in this file. The format is b
   share the machine and are not isolated, so it is only for looking around. See
   [the trial guide](deployment/TRIAL.md).
 
+### Security
+
+- Hive Ingress 2.0.13 updates Caddy's `golang.org/x/net` dependency to v0.64.0
+  for CVE-2026-97044 and CVE-2026-97047.
+
 ### Fixed
 
 - [Repeat restores](deployment/BACKUPS.md#repeating-a-restore) report retained evidence
