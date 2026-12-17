@@ -97,10 +97,18 @@ export const DATASTORE_RELEASE_PROFILES = Object.freeze({
     postgres17: { image: 'ghcr.io/hivemagnus/hive-postgres:17.12-4', version: '17.12' },
     postgres18: { image: 'ghcr.io/hivemagnus/hive-postgres:18.7-4', version: '18.7' },
   }),
+  // Standalone Qdrant and PostgreSQL glibc patches. Storage versions unchanged.
+  'runtime-2026-12-zstd160': Object.freeze({
+    redis: { image: 'ghcr.io/hivemagnus/hive-redis:8.2.12-1', version: '8.2.12' },
+    qdrant: { image: 'ghcr.io/hivemagnus/hive-qdrant:1.18.3-5', version: '1.18.3' },
+    postgres17: { image: 'ghcr.io/hivemagnus/hive-postgres:17.12-5', version: '17.12' },
+    postgres18: { image: 'ghcr.io/hivemagnus/hive-postgres:18.7-5', version: '18.7' },
+  }),
 });
 // A superseded profile names the last suite release that may select it, so later releases
 // cannot carry a known-vulnerable datastore forward. Signed historical inputs still rebuild.
 export const DATASTORE_PROFILE_LAST_RELEASE = Object.freeze({
+  'runtime-2026-12-wolfi': '4.0.14',
   'runtime-2026-11': '3.2.1',
   'runtime-2026-11-xslt': '3.6.1',
   'runtime-2026-11-pg1712': '3.7.0',

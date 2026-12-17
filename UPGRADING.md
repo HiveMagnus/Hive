@@ -41,6 +41,18 @@ required for this transition. Verify both versions and the link with `status`,
 `doctor` and `link sync`. Resolve any unexpected differences between saved
 versions and installed receipts. Check timer ownership before rescheduling renewal.
 
+The Qdrant service remains on the 1.18.3 storage format. The patched build
+supports only standalone storage. Stop before upgrading if you have enabled
+clustering or supplied bootstrap or peer options. Keep a tested pre-upgrade
+backup and the original signed release pair. Both PostgreSQL majors and their
+collation receipts are unchanged.
+
+For separately managed Magnus containers, replace the 4.7.2 Agent and
+dashboard images with 4.7.3. Check native nodes separately. Run
+`node -p "process.versions.zstd"` with the interpreter used by the service
+and verify Zstandard 1.6.0 or newer on a supported Node release. The suite
+does not replace a host's Node installation automatically during a server upgrade.
+
 For archives made on 4.0.15, [review the held Agent link](deployment/BACKUPS.md#linked-agent-restore)
 and confirm the outbox is empty. A [repeat restore](deployment/BACKUPS.md#repeating-a-restore)
 can encounter retained files under the same plan. Preserve completed evidence

@@ -1,0 +1,26 @@
+[
+  {
+    "image": "ghcr.io/hivemagnus/hive-prisma-engines:6.19.3-1@sha256:76469981d2b4e6d7a5400267cf1cbaf3490c4249a9a78f503cc1f08eaa616c70",
+    "platforms": {
+      "amd64": {
+        "libquery_engine.so.node": "dfffcc336e030abf4c8a1535eb4748d729965357c6b01078884e95311d0a340a",
+        "schema-engine": "81ebee0221f3ddf6b2b4f70e635222d793e3a783b0545bbfec5c8525fc9236d3"
+      },
+      "arm64": {
+        "libquery_engine.so.node": "1f80e95141c58eab0bb06f9cbfaa4d6dd0249fa112b3663f4079002693275b0e",
+        "schema-engine": "9364b2fc7583c410155cb9a16b5d62f242befe8a6c538fd3c79b6b7d4fe3b67c"
+      }
+    }
+  },
+  {
+    "image": "ghcr.io/hivemagnus/hive-prisma-engines:7.10.1-1@sha256:030f6523b24b38412aed0cc8bc6915ab9d98ae52c795e799fb88d3234388cc97",
+    "platforms": {
+      "amd64": {
+        "schema-engine": "e1272d7a3ec2c8c85e2295b983df47d8c2cc2aade5991f9a4fb81967c583fc14"
+      },
+      "arm64": {
+        "schema-engine": "4f582775a660440f700dd1f66de5325aa330012b409af76279de750ad4d61537"
+      }
+    }
+  }
+]

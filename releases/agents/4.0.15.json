@@ -35,7 +35,7 @@
   },
   "components": {
     "chattermost": {
-      "image": "ghcr.io/hivemagnus/chattermost@sha256:f7966c667c36ba106c08b151510f6e5e57fc7002fa5836c4e780c7dd6944454d",
+      "image": "ghcr.io/hivemagnus/chattermost@sha256:f189552e49e422a8fc48993998c7f0eee754c4545529bf2022cb18d8473e56ce",
       "kind": "application",
       "storageFormat": "chattermost-v1",
       "requiresLocal": [
@@ -66,7 +66,7 @@
         }
       },
       "initialization": {
-        "image": "ghcr.io/hivemagnus/chattermost-migrator@sha256:7104113e348996a86af1bb1c441378757b6764f0dc737c651cca12aa5e265c8d",
+        "image": "ghcr.io/hivemagnus/chattermost-migrator@sha256:6f73baec5c955b0c5dc157da05ce193cbed28c81fb1da41a3f84e704a2de9e4f",
         "command": [
           "migrate"
         ],
@@ -74,7 +74,7 @@
           "validate-current"
         ]
       },
-      "version": "0.14.2",
+      "version": "0.14.3",
       "catalog": {
         "displayName": "ChatterMost",
         "description": "Chat APIs, storage, realtime events and attachments with Mattermost compatibility.",
@@ -101,7 +101,7 @@
       }
     },
     "chattermost-postgres": {
-      "image": "ghcr.io/hivemagnus/hive-postgres@sha256:4759c27f1f50d40a74a69d68a1e4856a86c11d5d3b354252e27b2c9909a376e8",
+      "image": "ghcr.io/hivemagnus/hive-postgres@sha256:3765dff1e15d27103a13390e6b392b0a63489eb6e669dc776fa84803ace5b546",
       "kind": "datastore",
       "storageFormat": "chattermost-postgres-17-runtime2",
       "service": {
@@ -209,7 +209,7 @@
       }
     },
     "emberpath": {
-      "image": "ghcr.io/hivemagnus/emberpath@sha256:23b4f0dab40bc5bd44987c7b2988f9eb4db93a5bb88b7fd5aa68346d49cd7562",
+      "image": "ghcr.io/hivemagnus/emberpath@sha256:cbba7b8700832cac59a8da19eb24006b77ba4f038e689d90d761ee8a4b729253",
       "storageFormat": "emberpath-managed-format-3",
       "kind": "application",
       "service": {
@@ -240,7 +240,7 @@
           "/data/migration-backups"
         ]
       },
-      "version": "2.16.1",
+      "version": "2.16.2",
       "catalog": {
         "displayName": "Emberpath",
         "description": "Model gateway: external providers, routing, aliases, quotas and inference telemetry.",
@@ -362,7 +362,7 @@
       }
     },
     "hivemem-qdrant": {
-      "image": "ghcr.io/hivemagnus/hive-qdrant@sha256:ae72aef8a18e2232162a0438df091599f0f9f27d11f0a000c58a0f42323d6cc0",
+      "image": "ghcr.io/hivemagnus/hive-qdrant@sha256:44e5133ea30426c5db8c5ff59d70bc9c63f501c98170ab9bb4c00ea8d7877a09",
       "kind": "datastore",
       "storageFormat": "qdrant-v1.18.1",
       "service": {
@@ -572,7 +572,7 @@
       }
     }
   },
-  "controllerSHA256": "0573a7650d9c809de407b1cb694a216ef151a9e2ec6cc1e09f926c1c92efd074",
+  "controllerSHA256": "b1bd8019037636e1c0066bf88edab97a1b70fb31719b4f8e8f37dcff1e8f5238",
   "link": {
     "protocol": 1,
     "accepts": [
@@ -581,9 +581,9 @@
     "toolImage": "ghcr.io/hivemagnus/hive-registry@sha256:e7e8466d10c74d7065d5185423b5c7a8b8c9ce8430cc4823150b5ab446db93e0"
   },
   "agentPackage": {
-    "integrity": "sha512-wMEP9jRT1exm0NTFAiRNjMt2WM1oSThUvzAgQ/KCtqQnMgqM29V/2asE/wf8WMJ61WfPMocdgSY8QtnbgiwzFw==",
+    "integrity": "sha512-zAQxsbTk9uVkmIuKaU46RREIXhSpxQkKGLoUv93UedaE5iieAukDrFo6ufFQaUowBZmDw3FNrdwl8eNTbHCk6w==",
     "name": "@hivemagnus/magnus-agent",
-    "version": "4.7.1"
+    "version": "4.7.3"
   },
   "reviewedExtensions": {
     "version": 4,

@@ -351,6 +351,15 @@ assert.deepEqual(wolfi, {
   'datastore:redis': { ...redis, image: 'ghcr.io/hivemagnus/hive-redis:8.2.12-1', version: '8.2.12' },
 });
 current('3.25.5', 'runtime-2026-12-wolfi');
+current('4.0.14', 'runtime-2026-12-wolfi');
+assert.throws(() => current('4.0.15', 'runtime-2026-12-wolfi'), /superseded/);
+current('4.0.15', 'runtime-2026-12-zstd160');
+assert.deepEqual(references('runtime-2026-12-zstd160'), {
+  ...wolfi,
+  'datastore:postgres17': { ...wolfi['datastore:postgres17'], image: 'ghcr.io/hivemagnus/hive-postgres:17.12-5' },
+  'datastore:postgres18': { ...wolfi['datastore:postgres18'], image: 'ghcr.io/hivemagnus/hive-postgres:18.7-5' },
+  'datastore:qdrant': { ...wolfi['datastore:qdrant'], image: 'ghcr.io/hivemagnus/hive-qdrant:1.18.3-5' },
+});
 NODE
 jq '.datastoreProfile="runtime-2026-11-xslt"' "$temporary/inputs.json" > "$temporary/xslt-inputs.json"
 jq '.datastoreProfile="runtime-2026-11-pg1712"' "$temporary/inputs.json" > "$temporary/minor-inputs.json"
