@@ -65,13 +65,6 @@ snapshot_groups() {
     ([$edge[]|{pause:[],files:[.],stores:[]}] + [$alone[]|{pause:[],files:[],stores:[.]}] +
       ($groups|map(select((.pause|index("oathweave"))==null))) + ($groups|map(select((.pause|index("oathweave"))!=null))))[]' "$directory/compose.json"
 }
-snapshot_tool() {
-  # snapshot_tool USER REQUEST [docker run options]. The pinned recovery image runs the helper.
-  local user=$1 request=$2 name="hive-snapshot-$archive-$RANDOM$RANDOM"; shift 2
-  snapshot_containers+=("$name")
-  timeout 1800 docker run --rm --name "$name" --read-only --cap-drop ALL --security-opt no-new-privileges:true --user "$user" --tmpfs /tmp:mode=1777 "$@" \
-    --entrypoint node "$recovery_image" --input-type=module -e "$snapshot_code" "$request"
-}
 # A helper started before a pause, so the pause holds only a docker exec, not a container start.
 snapshot_helper() {
   # snapshot_helper NAME USER [docker run options]
