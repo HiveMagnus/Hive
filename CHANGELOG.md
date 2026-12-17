@@ -10,6 +10,9 @@ All notable changes to this project are documented in this file. The format is b
 
 - Internal cleanup: commands such as `status` and `plan` start faster, because the controller
   hashes its files with one `sha256sum` and reads only the release manifests that name its digest.
+- The coordinated enrollment acceptance check accepts Oathweave enrollments without `iamApiKey`.
+  Oathweave no longer issues that service-account key, which nothing accepted; earlier Oathweave
+  releases still return one, and every key returned must still rotate.
 
 ## [4.0.15] - 2026-12-17
 
