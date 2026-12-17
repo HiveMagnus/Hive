@@ -32,6 +32,37 @@ Retain the signed controller and exact configuration that produced the installed
 returning to that release, follow its [linked restore review](deployment/BACKUPS.md#linked-agent-restore).
 A newer controller cannot add this workflow to a previously signed release.
 
+## Suite 4.0.15 linked recovery and installation checks
+
+From 4.0.14, verify a backup and rehearsal for each server. Upgrade Ops first,
+check sign-in and then upgrade each linked Agent with its existing configuration.
+Use `--ops-config PATH` for installer-owned native profiles. No migration flag is
+required for this transition. Verify both versions and the link with `status`,
+`doctor` and `link sync`. Resolve any unexpected differences between saved
+versions and installed receipts. Check timer ownership before rescheduling renewal.
+
+The Qdrant service remains on the 1.18.3 storage format. The patched build
+supports only standalone storage. Stop before upgrading if you have enabled
+clustering or supplied bootstrap or peer options. Keep a tested pre-upgrade
+backup and the original signed release pair. Both PostgreSQL majors and their
+collation receipts are unchanged.
+
+For separately managed Magnus containers, replace the 4.7.2 Agent and
+dashboard images with 4.7.3. Check native nodes separately. Run
+`node -p "process.versions.zstd"` with the interpreter used by the service
+and verify Zstandard 1.6.0 or newer on a supported Node release. The suite
+does not replace a host's Node installation automatically during a server upgrade.
+
+For archives made on 4.0.15, [review the held Agent link](deployment/BACKUPS.md#linked-agent-restore)
+and confirm the outbox is empty. A [repeat restore](deployment/BACKUPS.md#repeating-a-restore)
+can encounter retained files under the same plan. Preserve completed evidence
+before retrying. Keep interrupted operations in place for recovery.
+When returning to 4.0.14 use its original signed controller and reconcile link
+state manually. The new safeguards do not change that controller.
+
+The one-machine trial is optional. Upgrades do not enable the HiveMem Engineering
+Memory preview or enroll any project.
+
 ## Suite 4.0.14 coordinated Agent upgrades
 
 From 4.0.13, back up and rehearse both installations. No migration flag is

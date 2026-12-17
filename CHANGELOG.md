@@ -6,6 +6,19 @@ All notable changes to this project are documented in this file. The format is b
 
 ## [Unreleased]
 
+## [4.0.15] - 2026-12-17
+
+### Changed
+
+- Pin HiveXUI 0.29.0 with simplified navigation, clearer Agent enrollment and
+  mobile chat improvements. HiveMem 1.20.0 includes an optional synthetic
+  Engineering Memory preview. It remains off by default.
+- Update Ardent Project Studio to 0.15.1, ChatterMost and its migrator to
+  0.14.3, Cindertrace to 0.14.2, Emberfold to 0.11.1 and Embermend to 0.9.2.
+  Pin Emberpath 2.16.2, Oathweave 2.13.1 and Magnus 4.7.3, including the
+  fleet gateway and native agent package.
+  See the [upgrade guide](UPGRADING.md#suite-4015-linked-recovery-and-installation-checks).
+
 ### Added
 
 - Status and Doctor compare each host's installed release with the saved configuration
@@ -19,10 +32,22 @@ All notable changes to this project are documented in this file. The format is b
 
 ### Security
 
+- Rebuild standalone Qdrant 1.18.3 with Zstandard 1.6.0 for CVE-2026-124851.
+  The service refuses cluster configuration. Keep the existing storage format.
+- Use PostgreSQL 17.12-5 and 18.7-5 with patched glibc and unchanged
+  collation receipts. The legacy migration helper uses the verified Node runtime.
+- Remove unused Prisma engines and pin rebuilt engines where needed. Verify
+  embedded dependencies on both architectures during release and daily scans.
+- Magnus 4.7.3 replaces the affected Node runtime in the standalone dashboard
+  and Agent images. Native agents use the Node executable installed on each host.
+
 - Hive Ingress 2.0.13 updates Caddy's `golang.org/x/net` dependency to v0.64.0
   for CVE-2026-97044 and CVE-2026-97047.
 
 ### Fixed
+
+- Explain unreadable TLS private keys during installation and stop incomplete
+  Magnus host actions before dispatch.
 
 - [Repeat restores](deployment/BACKUPS.md#repeating-a-restore) report retained evidence
   before stopping services and refuse to overwrite prior originals.

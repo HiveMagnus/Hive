@@ -534,6 +534,13 @@
       "flag": "no",
       "note": "Upgrade Ops first. Provide --ops-config for installer-owned native Agents and verify native backup coverage.",
       "upgrading": "suite-4014-coordinated-agent-upgrades"
+    },
+    {
+      "to": "4.0.15",
+      "from": "4.0.14 Ops and Agents",
+      "flag": "no",
+      "note": "Upgrade Ops first. Verify timer ownership and native profile backup coverage. Review retained evidence before a repeat restore.",
+      "upgrading": "suite-4015-linked-recovery-and-installation-checks"
     }
   ]
 }
