@@ -541,6 +541,13 @@
       "flag": "no",
       "note": "Upgrade Ops first. Verify timer ownership and native profile backup coverage. Review retained evidence before a repeat restore.",
       "upgrading": "suite-4015-linked-recovery-and-installation-checks"
+    },
+    {
+      "to": "4.0.16",
+      "from": "4.0.15 Ops and Agents",
+      "flag": "no",
+      "note": "Upgrade Ops first. Update native Magnus agents to 4.8.0. Oathweave enrollment no longer returns iamApiKey. Keep the 4.0.15 controller for rollback.",
+      "upgrading": "suite-4016-product-fixes"
     }
   ]
 }

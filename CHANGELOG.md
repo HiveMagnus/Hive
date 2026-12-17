@@ -6,13 +6,39 @@ All notable changes to this project are documented in this file. The format is b
 
 ## [Unreleased]
 
+## [4.0.16] - 2026-12-17
+
 ### Changed
 
-- Internal cleanup: commands such as `status` and `plan` start faster, because the controller
-  hashes its files with one `sha256sum` and reads only the release manifests that name its digest.
-- The coordinated enrollment acceptance check accepts Oathweave enrollments without `iamApiKey`.
-  Oathweave no longer issues that service-account key, which nothing accepted; earlier Oathweave
-  releases still return one, and every key returned must still rotate.
+- Pin Ardent Project Studio 0.16.0, Embermend 0.10.0, Emberpath 2.16.3, HiveMem 1.20.1,
+  Oathweave 2.14.0, HiveXUI 0.30.0 and Magnus 4.8.0, including the fleet gateway and native agent
+  package. Every other component and the datastores are unchanged from 4.0.15. See the
+  [upgrade guide](UPGRADING.md#suite-4016-product-fixes).
+- Oathweave single-installation enrollment no longer returns `iamApiKey` or creates an IAM
+  service account. Nothing accepted that key, and linked Hive 4 enrollments never returned it.
+  The audit live stream starts at the end of the log or after `Last-Event-ID`.
+- Commands such as `status` and `plan` start faster, because the controller hashes its files
+  with one `sha256sum` and reads only the release manifests that name its digest.
+- The coordinated enrollment acceptance check accepts Oathweave enrollments without `iamApiKey`;
+  every key an enrollment returns must still change on rotation.
+
+### Added
+
+- The Magnus Nodes page in both consoles shows each agent's running Node.js and Zstandard
+  versions, report freshness and matching runtime advisories, including the December 2026
+  Node.js security release and CVE-2026-124851. Agents report their runtime from Magnus 4.8.0.
+
+### Fixed
+
+- Embermend reconciles deployment inventory beyond the first 1000 entities, keeps a reported
+  finding priority when it is higher than the computed one and downloads the KEV catalog once
+  per assessment.
+- HiveMem keeps requests made in the same millisecond as separate jobs, uses the storage Qdrant
+  settings for semantic search and answers malformed upstream JSON as a server error.
+- Emberpath ends an Anthropic or Ollama stream whose single event exceeds 1 MiB instead of
+  buffering it without limit.
+- Ardent Project Studio sends its configured ChatterMost announcements and ends an event stream
+  whose access check fails.
 
 ## [4.0.15] - 2026-12-17
 
