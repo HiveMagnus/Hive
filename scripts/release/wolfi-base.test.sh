@@ -61,6 +61,7 @@ if [[ "$1" == pull ]]; then
   [[ -n "${DOCKER_CONFIG:-}" && -d "$DOCKER_CONFIG" && -z "$(ls -A "$DOCKER_CONFIG")" ]] || exit 1
   printf 'credentials=none %s\n' "${*: -3}" >> "$MOCK_CALLS"; exit 0
 fi
+[[ "$1 $2" == 'image rm' ]] && exit 0
 [[ "$1 $2" == 'buildx imagetools' ]] || exit 2
 case "$3" in
   inspect)
@@ -90,6 +91,7 @@ export MOCK_COPY_INDEX=$temporary/both.json MOCK_UPSTREAM_INDEX=$temporary/both.
 mocked verify "$both" > "$temporary/out" || fail "A faithful copy failed verification: $(cat "$temporary/err")"
 grep -qF "ghcr.io/hivemagnus/wolfi-base@$both is the index of cgr.dev/chainguard/wolfi-base@$both" "$temporary/out" || fail 'The verification result is unclear'
 [[ "$(grep -c '^credentials=none --platform linux/' "$MOCK_CALLS")" == 2 ]] || fail 'Both platforms were not pulled without credentials'
+[[ "$(grep -c "^image rm ghcr.io/hivemagnus/wolfi-base@$both$" "$MOCK_CALLS")" == 2 ]] || fail 'A pulled platform was kept before the next pull'
 [[ "$(mocked upstream-latest)" == "$both" ]] || fail 'upstream-latest did not print the digest of the index upstream serves'
 
 if mocked verify "$b"; then fail 'A copy that serves bytes of another digest passed'; fi

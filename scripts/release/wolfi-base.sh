@@ -14,7 +14,7 @@
 #                                  to it. Prints copied or present. Needs docker login ghcr.io.
 #   wolfi-base.sh verify DIGEST    without credentials: the copy and upstream serve the same index
 #                                  for DIGEST, with linux/amd64 and linux/arm64, and both platforms
-#                                  pull from the copy
+#                                  pull from the copy (each pulled image is removed again)
 set -Eeuo pipefail
 
 root=${HIVE_WOLFI_ROOT:-$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd)}
@@ -121,9 +121,12 @@ verify() {
   [[ "$(digest_of "$work/upstream.json")" == "$digest" ]] && cmp -s "$work/copy.json" "$work/upstream.json" \
     || die "$COPY@$digest differs from $UPSTREAM@$digest"
   mkdir -p "$work/docker"
+  # One platform at a time: with the containerd image store, some Docker versions refuse a second
+  # platform for a reference they hold ("cannot overwrite digest"), so drop each after its pull.
   for platform in linux/amd64 linux/arm64; do
     DOCKER_CONFIG="$work/docker" docker pull --quiet --platform "$platform" "$COPY@$digest" >/dev/null \
       || die "$COPY@$digest ($platform) does not pull without credentials"
+    docker image rm "$COPY@$digest" >/dev/null 2>&1 || true
   done
   printf '%s@%s is the index of %s@%s (linux/amd64, linux/arm64) and pulls without credentials\n' "$COPY" "$digest" "$UPSTREAM" "$digest"
 }
