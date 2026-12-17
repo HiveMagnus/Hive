@@ -598,7 +598,7 @@
       }
     },
     "hivexui": {
-      "image": "ghcr.io/hivemagnus/hivexui-ops@sha256:fdca12653c0ec4c5f09c0ab97073e1c0b451c450138bc5d19560b9e3ef2a59ab",
+      "image": "ghcr.io/hivemagnus/hivexui-ops@sha256:8d38ea272d2cacec5f4d6eec5365d565c49dfec21460c04118452bcd36a3a226",
       "kind": "static-ui",
       "service": {
         "user": "101:101",
@@ -616,7 +616,7 @@
           "retries": 20
         }
       },
-      "version": "0.29.0",
+      "version": "0.30.0",
       "catalog": {
         "displayName": "HiveXUI",
         "description": "The browser console for every installed Hive:Magnus product.",
@@ -694,7 +694,7 @@
       }
     },
     "magnus": {
-      "image": "ghcr.io/hivemagnus/magnus-server@sha256:3020ec7d4477a13f1d452378ab7f7871d4d2766014f3967323e57b1b7f38064e",
+      "image": "ghcr.io/hivemagnus/magnus-server@sha256:f020122f713b6f653e9b72c73788a142b7e4438a9b7da9aa691a6aeb48444ed3",
       "kind": "application",
       "storageFormat": "magnus-v2",
       "requiresLocal": [
@@ -729,7 +729,7 @@
         }
       },
       "initialization": {
-        "image": "ghcr.io/hivemagnus/magnus-server@sha256:3020ec7d4477a13f1d452378ab7f7871d4d2766014f3967323e57b1b7f38064e",
+        "image": "ghcr.io/hivemagnus/magnus-server@sha256:f020122f713b6f653e9b72c73788a142b7e4438a9b7da9aa691a6aeb48444ed3",
         "command": [
           "migrate"
         ],
@@ -746,7 +746,7 @@
           "migrate"
         ]
       },
-      "version": "4.7.3",
+      "version": "4.8.0",
       "embermendProtocol": 1,
       "upgrade": {
         "minUpgradeFrom": "4.0.0",
@@ -759,9 +759,9 @@
         ]
       },
       "agentPackage": {
-        "integrity": "sha512-zAQxsbTk9uVkmIuKaU46RREIXhSpxQkKGLoUv93UedaE5iieAukDrFo6ufFQaUowBZmDw3FNrdwl8eNTbHCk6w==",
+        "integrity": "sha512-fO7KemRvFWHHNcJ/pq+sPXZ3Mf7+DwNK164sDL4LoF1kIxqXyneeor5rAAF15eXdM3Ppr40ItdJ/DFcR8lzjbw==",
         "name": "@hivemagnus/magnus-agent",
-        "version": "4.7.3"
+        "version": "4.8.0"
       },
       "reviewedExtensions": {
         "version": 4,
@@ -811,7 +811,7 @@
       }
     },
     "magnus-gateway": {
-      "image": "ghcr.io/hivemagnus/magnus-fleet-gateway@sha256:fa890b6a2f33f265ed5e44b75406cc19bfba3be881502762a006a335680c9973",
+      "image": "ghcr.io/hivemagnus/magnus-fleet-gateway@sha256:99af470087f112dd650d6949d9aa4d734683a98999fe046563f176c7ac1bc49e",
       "kind": "application",
       "storageFormat": "magnus-gateway-known-hosts-v1",
       "requiresLocal": [
@@ -836,7 +836,7 @@
           "start_period": "5s"
         }
       },
-      "version": "4.7.3",
+      "version": "4.8.0",
       "catalog": {
         "displayName": "Magnus Fleet Gateway",
         "description": "Optional web terminal for the Magnus console. Holds the restricted SSH key. Off unless selected.",

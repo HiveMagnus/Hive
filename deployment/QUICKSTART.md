@@ -222,7 +222,7 @@ reported issue and run `./hive.sh post-upgrade` to check again.
 | [4.0.13](../UPGRADING.md#suite-4013-preference-recovery-and-model-pins) | 4.0.12 Ops and Agents | No | Upgrade Ops first, then each linked Agent. Check reviewed list 4, Emberpath and HiveMem. |
 | [4.0.14](../UPGRADING.md#suite-4014-coordinated-agent-upgrades) | 4.0.13 Ops and Agents | No | Upgrade Ops first. Provide --ops-config for installer-owned native Agents and verify native backup coverage. |
 | [4.0.15](../UPGRADING.md#suite-4015-linked-recovery-and-installation-checks) | 4.0.14 Ops and Agents | No | Upgrade Ops first. Verify timer ownership and native profile backup coverage. Review retained evidence before a repeat restore. |
-| [4.0.16](../UPGRADING.md#suite-4016-product-fixes) | 4.0.15 Ops and Agents | No | Upgrade Ops first. Oathweave enrollment no longer returns iamApiKey. Keep the 4.0.15 controller for rollback. |
+| [4.0.16](../UPGRADING.md#suite-4016-product-fixes) | 4.0.15 Ops and Agents | No | Upgrade Ops first. Update native Magnus agents to 4.8.0. Oathweave enrollment no longer returns iamApiKey. Keep the 4.0.15 controller for rollback. |
 <!-- upgrade-matrix:end -->
 
 </details>

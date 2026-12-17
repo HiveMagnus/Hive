@@ -48,6 +48,13 @@ stream now starts at the end of the log; read history from the audit list.
 Ardent Project Studio 0.16.0 sends ChatterMost announcements only when its incoming webhook is
 configured. The suite does not configure one.
 
+Update each native Magnus agent to the pinned 4.8.0 package with
+`./hive.sh magnus-agent install --config agents.json --release 4.0.16`; it keeps the node key.
+Agents report their running Node.js and Zstandard versions only from 4.8.0, and older agents
+show as unknown on the Nodes page. The package does not replace Node: when a node matches the
+December 2026 Node.js security release, update the Node executable its service uses to 24.24.0,
+26.15.0 or a later supported patch and restart the agent.
+
 To return to 4.0.15, roll back Ops with the 4.0.15 controller and restore the Agent from its
 pre-upgrade archive with the same controller, following the
 [linked restore review](deployment/BACKUPS.md#linked-agent-restore).

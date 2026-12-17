@@ -7,9 +7,9 @@
     "protocol": 1
   },
   "magnusAgent": {
-    "integrity": "sha512-zAQxsbTk9uVkmIuKaU46RREIXhSpxQkKGLoUv93UedaE5iieAukDrFo6ufFQaUowBZmDw3FNrdwl8eNTbHCk6w==",
+    "integrity": "sha512-fO7KemRvFWHHNcJ/pq+sPXZ3Mf7+DwNK164sDL4LoF1kIxqXyneeor5rAAF15eXdM3Ppr40ItdJ/DFcR8lzjbw==",
     "name": "@hivemagnus/magnus-agent",
-    "version": "4.7.3"
+    "version": "4.8.0"
   },
   "products": {
     "ardentstudio": {
@@ -93,20 +93,20 @@
       "version": "1.15.0"
     },
     "hivexui": {
-      "image": "ghcr.io/hivemagnus/hivexui-ops:0.29.0",
+      "image": "ghcr.io/hivemagnus/hivexui-ops:0.30.0",
       "platforms": [
         "linux/amd64",
         "linux/arm64"
       ],
-      "version": "0.29.0"
+      "version": "0.30.0"
     },
     "hivexui-agents": {
-      "image": "ghcr.io/hivemagnus/hivexui-agents:0.29.0",
+      "image": "ghcr.io/hivemagnus/hivexui-agents:0.30.0",
       "platforms": [
         "linux/amd64",
         "linux/arm64"
       ],
-      "version": "0.29.0"
+      "version": "0.30.0"
     },
     "ingress": {
       "image": "ghcr.io/hivemagnus/hive-ingress:2.0.13",
@@ -118,20 +118,20 @@
     },
     "magnus": {
       "embermendProtocol": 1,
-      "image": "ghcr.io/hivemagnus/magnus-server:4.7.3",
+      "image": "ghcr.io/hivemagnus/magnus-server:4.8.0",
       "platforms": [
         "linux/amd64",
         "linux/arm64"
       ],
-      "version": "4.7.3"
+      "version": "4.8.0"
     },
     "magnus-gateway": {
-      "image": "ghcr.io/hivemagnus/magnus-fleet-gateway:4.7.3",
+      "image": "ghcr.io/hivemagnus/magnus-fleet-gateway:4.8.0",
       "platforms": [
         "linux/amd64",
         "linux/arm64"
       ],
-      "version": "4.7.3"
+      "version": "4.8.0"
     },
     "oathweave": {
       "image": "ghcr.io/hivemagnus/oathweave:2.14.0",

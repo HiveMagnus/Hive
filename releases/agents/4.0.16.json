@@ -476,7 +476,7 @@
       }
     },
     "hivexui": {
-      "image": "ghcr.io/hivemagnus/hivexui-agents@sha256:d8d25b48f4e73e418ec62149e9995607d0c6773ab66135344c4fec213b101891",
+      "image": "ghcr.io/hivemagnus/hivexui-agents@sha256:f24294d6ba146584e0d75e1597bea77c12afbeb420f4a495dd2514772f33d03c",
       "kind": "static-ui",
       "service": {
         "user": "101:101",
@@ -494,7 +494,7 @@
           "retries": 20
         }
       },
-      "version": "0.29.0",
+      "version": "0.30.0",
       "catalog": {
         "displayName": "HiveXUI",
         "description": "The browser console for every installed Hive:Magnus product.",
@@ -581,9 +581,9 @@
     "toolImage": "ghcr.io/hivemagnus/hive-registry@sha256:e7e8466d10c74d7065d5185423b5c7a8b8c9ce8430cc4823150b5ab446db93e0"
   },
   "agentPackage": {
-    "integrity": "sha512-zAQxsbTk9uVkmIuKaU46RREIXhSpxQkKGLoUv93UedaE5iieAukDrFo6ufFQaUowBZmDw3FNrdwl8eNTbHCk6w==",
+    "integrity": "sha512-fO7KemRvFWHHNcJ/pq+sPXZ3Mf7+DwNK164sDL4LoF1kIxqXyneeor5rAAF15eXdM3Ppr40ItdJ/DFcR8lzjbw==",
     "name": "@hivemagnus/magnus-agent",
-    "version": "4.7.3"
+    "version": "4.8.0"
   },
   "reviewedExtensions": {
     "version": 4,

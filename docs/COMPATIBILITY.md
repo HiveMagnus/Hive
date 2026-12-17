@@ -16,10 +16,10 @@ Follow the [upgrade guide](../UPGRADING.md) before changing versions.
 | Ops | embermend-postgres | 18.7 | 18.7 |
 | Ops | embermend-worker | 0.10.0 | 0.9.2 |
 | Ops | hive-registry | 1.10.0 | 1.10.0 |
-| Ops | hivexui | 0.29.0 | 0.29.0 |
+| Ops | hivexui | 0.30.0 | 0.29.0 |
 | Ops | ingress | 2.0.13 | 2.0.13 |
-| Ops | magnus | 4.7.3 | 4.7.3 |
-| Ops | magnus-gateway | 4.7.3 | 4.7.3 |
+| Ops | magnus | 4.8.0 | 4.7.3 |
+| Ops | magnus-gateway | 4.8.0 | 4.7.3 |
 | Ops | magnus-postgres | 17.12 | 17.12 |
 | Ops | magnus-redis | 8.2.12 | 8.2.12 |
 | Ops | oathweave | 2.14.0 | 2.13.1 |
@@ -32,9 +32,9 @@ Follow the [upgrade guide](../UPGRADING.md) before changing versions.
 | Agents | hivemem | 1.20.1 | 1.20.0 |
 | Agents | hivemem-qdrant | 1.18.3 | 1.18.3 |
 | Agents | hiveskills | 1.15.0 | 1.15.0 |
-| Agents | hivexui | 0.29.0 | 0.29.0 |
+| Agents | hivexui | 0.30.0 | 0.29.0 |
 | Agents | ingress | 2.0.13 | 2.0.13 |
-| Agent host | Magnus agent package | 4.7.3 | 4.7.3 |
+| Agent host | Magnus agent package | 4.8.0 | 4.7.3 |
 
 ## Signed manifests and image digests
 
