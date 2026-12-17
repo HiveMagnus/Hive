@@ -97,7 +97,15 @@ export function authorityFetch(authorityFile: string | undefined): typeof fetch 
   }) as typeof fetch;
 }
 
-export type InventoryAuthorizer = (header: string) => Promise<{ ok: true } | { ok: false; status: number; code: string; message: string }>;
+type AuthorizationFailure = { ok: false; status: number; code: string; message: string };
+
+/** A token Oathweave refused keeps its status and reason; anything else means Oathweave is unreachable. */
+function verificationFailure(error: unknown): AuthorizationFailure {
+  if (error instanceof OathweaveError) return { ok: false, status: error.status, code: error.reason, message: error.message };
+  return { ok: false, status: 503, code: 'identity_unavailable', message: 'Oathweave could not be reached' };
+}
+
+export type InventoryAuthorizer = (header: string) => Promise<{ ok: true } | AuthorizationFailure>;
 
 /** Checks a person's Oathweave token: audience hive-registry and the inventory permission. */
 export function inventoryAuthorizer(verifier: OathweaveVerifier): InventoryAuthorizer {
@@ -107,15 +115,14 @@ export function inventoryAuthorizer(verifier: OathweaveVerifier): InventoryAutho
       if (!principal.permissions.includes(INVENTORY_PERMISSION)) return { ok: false, status: 403, code: 'insufficient_permission', message: `The inventory needs ${INVENTORY_PERMISSION}` };
       return { ok: true };
     } catch (error) {
-      if (error instanceof OathweaveError) return { ok: false, status: error.status, code: error.reason, message: error.message };
-      return { ok: false, status: 503, code: 'identity_unavailable', message: 'Oathweave could not be reached' };
+      return verificationFailure(error);
     }
   };
 }
 
 /** Who an Oathweave token on an Agent server route is: an administrator, or one Agent server. */
 export type AgentServerCaller = { kind: 'administrator' } | { kind: 'installation'; installation: string };
-export type AgentServerAuthorizer = (header: string) => Promise<{ ok: true; caller: AgentServerCaller } | { ok: false; status: number; code: string; message: string }>;
+export type AgentServerAuthorizer = (header: string) => Promise<{ ok: true; caller: AgentServerCaller } | AuthorizationFailure>;
 
 /**
  * A person with the inventory permission reads Agent server records like the inventory. A machine
@@ -135,8 +142,7 @@ export function agentServerAuthorizer(verifier: OathweaveVerifier): AgentServerA
       if (typeof installation !== 'string' || !SERVER_ID.test(installation)) return { ok: false, status: 403, code: 'installation_claim_missing', message: `The token names no installation (${INSTALLATION_CLAIM})` };
       return { ok: true, caller: { kind: 'installation', installation } };
     } catch (error) {
-      if (error instanceof OathweaveError) return { ok: false, status: error.status, code: error.reason, message: error.message };
-      return { ok: false, status: 503, code: 'identity_unavailable', message: 'Oathweave could not be reached' };
+      return verificationFailure(error);
     }
   };
 }
