@@ -32,6 +32,26 @@ Retain the signed controller and exact configuration that produced the installed
 returning to that release, follow its [linked restore review](deployment/BACKUPS.md#linked-agent-restore).
 A newer controller cannot add this workflow to a previously signed release.
 
+## Suite 4.0.16 product fixes
+
+From 4.0.15, verify a backup and rehearsal for each server. Upgrade Ops first, check
+sign-in and then upgrade each linked Agent with its existing configuration. Use
+`--ops-config PATH` for installer-owned native profiles. No migration flag is
+required: none of the updated products changes its storage. Verify both versions and the
+link with `status`, `doctor` and `link sync`.
+
+Oathweave 2.14.0 stops returning `iamApiKey` from single-installation enrollment and rotation.
+Clients that read it must stop doing so; nothing accepted the key. Service accounts created by
+earlier enrollments remain, and disabling the enrollment still deactivates them. The audit live
+stream now starts at the end of the log; read history from the audit list.
+
+Ardent Project Studio 0.16.0 sends ChatterMost announcements only when its incoming webhook is
+configured. The suite does not configure one.
+
+To return to 4.0.15, roll back Ops with the 4.0.15 controller and restore the Agent from its
+pre-upgrade archive with the same controller, following the
+[linked restore review](deployment/BACKUPS.md#linked-agent-restore).
+
 ## Suite 4.0.15 linked recovery and installation checks
 
 From 4.0.14, verify a backup and rehearsal for each server. Upgrade Ops first,
