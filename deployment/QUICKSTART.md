@@ -57,7 +57,7 @@ console origin and Magnus listener port. Configure the listener during initial
 setup if you plan to enroll nodes.
 
 ```bash
-./hive.sh install --kind ops --release 4.0.16
+./hive.sh install --kind ops --release 4.0.17
 ```
 
 Sign in to Ops as described in [step 6](#6-sign-in). Open **Agent servers** and
@@ -68,7 +68,7 @@ installation name. Choose core for Emberpath, HiveMem and HiveSkills. Full
 also includes ChatterMost and Emberfold.
 
 ```bash
-./hive.sh install --kind agents --release 4.0.16
+./hive.sh install --kind agents --release 4.0.17
 ```
 
 Supply the Ops origin, installation name and public CA when prompted. Enter
@@ -93,8 +93,8 @@ even while the link is active. The Agent timer retries automatically.
 On each host substitute its own installation ID for `ID`.
 
 ```bash
-./hive.sh status --config ~/.config/hive/ID/installation.json --release 4.0.16
-./hive.sh doctor --config ~/.config/hive/ID/installation.json --release 4.0.16
+./hive.sh status --config ~/.config/hive/ID/installation.json --release 4.0.17
+./hive.sh doctor --config ~/.config/hive/ID/installation.json --release 4.0.17
 ```
 
 On the Agent host also run `./hive.sh link status --config ~/.config/hive/ID/installation.json`
@@ -222,7 +222,8 @@ reported issue and run `./hive.sh post-upgrade` to check again.
 | [4.0.13](../UPGRADING.md#suite-4013-preference-recovery-and-model-pins) | 4.0.12 Ops and Agents | No | Upgrade Ops first, then each linked Agent. Check reviewed list 4, Emberpath and HiveMem. |
 | [4.0.14](../UPGRADING.md#suite-4014-coordinated-agent-upgrades) | 4.0.13 Ops and Agents | No | Upgrade Ops first. Provide --ops-config for installer-owned native Agents and verify native backup coverage. |
 | [4.0.15](../UPGRADING.md#suite-4015-linked-recovery-and-installation-checks) | 4.0.14 Ops and Agents | No | Upgrade Ops first. Verify timer ownership and native profile backup coverage. Review retained evidence before a repeat restore. |
-| [4.0.16](../UPGRADING.md#suite-4016-product-fixes) | 4.0.15 Ops and Agents | No | Upgrade Ops first. Update native Magnus agents to 4.8.0. Oathweave enrollment no longer returns iamApiKey. Keep the 4.0.15 controller for rollback. |
+| [4.0.16](../UPGRADING.md#suite-4016-product-fixes) | Unpublished | No | No published upgrade target. Use 4.0.17. |
+| [4.0.17](../UPGRADING.md#suite-4017-product-fixes) | 4.0.15 Ops and Agents | No | Upgrade Ops first. Update native Magnus agents to 4.8.0. Oathweave enrollment no longer returns iamApiKey. Keep the 4.0.15 controller for rollback. |
 <!-- upgrade-matrix:end -->
 
 </details>
