@@ -78,8 +78,20 @@ async function upgradeAgent({ ops, agent }, { output, from, to, rollback = true 
     host.subsequentWritesReconciled = true;
     const file = join(output, 'restore-review.json');
     writeFileSync(file, JSON.stringify(approval), { flag: 'wx', mode: 0o600 });
-    const restored = spawnSync('bash', [join(import.meta.dirname, 'restore-agent-fixture.sh'), output, agent.config, archive, from],
-      { stdio: 'ignore', timeout: 1200000 });
+    // Show only the controller's errors, so a refused restore says why.
+    const quiet = { stdio: ['ignore', 'ignore', 'inherit'], timeout: 1200000 };
+    let restored;
+    if (host.linkedAgent) {
+      // Controllers with linked restore review (4.0.15 and later) hold the Registry lock
+      // themselves and keep the newer outbox counter and identity receipt. The approval
+      // carries their held view unchanged.
+      assert.equal(host.linkedAgent.pendingWrites, 0);
+      assert(host.linkedAgent.retainedRevision >= host.linkedAgent.archivedRevision);
+      restored = spawnSync('./hive.sh', ['restore', '--archive', archive, '--release', from, '--config', agent.config,
+        '--non-interactive', '--yes', '--reconciliation', file], { ...quiet, cwd: old, env: { ...process.env, HIVE_SETUP_LOCAL: 'no' } });
+    } else {
+      restored = spawnSync('bash', [join(import.meta.dirname, 'restore-agent-fixture.sh'), output, agent.config, archive, from], quiet);
+    }
     assert.equal(restored.status, 0, 'Original controller did not restore the reviewed archive');
     const sync = JSON.parse(command(old, from, 'link', 'sync'));
     assert.equal(sync.status, 'synchronized');
