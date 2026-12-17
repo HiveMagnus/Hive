@@ -214,7 +214,6 @@ native_backup_notice() {
   esac
   return 0
 }
-native_backup_present() { local found; found=$(native_backup_discover) || return 1; jq -e '.present==true' <<< "$found" >/dev/null; }
 native_backup_overlap() {
   local roots
   roots=$(jq -c '.target|{root,install}' <<< "$1") || return 1

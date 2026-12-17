@@ -298,6 +298,10 @@ digest=$(HIVE_ROOT=$checkout hive_controller_digest)
 jq -n --arg digest "$digest" '{version:"9.9.1",controllerSHA256:$digest}' > "$checkout/releases/9.9.1.json"
 jq -n '{version:"9.9.0",controllerSHA256:("0"*64)}' > "$checkout/releases/9.9.0.json"
 [[ $(HIVE_ROOT=$checkout hive_checkout_release) == 9.9.1 ]] || fail 'The checkout release was not found'
+# Only controllerSHA256 pins a controller, not the digest named in another field.
+jq -n --arg digest "$digest" '{version:"9.9.3",controllerSHA256:("0"*64),note:$digest}' > "$checkout/releases/9.9.3.json"
+[[ $(HIVE_ROOT=$checkout hive_checkout_release) == 9.9.1 ]] || fail 'A manifest naming the digest outside controllerSHA256 was chosen'
+rm "$checkout/releases/9.9.3.json"
 cp "$checkout/releases/9.9.1.json" "$checkout/releases/9.9.2.json"
 [[ -z $(HIVE_ROOT=$checkout hive_checkout_release) ]] || fail 'An ambiguous checkout release was chosen'
 # A tagged product-only release can share its controller with a prior release. Renewal

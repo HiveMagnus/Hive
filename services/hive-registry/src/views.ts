@@ -128,7 +128,7 @@ function setupOf(store: InstallationReader) {
  * omits both, so it answers exactly as before. An Agent server's record carries the tenant of the
  * registry it is linked to.
  */
-export function kindOf(installation: InstallationRow | undefined, tenant: string | null | undefined) {
+function kindOf(installation: InstallationRow | undefined, tenant: string | null | undefined) {
   if (!installation || (installation.kind === 'suite' && !tenant)) return {};
   return { kind: installation.kind, ...(tenant ? { tenant } : {}) };
 }

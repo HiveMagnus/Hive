@@ -6,6 +6,11 @@ All notable changes to this project are documented in this file. The format is b
 
 ## [Unreleased]
 
+### Changed
+
+- Internal cleanup: commands such as `status` and `plan` start faster, because the controller
+  hashes its files with one `sha256sum` and reads only the release manifests that name its digest.
+
 ## [4.0.15] - 2026-12-17
 
 ### Changed

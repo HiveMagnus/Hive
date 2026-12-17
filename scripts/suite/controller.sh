@@ -180,17 +180,20 @@ hive_runtime_files() {
     scripts/suite/uninstall.sh scripts/suite/uninstall-host.sh scripts/suite/trial.sh
 }
 hive_controller_digest() {
-  local file
-  while IFS= read -r file; do [[ -f "$HIVE_ROOT/$file" && ! -L "$HIVE_ROOT/$file" ]] || hive_die 'Controller runtime must contain regular bundled source files'; done < <(hive_runtime_files)
-  (cd "$HIVE_ROOT"; hive_runtime_files | while IFS= read -r file; do sha256sum --zero -- "$file"; done) | sha256sum | cut -d ' ' -f1
+  local file files=()
+  while IFS= read -r file; do [[ -f "$HIVE_ROOT/$file" && ! -L "$HIVE_ROOT/$file" ]] || hive_die 'Controller runtime must contain regular bundled source files'; files+=("$file"); done < <(hive_runtime_files)
+  # One sha256sum for every file: the same NUL-terminated lines, in list order, as one run per file.
+  (cd "$HIVE_ROOT"; sha256sum --zero -- "${files[@]}") | sha256sum | cut -d ' ' -f1
 }
 # The sole release that pins this controller, or a unique matching exact checkout tag.
 # Product-only releases can share runtime bytes. In that case a unique matching tag
 # identifies the intended release; an untagged or multiply tagged checkout stays ambiguous.
 hive_checkout_release() {
-  local digest file tag version versions=() tagged=()
+  local digest file tag version versions=() tagged=() candidates=()
   digest=$(hive_controller_digest)
-  for file in "$HIVE_ROOT"/releases/*.json; do
+  # Only a manifest that names the digest can pin it, so jq reads those few, not every release.
+  mapfile -t candidates < <(grep -lF -- "$digest" "$HIVE_ROOT"/releases/*.json 2>/dev/null || true)
+  for file in "${candidates[@]}"; do
     [[ -f "$file" ]] || continue
     if jq -e --arg digest "$digest" '.controllerSHA256==$digest' "$file" >/dev/null 2>&1; then versions+=("$(jq -r .version "$file")"); fi
   done

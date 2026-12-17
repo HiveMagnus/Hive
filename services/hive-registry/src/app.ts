@@ -1,5 +1,5 @@
-import { createHash, timingSafeEqual } from 'node:crypto';
 import type { IncomingMessage, RequestListener, ServerResponse } from 'node:http';
+import { sha256Hex, timingSafeEqualString } from '@hivemagnus/hive-common/secrets';
 import { z } from 'zod';
 import type { AgentServerAuthorizer, AgentServerCaller, InventoryAuthorizer } from './identity.js';
 import { agentObservationsRequest, agentServerRecord, agentServerStatuses, agentSetupItemUpdate, agentSyncRequest, capabilityName, externalProduct, observationsRequest, productId, serverId, setupItemId, setupItemUpdate, syncRequest } from './schema.js';
@@ -25,10 +25,13 @@ type Access = 'public' | 'read' | 'write' | 'invalid';
 type Reply = { status: number; body: unknown; headers?: Record<string, string> };
 
 const maximumBody = 1024 * 1024;
-const hash = (value: string): Buffer => createHash('sha256').update(value).digest();
-const matches = (value: string, expected: string): boolean => timingSafeEqual(hash(value), hash(expected));
+// Both sides are hashed first, so the comparison takes the same time whatever the token's length.
+const matches = (value: string, expected: string): boolean => timingSafeEqualString(sha256Hex(value), sha256Hex(expected));
 const failure = (status: number, code: string, message: string, headers?: Record<string, string>, details?: Record<string, unknown>): Reply => ({ status, body: { error: { code, message, ...details } }, ...(headers ? { headers } : {}) });
 const notFound = (): Reply => failure(404, 'not_found', 'No such registry resource');
+// An Oathweave sign-in the authorizer refused; a 401 names the scheme to retry with.
+const refused = (verdict: { status: number; code: string; message: string }): Reply =>
+  failure(verdict.status, verdict.code, verdict.message, verdict.status === 401 ? { 'WWW-Authenticate': 'Bearer' } : undefined);
 
 class HttpFailure extends Error {
   constructor(readonly reply: Reply) {
@@ -180,7 +183,7 @@ export function createApp(options: AppOptions): RequestListener {
     else {
       if (!options.agentServerAuthorizer) return failure(401, 'invalid_credential', 'Registry credential was not accepted');
       const verdict = await options.agentServerAuthorizer(request.headers.authorization ?? '');
-      if (!verdict.ok) return failure(verdict.status, verdict.code, verdict.message, verdict.status === 401 ? { 'WWW-Authenticate': 'Bearer' } : undefined);
+      if (!verdict.ok) return refused(verdict);
       caller = verdict.caller;
     }
     const tenant = store.installation()?.tenant ?? null;
@@ -256,7 +259,7 @@ export function createApp(options: AppOptions): RequestListener {
       if (level === 'public') return failure(401, 'credential_required', 'The inventory requires an administrator sign-in', { 'WWW-Authenticate': 'Bearer' });
       if (!options.inventoryAuthorizer) return failure(401, 'invalid_credential', 'Registry credential was not accepted');
       const verdict = await options.inventoryAuthorizer(request.headers.authorization ?? '');
-      if (!verdict.ok) return failure(verdict.status, verdict.code, verdict.message, verdict.status === 401 ? { 'WWW-Authenticate': 'Bearer' } : undefined);
+      if (!verdict.ok) return refused(verdict);
       return { status: 200, body: inventoryView(store.installation(), options.installation, store) };
     }
     // The installation summary is public, without its setup checklist. A signed-in administrator
@@ -264,7 +267,7 @@ export function createApp(options: AppOptions): RequestListener {
     // the shared credentials keep reading the private view, which carries it too.
     if (route.length === 1 && route[0] === 'installation' && method === 'GET' && level === 'invalid' && options.inventoryAuthorizer) {
       const verdict = await options.inventoryAuthorizer(request.headers.authorization ?? '');
-      if (!verdict.ok) return failure(verdict.status, verdict.code, verdict.message, verdict.status === 401 ? { 'WWW-Authenticate': 'Bearer' } : undefined);
+      if (!verdict.ok) return refused(verdict);
       return { status: 200, body: signedInInstallation(store.installation(), options.installation, store) };
     }
     if (level === 'invalid') return failure(401, 'invalid_credential', 'Registry credential was not accepted');

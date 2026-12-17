@@ -19,7 +19,7 @@ hive_release_verify_source() {
   for file in "${files[@]}"; do
     [[ $file =~ ^[A-Za-z0-9][A-Za-z0-9._/-]*$ && /$file/ != *'/../'* && -f "$checkout/$file" && ! -L "$checkout/$file" ]] || hive_die 'Invalid release runtime file'
   done
-  digest=$( (cd "$checkout" || exit 1; for file in "${files[@]}"; do sha256sum --zero -- "$file" || exit 1; done) | sha256sum | cut -d ' ' -f1) || hive_die 'Could not hash release controller'
+  digest=$( (cd "$checkout" || exit 1; sha256sum --zero -- "${files[@]}") | sha256sum | cut -d ' ' -f1) || hive_die 'Could not hash release controller'
   [[ $digest == "$(jq -er .controllerSHA256 "$checkout/releases/$version.json")" ]] || hive_die 'Release controller source digest does not match its signed manifest'
 }
 

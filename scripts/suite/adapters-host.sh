@@ -2,7 +2,6 @@
 # Definitions are transported with host-runtime.sh, never sourced from user input.
 adapter_curl() { curl --fail --silent --show-error --proto '=https' --connect-timeout 10 --max-time 1800 --max-redirs 0 "$@"; }
 adapter_download() { curl --fail --silent --show-error --proto '=https' --proto-redir '=https' --location --max-redirs 5 --connect-timeout 10 --max-time 7200 "$@"; }
-adapter_atomic() { printf '%s\n' "$2" | atomic_json "$1"; }
 adapter_profile_boundary() {
   local profile=$1 found
   found=$(find "$profile" \( -type f \( -iname '*.gguf' -o -iname '*.ggml' -o -iname '*.safetensors' \) -o -type d \( -path '*/.ollama/models' -o -path '*/.cache/huggingface/hub' \) \) -print -quit) || die 'Native profile cannot be reviewed safely before installation or backup'
