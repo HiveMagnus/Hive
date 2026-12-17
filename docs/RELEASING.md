@@ -387,6 +387,33 @@ If the current key is compromised, do not rotate with it: a statement signed by 
 proves nothing. Publish a security advisory, and have operators replace `trust/publisher.pub` in
 their checkout after verifying the new fingerprint out of band.
 
+## The Wolfi base copy
+
+Every image built here on Chainguard's Wolfi uses `ghcr.io/hivemagnus/wolfi-base`: a copy of
+`cgr.dev/chainguard/wolfi-base` that serves the upstream multi-architecture index byte for byte.
+Its digest is the upstream digest, so a Dockerfile pins `ghcr.io/hivemagnus/wolfi-base@sha256:DIGEST`
+with the digest upstream published, and scans and provenance of the images built on it name the
+same base digest as before. Builds no longer pull anonymously from cgr.dev, whose rate limit failed
+a release build (BuildKit resolves the base manifest even when every layer is cached). HiveXUI and
+Proser build on the same copy.
+
+The [Wolfi base copy workflow](../.github/workflows/wolfi-base.yml) maintains it:
+
+- For a pull request or a push to `main` that changes a Dockerfile, it copies every digest the
+  Dockerfiles here pin, as tag `digest-<first 16 hex>`, unless the copy has it, and attests a new
+  copy's provenance. It then checks without credentials that the copy and upstream serve the same
+  index, with `linux/amd64` and `linux/arm64`, and that both platforms pull from the copy. Pull
+  requests from forks and from Dependabot only check.
+- On `main`, weekly and when run by hand, it also copies the digest of upstream's `latest` tag and
+  moves the copy's `latest` tag to it. Dependabot updates a digest-only pin to its image's `latest`
+  tag, so its pull requests here and in the product repositories propose a digest the copy has.
+  To pin another upstream digest, first run the workflow from `main` with that `digest`.
+
+`npm test` runs `scripts/release/wolfi-base.sh check`, which refuses a Dockerfile that pulls from
+cgr.dev or names the Wolfi base without a digest. Moving a Dockerfile to the copy changes where the
+build fetches its base, not the image, so it needs no new version in `deployment/images.json`. A
+new base digest does: it changes the image.
+
 ## Residual risks
 
 A vulnerability that stays in a pinned image because no fixed upstream release exists, and that

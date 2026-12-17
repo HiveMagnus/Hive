@@ -29,7 +29,7 @@ RUN --network=none set -eu; target="$(uname -m)-unknown-linux-gnu"; \
     cargo auditable build --frozen --release --features stacktrace --bin qdrant --target "$target"; \
     cp "target/$target/release/qdrant" /qdrant-bin; \
     test "$(/qdrant-bin --hive-build-info)" = 'zstd=10600 cluster=disabled'
-FROM cgr.dev/chainguard/wolfi-base@sha256:b7787f1d3f29dcfb48730372d3515391ac3b218723201a765c94949922676099
+FROM ghcr.io/hivemagnus/wolfi-base@sha256:b7787f1d3f29dcfb48730372d3515391ac3b218723201a765c94949922676099
 # OpenSSL 4.0.4-r0 fixes CVE-2026-107494 and CVE-2026-124709; the explicit versions fail the build if it is missing.
 RUN apk add --no-cache glibc-2.44=2.44-r35 glibc-2.44-locale-posix=2.44-r35 ld-linux-2.44=2.44-r35 libcrypt1-2.44=2.44-r35 \
     libunwind bash ca-certificates tzdata 'openssl-4.0-libssl>=4.0.4-r0' 'openssl-4.0-libcrypto>=4.0.4-r0'

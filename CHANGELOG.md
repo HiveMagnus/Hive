@@ -6,6 +6,12 @@ All notable changes to this project are documented in this file. The format is b
 
 ## [Unreleased]
 
+### Changed
+
+- Internal build change: Hive's images build on `ghcr.io/hivemagnus/wolfi-base`, a copy of
+  Chainguard's Wolfi base with the same digest, instead of pulling from cgr.dev, whose rate limit
+  failed a release build. The published images are unchanged.
+
 ## [4.0.16] - 2026-12-17
 
 ### Changed
