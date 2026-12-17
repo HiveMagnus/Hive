@@ -26,7 +26,9 @@ export async function rehearseEnrollment({ output, origin, tokens, certificate, 
   assert.equal(created.status, 201, 'Durable multi-product enrollment failed; inspect product health and scoped permissions');
   assert.equal(created.body.ok, true);
   assert.equal(created.headers['cache-control'], 'no-store');
-  for (const key of ['iamApiKey', 'routerApiKey', 'memoryToken']) assert.equal(typeof created.body.secrets[key], 'string');
+  for (const key of ['routerApiKey', 'memoryToken']) assert.equal(typeof created.body.secrets[key], 'string');
+  // Oathweave no longer issues the service-account key nothing accepted; earlier pins still return one.
+  assert(created.body.secrets.iamApiKey === undefined || typeof created.body.secrets.iamApiKey === 'string');
   const first = created.body;
   const replay = await request('/api/oathweave/enrollments', { body: policy });
   assert.equal(replay.status, 201); assert.deepEqual(replay.body.secrets, first.secrets); assert.deepEqual(replay.body.identifiers, first.identifiers); assert.equal(replay.body.receiptExpiresAt, first.receiptExpiresAt);
@@ -45,7 +47,8 @@ export async function rehearseEnrollment({ output, origin, tokens, certificate, 
   const operationId = randomUUID();
   const rotated = await request(`/api/oathweave/enrollments/${policy.agentId}/rotate`, { body: { operationId } });
   assert.equal(rotated.status, 200, 'Durable credential rotation failed'); assert.equal(rotated.body.ok, true);
-  for (const key of ['iamApiKey', 'routerApiKey', 'memoryToken']) assert.notEqual(rotated.body.secrets[key], first.secrets[key]);
+  assert.deepEqual(Object.keys(rotated.body.secrets).sort(), Object.keys(first.secrets).sort());
+  for (const key of Object.keys(first.secrets)) assert.notEqual(rotated.body.secrets[key], first.secrets[key]);
   assert.deepEqual(rotated.body.identifiers, first.identifiers);
   const rotateReplay = await request(`/api/oathweave/enrollments/${policy.agentId}/rotate`, { body: { operationId } }); assert.deepEqual(rotateReplay.body.secrets, rotated.body.secrets);
   const rotatedClaims = JSON.parse(Buffer.from(rotated.body.secrets.memoryToken.split('.')[1], 'base64url').toString()); assert.equal(rotatedClaims.exp, claims.exp, 'Rotation extended the original credential deadline');
