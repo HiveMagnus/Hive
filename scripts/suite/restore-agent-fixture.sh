@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # Called only by the disposable Agent upgrade round trip, after a successful
 # rehearsal and review. Never use a live installation as this test's output.
+# Only for original controllers without linked restore review (before 4.0.15):
+# later controllers take the Registry lock themselves and refuse while it is held.
 set -Eeuo pipefail
 umask 077
 output=$1 config=$2 archive=$3 from=$4
