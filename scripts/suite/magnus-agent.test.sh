@@ -106,7 +106,7 @@ request() { # VERSION [INTEGRITY]
 no_secret() { if /usr/bin/grep -nF -e "$node_secret" -e "$result_secret" -e "$reconcile_secret" "$@" | cut -c1-300 >&2; then fail "A secret appeared in $*"; fi; }
 
 # Native enrollment requires the December security fixes on supported release lines.
-for case in 'none false' 'v22.24.0 false' 'v24.22.3 false' 'v24.23.0 false' 'v24.24.0 true' 'v24.30.0 true' 'v25.0.0 false' 'v26.13.1 false' 'v26.14.0 false' 'v26.15.0 true' 'v26.16.0 true'; do
+for case in 'none false' 'v22.24.0 false' 'v24.22.3 false' 'v24.23.0 false' 'v24.24.0 true' 'v24.30.0 true' 'v25.0.0 false' 'v26.13.1 false' 'v26.14.0 false' 'v26.15.0 false' 'v26.15.1 true' 'v26.16.0 true'; do
   read -r version expected <<< "$case"
   if [[ "$version" == none ]]; then rm -f "$temporary/node-version"; else nodes "$version"; fi
   host magnus-agent-preflight '{}' || fail 'preflight failed'
