@@ -57,7 +57,7 @@ console origin and Magnus listener port. Configure the listener during initial
 setup if you plan to enroll nodes.
 
 ```bash
-./hive.sh install --kind ops --release 4.0.17
+./hive.sh install --kind ops --release 4.0.18
 ```
 
 Sign in to Ops as described in [step 6](#6-sign-in). Open **Agent servers** and
@@ -68,7 +68,7 @@ installation name. Choose core for Emberpath, HiveMem and HiveSkills. Full
 also includes ChatterMost and Emberfold.
 
 ```bash
-./hive.sh install --kind agents --release 4.0.17
+./hive.sh install --kind agents --release 4.0.18
 ```
 
 Supply the Ops origin, installation name and public CA when prompted. Enter
@@ -93,8 +93,8 @@ even while the link is active. The Agent timer retries automatically.
 On each host substitute its own installation ID for `ID`.
 
 ```bash
-./hive.sh status --config ~/.config/hive/ID/installation.json --release 4.0.17
-./hive.sh doctor --config ~/.config/hive/ID/installation.json --release 4.0.17
+./hive.sh status --config ~/.config/hive/ID/installation.json --release 4.0.18
+./hive.sh doctor --config ~/.config/hive/ID/installation.json --release 4.0.18
 ```
 
 On the Agent host also run `./hive.sh link status --config ~/.config/hive/ID/installation.json`
@@ -224,6 +224,7 @@ reported issue and run `./hive.sh post-upgrade` to check again.
 | [4.0.15](../UPGRADING.md#suite-4015-linked-recovery-and-installation-checks) | 4.0.14 Ops and Agents | No | Upgrade Ops first. Verify timer ownership and native profile backup coverage. Review retained evidence before a repeat restore. |
 | [4.0.16](../UPGRADING.md#suite-4016-product-fixes) | Unpublished | No | No published upgrade target. Use 4.0.17. |
 | [4.0.17](../UPGRADING.md#suite-4017-product-fixes) | 4.0.15 Ops and Agents | No | Upgrade Ops first. Update native Magnus agents to 4.8.0. Oathweave enrollment no longer returns iamApiKey. Keep the 4.0.15 controller for rollback. |
+| [4.0.18](../UPGRADING.md#suite-4018-nodejs-security-update) | 4.0.15 or 4.0.17 Ops and Agents | No | Upgrade Ops first, then linked Agents. Verify each installation and retain its recovery archive. |
 <!-- upgrade-matrix:end -->
 
 </details>
