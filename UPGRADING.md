@@ -32,7 +32,7 @@ Retain the signed controller and exact configuration that produced the installed
 returning to that release, follow its [linked restore review](deployment/BACKUPS.md#linked-agent-restore).
 A newer controller cannot add this workflow to a previously signed release.
 
-## Suite 4.0.16 product fixes
+## Suite 4.0.17 product fixes
 
 From 4.0.15, verify a backup and rehearsal for each server. Upgrade Ops first, check
 sign-in and then upgrade each linked Agent with its existing configuration. Use
@@ -49,7 +49,7 @@ Ardent Project Studio 0.16.0 sends ChatterMost announcements only when its incom
 configured. The suite does not configure one.
 
 Update each native Magnus agent to the pinned 4.8.0 package with
-`./hive.sh magnus-agent install --config agents.json --release 4.0.16`; it keeps the node key.
+`./hive.sh magnus-agent install --config agents.json --release 4.0.17`; it keeps the node key.
 Agents report their running Node.js and Zstandard versions only from 4.8.0, and older agents
 show as unknown on the Nodes page. The package does not replace Node: when a node matches the
 December 2026 Node.js security release, update the Node executable its service uses to 24.24.0,
@@ -58,6 +58,12 @@ December 2026 Node.js security release, update the Node executable its service u
 To return to 4.0.15, roll back Ops with the 4.0.15 controller and restore the Agent from its
 pre-upgrade archive with the same controller, following the
 [linked restore review](deployment/BACKUPS.md#linked-agent-restore).
+
+## Suite 4.0.16 product fixes
+
+Unpublished and withdrawn. A release check of the return from an Agent upgrade failed in the
+test itself. Use [4.0.17](#suite-4017-product-fixes), with the same product pins and controller,
+for a fresh installation or upgrade from 4.0.15.
 
 ## Suite 4.0.15 linked recovery and installation checks
 
