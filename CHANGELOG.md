@@ -6,11 +6,15 @@ All notable changes to this project are documented in this file. The format is b
 
 ## [Unreleased]
 
+## [4.0.18] - 2026-12-18
+
 ### Security
 
-- Build the shared hardened runtime with Node.js 26.15.1 and require at least
-  26.15.1 on the Node.js 26 line when provisioning a native Magnus agent
-  ([CVE-2026-143945](https://www.cve.org/CVERecord?id=CVE-2026-143945)).
+- Rebuild the affected Ops and Agent images with Node.js 26.15.1 for
+  [CVE-2026-143945](https://nodejs.org/en/blog/vulnerability/december-2026-json-parse-vulnerability).
+  Pin Magnus 4.8.1 and use the patched runtime for Registry, backup and recovery.
+- Require Node.js 26.15.1 or later on the Node.js 26 line when provisioning a native Magnus
+  agent. See the [upgrade guide](UPGRADING.md#suite-4018-nodejs-security-update).
 
 ## [4.0.17] - 2026-12-18
 
