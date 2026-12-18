@@ -26,6 +26,13 @@ Crossing a storage boundary can require restoring the archive and reconciling la
 If a step stops or its outcome is uncertain, [recover the held transaction](deployment/README.md#when-a-command-stops-transactions-and-recovery).
 Never delete receipts to force a retry.
 
+## Native Magnus agent Node.js security update
+
+For [CVE-2026-143945](https://nodejs.org/en/blog/vulnerability/december-2026-json-parse-vulnerability),
+check the Node.js executable used by each running agent. For a service on Node.js 26.0.0
+through 26.15.0, upgrade that executable to 26.15.1 or a later 26.x patch, restart the
+service, and verify a fresh heartbeat. Node.js 24 is unaffected by this CVE.
+
 ### Linked Agent backup and recovery
 
 Retain the signed controller and exact configuration that produced the installed plan. When

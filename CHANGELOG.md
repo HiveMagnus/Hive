@@ -6,6 +6,12 @@ All notable changes to this project are documented in this file. The format is b
 
 ## [Unreleased]
 
+### Security
+
+- Build the shared hardened runtime with Node.js 26.15.1 and require at least
+  26.15.1 on the Node.js 26 line when provisioning a native Magnus agent
+  ([CVE-2026-143945](https://www.cve.org/CVERecord?id=CVE-2026-143945)).
+
 ## [4.0.17] - 2026-12-18
 
 ### Changed
