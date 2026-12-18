@@ -25,8 +25,8 @@ ENGINE_PINS = json.loads((HERE / "prisma-binaries.json").read_text())
 # and SHA-256 of process.execPath in an isolated container before adding a new pin.
 NODE_RUNTIME = "ghcr.io/hivemagnus/hive-node-runtime:26.15.1-1@sha256:14e2fc452bcad0b0a343da1286384710b0046c3911e6e09202ff632e410ef2cc"
 NODE_HASHES = {
-    "amd64": "8d6c23efd53826dd23137d83c44b504c0909357067947bfc3245513ad42027c6",
-    "arm64": "0a641ff36b2298049753e28ff4b53a89d94d2047eff914307920861278f21ce3",
+    "amd64": "6ed25b3b5f44fc7cc4802bd4e71535b0a55a0b693f4d60c7f134b0ee06042a33",
+    "arm64": "62ef2e996f2243b00e542354359321a1fad6325906847ae49f6df1db3c2b5f5b",
 }
 # These identities are evidence of affected copies, never exceptions.
 # Check zstd-sys (not zstd-safe's version suffix) in prisma/prisma-engines
