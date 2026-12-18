@@ -25,7 +25,7 @@ expected_machine=$(nget .machineIdSHA256)
 fqdn=${origin#https://}; fqdn=${fqdn%%:*}
 state="$directory/migration"
 steps="$state/steps"
-utility_image='ghcr.io/hivemagnus/hive-node-runtime:26.15.0-1@sha256:c552e2e4c18ebaffe176d2baf6e1fc8165b8e327161f5595949b374f764b10c5'
+utility_image='ghcr.io/hivemagnus/hive-node-runtime:26.15.1-1@sha256:14e2fc452bcad0b0a343da1286384710b0046c3911e6e09202ff632e410ef2cc'
 candidate="$directory/candidate.$plan.json"
 marker="$root/etc/hive/native-retired-to-suite"
 systemd_dir="$root/etc/systemd/system"

@@ -23,7 +23,7 @@ elf = runpy.run_path(str(HERE / "check-qdrant.py"))
 ENGINE_PINS = json.loads((HERE / "prisma-binaries.json").read_text())
 # On each architecture of the pinned hive-node-runtime compare process.versions.zstd
 # and SHA-256 of process.execPath in an isolated container before adding a new pin.
-NODE_RUNTIME = "ghcr.io/hivemagnus/hive-node-runtime:26.15.0-1@sha256:c552e2e4c18ebaffe176d2baf6e1fc8165b8e327161f5595949b374f764b10c5"
+NODE_RUNTIME = "ghcr.io/hivemagnus/hive-node-runtime:26.15.1-1@sha256:14e2fc452bcad0b0a343da1286384710b0046c3911e6e09202ff632e410ef2cc"
 NODE_HASHES = {
     "amd64": "8d6c23efd53826dd23137d83c44b504c0909357067947bfc3245513ad42027c6",
     "arm64": "0a641ff36b2298049753e28ff4b53a89d94d2047eff914307920861278f21ce3",
