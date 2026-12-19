@@ -20,13 +20,18 @@
 # controller, and again by the agent with the key it pins. Prints the request fragment
 # {version,sha256,list,signature} (the files base64-encoded), or nothing when the release pins none.
 hive_magnus_reviewed_extensions() {
-  local pin list
+  local pin list signature published candidate=false
   pin=$(jq -c '(.components.magnus.reviewedExtensions // .reviewedExtensions) // empty' "$HIVE_MANIFEST") || hive_die 'The release manifest could not be read'
   [[ -n "$pin" ]] || return 0
   jq -e '(.version|type=="number" and .>0 and floor==.) and (.sha256|type=="string" and test("^[a-f0-9]{64}$"))' <<< "$pin" >/dev/null || hive_die 'The release pins an invalid reviewed-extension list'
   list="${HIVE_MANIFEST%.json}.reviewed-extensions.json"
+  if [[ "$HIVE_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+-rc\.[1-9][0-9]*\.[a-f0-9]{12}$ ]]; then candidate=true; fi
   if jq -e '.kind=="agents"' "$HIVE_MANIFEST" >/dev/null; then
-    list="$HIVE_ROOT/releases/$HIVE_VERSION.reviewed-extensions.json"
+    if [[ "$candidate" == true ]]; then
+      list="$(dirname -- "$(dirname -- "$HIVE_MANIFEST")")/${list##*/}"
+    else
+      list="$HIVE_ROOT/releases/$HIVE_VERSION.reviewed-extensions.json"
+    fi
   fi
   [[ -f "$list" && ! -L "$list" && -f "$list.sig" && ! -L "$list.sig" ]] ||
     hive_die "Release $HIVE_VERSION pins signed reviewed-extension list $(jq -r .version <<< "$pin"), but $list or its signature $list.sig is missing; nothing was changed"
@@ -34,7 +39,22 @@ hive_magnus_reviewed_extensions() {
   openssl pkeyutl -verify -pubin -inkey "${HIVE_TRUST_KEY:-$HIVE_ROOT/trust/publisher.pub}" -rawin -in "$list" -sigfile "$list.sig" >/dev/null 2>&1 ||
     hive_die "The signature of $list does not verify with the publisher key; nothing was changed"
   jq -e --argjson pin "$pin" '.schema==1 and .version==$pin.version' "$list" >/dev/null 2>&1 || hive_die "$list is not reviewed-extension list $(jq -r .version <<< "$pin"); nothing was changed"
-  jq -nc --argjson pin "$pin" --arg list "$(base64 -w0 "$list")" --arg signature "$(base64 -w0 "$list.sig")" '{version:$pin.version,sha256:$pin.sha256,list:$list,signature:$signature}'
+  signature=$list.sig
+  if [[ "$candidate" == true ]]; then
+    # The native agent trusts the stable publisher. It can accept an already
+    # reviewed list from a lab only when the exact bytes also have that signature.
+    signature=''
+    for published in "$HIVE_ROOT"/releases/*.reviewed-extensions.json; do
+      [[ -f "$published" && ! -L "$published" && -f "$published.sig" && ! -L "$published.sig" ]] || continue
+      cmp -s -- "$list" "$published" || continue
+      openssl pkeyutl -verify -pubin -inkey "$HIVE_ROOT/trust/publisher.pub" -rawin \
+        -in "$published" -sigfile "$published.sig" >/dev/null 2>&1 || continue
+      signature=$published.sig
+      break
+    done
+    [[ -n "$signature" ]] || hive_die 'The candidate reviewed-extension list has no matching stable publisher signature; the native agent was not changed'
+  fi
+  jq -nc --argjson pin "$pin" --arg list "$(base64 -w0 "$list")" --arg signature "$(base64 -w0 "$signature")" '{version:$pin.version,sha256:$pin.sha256,list:$list,signature:$signature}'
 }
 
 # What the agent host reported for the list (RESULT: {state,version,agentVersion,message} or null).

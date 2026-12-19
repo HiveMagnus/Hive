@@ -542,6 +542,29 @@ write_list() { # VERSION
   jq --argjson version "$1" --arg sha "$(sha256sum "$list" | cut -d' ' -f1)" '.components.magnus.reviewedExtensions={version:$version,sha256:$sha}' "$temporary/release-2.json" > "$temporary/release.json"
 }
 write_list 5
+(
+  source "$ROOT/scripts/suite/controller.sh"
+  source "$ROOT/scripts/suite/magnus-agent.sh"
+  fixture=$temporary/lab-list
+  HIVE_ROOT=$fixture/controller
+  HIVE_VERSION=4.0.9-rc.1.123456789abc
+  HIVE_MANIFEST=$fixture/bundle/agents/4.0.9.json
+  HIVE_TRUST_KEY=$fixture/lab.pub
+  mkdir -p "$HIVE_ROOT/releases" "$HIVE_ROOT/trust" "$(dirname "$HIVE_MANIFEST")"
+  cp "$temporary/list.pub" "$HIVE_ROOT/trust/publisher.pub"
+  openssl pkey -in "$temporary/other.key" -pubout -out "$HIVE_TRUST_KEY"
+  published=$HIVE_ROOT/releases/4.0.8.reviewed-extensions.json
+  candidate=$fixture/bundle/4.0.9.reviewed-extensions.json
+  cp "$list" "$published"
+  cp "$list.sig" "$published.sig"
+  cp "$list" "$candidate"
+  openssl pkeyutl -sign -inkey "$temporary/other.key" -rawin -in "$candidate" -out "$candidate.sig"
+  jq '{kind:"agents",reviewedExtensions:.components.magnus.reviewedExtensions}' "$temporary/release.json" > "$HIVE_MANIFEST"
+  result=$(hive_magnus_reviewed_extensions) || fail 'The linked candidate could not load the reviewed list'
+  jq -r .signature <<< "$result" | base64 -d | cmp -s - "$published.sig" || fail 'The native agent did not receive the stable publisher signature'
+  rm "$published.sig"
+  if (hive_magnus_reviewed_extensions) >/dev/null 2>&1; then fail 'A lab-only signature reached the native agent'; fi
+)
 listed() { HIVE_TRUST_KEY=$temporary/list.pub HIVE_MAGNUS_AGENT_ROOT=$agent HIVE_AGENT_TARGET=fleet controller "$@"; }
 # An agent without the command: installed as before, the list skipped with a note.
 listed install || { cat "$temporary/controller.log" >&2; fail 'An install with a pinned list on an older agent failed'; }
