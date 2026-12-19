@@ -18,6 +18,9 @@ source "$HIVE_ROOT/scripts/suite/guided-setup.sh"
 unset HIVE_SETUP_LOCAL
 hive_die() { printf '%s\\n' "$*" >&2; exit 1; }
 hive_setup_sudo() {
+  if [[ "$*" == *'console-certificate.sh tailscale'* && ${TEST_FAIL_CERT_ONCE:-} == yes && ! -f "$TEST_READY" ]]; then
+    printf '%s\\n' "$*" >> "$TEST_LOG"; touch "$TEST_READY"; return 1
+  fi
   printf '%s\\n' "$*" >> "$TEST_LOG"; touch "$TEST_READY"
   [[ ${TEST_FAIL_HELPER:-} != certificate ]]
 }
@@ -198,6 +201,16 @@ esac
     assert not calls and 'certificate= key=' in transcript
     transcript, calls = run('certificate-declined', ['certificate', 'https://console.example.com'], [('Obtain the console certificate', 'no')])
     assert not calls and 'certificate= key=' in transcript
+    transcript, calls = run('certificate-retry', ['certificate', 'https://console.example.com'],
+                            [('Obtain the console certificate', 'yes'), ('Retry the Tailscale certificate request', 'yes')],
+                            environment={'TEST_FAIL_CERT_ONCE': 'yes'})
+    assert calls.count('console-certificate.sh tailscale') == 2
+    assert 'certificate=/etc/hive/tls/console.crt key=/etc/hive/tls/console.key' in transcript
+    transcript, calls = run('certificate-fallback', ['certificate', 'https://console.example.com'],
+                            [('Obtain the console certificate', 'yes'), ('Retry the Tailscale certificate request', 'no')],
+                            environment={'TEST_FAIL_HELPER': 'certificate'})
+    assert calls.count('console-certificate.sh tailscale') == 1
+    assert 'certificate= key=' in transcript and 'protected private key to continue' in transcript
     transcript, calls = run('terminal', ['terminal'], [('Prepare that account and key', 'yes')])
     assert 'prepare-terminal.sh' in calls and 'account=hive-terminal key=/etc/hive/fleet/gateway-key' in transcript
     transcript, calls = run('terminal-declined', ['terminal'], [('Prepare that account and key', 'no')])

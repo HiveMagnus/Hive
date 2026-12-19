@@ -195,7 +195,12 @@ hive_setup_certificate() {
     printf 'Tailscale can obtain a trusted HTTPS certificate for this console. Its name will appear in public Certificate Transparency logs.\n'
     hive_setup_ask 'Obtain the console certificate with sudo?' || return 0
     printf 'Requesting the certificate from Let'"'"'s Encrypt through Tailscale. This usually takes one to two minutes.\n'
-    hive_setup_sudo bash "$HIVE_ROOT/scripts/console-certificate.sh" tailscale --guided --owner "$(id -un)" --name "$name"
+    while ! hive_setup_sudo bash "$HIVE_ROOT/scripts/console-certificate.sh" tailscale --guided --owner "$(id -un)" --name "$name"; do
+      if ! hive_setup_ask 'Retry the Tailscale certificate request?'; then
+        printf 'Hive: use a certificate for this console name and its protected private key to continue.\n' >&2
+        return 0
+      fi
+    done
   fi
   HIVE_SETUP_CERTIFICATE=/etc/hive/tls/console.crt HIVE_SETUP_PRIVATE_KEY=/etc/hive/tls/console.key HIVE_SETUP_TAILSCALE=true
 }
