@@ -686,22 +686,40 @@ if build --version 4.0.0 --check --inputs "$temporary/kinds-inputs.json" --outpu
 mv "$temporary/agents.hidden" "$agents"
 build --version 4.0.0 --check --inputs "$temporary/kinds-inputs.json" --output "$ops" >/dev/null
 
-# A private registry may change the location, never the pinned index or UI edition.
+# A private registry supplies exact indexes while retaining each image contract.
 lab_dir="$temporary/lab"
-mkdir -p "$lab_dir/agents"
+mkdir -p "$lab_dir/agents" "$lab_dir/stable"
 lab_id=rc.7.111111111111
 base=4.0.0
-jq -n --arg digest "$(printf '%064d' 85)" '{"hivexui":("registry.example.com:5443/lab/hivexui-ops@sha256:"+$digest)}' > "$lab_dir/images.json"
+jq '.datastoreProfile="runtime-2026-12-zstd160"' "$temporary/kinds-inputs.json" > "$lab_dir/inputs.json"
+jq --arg redis "$(digest 81)" --arg qdrant "$(digest 82)" --arg pg17 "$(digest 83)" --arg pg18 "$(digest 84)" '
+  . + {"datastore:redis":("ghcr.io/hivemagnus/hive-redis@"+$redis),
+       "datastore:qdrant":("ghcr.io/hivemagnus/hive-qdrant@"+$qdrant),
+       "datastore:postgres17":("ghcr.io/hivemagnus/hive-postgres@"+$pg17),
+       "datastore:postgres18":("ghcr.io/hivemagnus/hive-postgres@"+$pg18)}
+' "$temporary/kinds-pinned.json" > "$lab_dir/pinned.json"
+build --version "$base" --inputs "$lab_dir/inputs.json" --pinned "$lab_dir/pinned.json" --output "$lab_dir/stable/$base.json" >/dev/null
+jq -n --arg ui "$(digest 85)" --arg redis "$(digest 86)" '{
+  "hivexui":("registry.example.com:5443/lab/hivexui-ops@"+$ui),
+  "datastore:redis":("registry.example.com:5443/lab/hive-redis@"+$redis)
+}' > "$lab_dir/images.json"
 for sub in '' agents/; do
   jq --arg version "$base-$lab_id" --slurpfile images "$lab_dir/images.json" '
-    .version=$version | if .kind=="ops" then .components.hivexui.image=$images[0].hivexui else . end
-  ' "$temporary/kinds/$sub$base.json" > "$lab_dir/$sub$base.json"
+    .version=$version |
+    if .kind=="ops" then
+      .components.hivexui.image=$images[0].hivexui |
+      .components |= with_entries(if (.key | endswith("-redis")) then .value.image=$images[0]["datastore:redis"] else . end)
+    else . end
+  ' "$lab_dir/stable/$sub$base.json" > "$lab_dir/$sub$base.json"
 done
-lab_check=(node "$root/scripts/release/build-suite-manifest.mjs" --version "$base" --check --output "$lab_dir/$base.json" --inputs "$temporary/kinds-inputs.json")
+lab_check=(node "$root/scripts/release/build-suite-manifest.mjs" --version "$base" --check --output "$lab_dir/$base.json" --inputs "$lab_dir/inputs.json")
 lab_args=(--lab-images "$lab_dir/images.json" --lab-id "$lab_id")
 if "${lab_check[@]}" >/dev/null 2>&1; then echo 'Stable verification accepted a private registry' >&2; exit 1; fi
 "${lab_check[@]}" "${lab_args[@]}" >/dev/null
-sed -i 's/5"/6"/' "$lab_dir/images.json"
+cp "$lab_dir/images.json" "$lab_dir/valid-images.json"
+jq '.["datastore:redis"] |= sub("hive-redis"; "hive-qdrant")' "$lab_dir/valid-images.json" > "$lab_dir/images.json"
+if "${lab_check[@]}" "${lab_args[@]}" >/dev/null 2>&1; then echo 'Lab Redis accepted the wrong image repository' >&2; exit 1; fi
+jq --arg digest "$(digest 87)" '.["datastore:redis"] |= sub("sha256:.*"; $digest)' "$lab_dir/valid-images.json" > "$lab_dir/images.json"
 if "${lab_check[@]}" "${lab_args[@]}" >/dev/null 2>&1; then echo 'Lab pin mismatch accepted' >&2; exit 1; fi
 
 # The link and the upgrade floor come together, well formed, and only from suite 4.0.0.

@@ -46,7 +46,10 @@ with a JSON object mapping product names to exact private image references, for 
 ```
 
 Keep the same product basename, edition and required architectures. The Agent UI key is
-`hivexui-agents`. Authenticate Buildx and each lab host independently. For an authenticated
+`hivexui-agents`. To test a rebuilt datastore from the chosen profile, use
+`datastore:redis`, `datastore:qdrant`, `datastore:postgres17` or `datastore:postgres18`.
+These keys retain the profile's version, platforms and storage contract. Authenticate Buildx
+and each lab host independently. For an authenticated
 registry, set `HIVE_LAB_DOCKER_CONFIG` to an absolute, owner-only Docker config file with
 read-only registry access for the scanner. Keep it out of the bundle. Use a registry and CA
 trusted by the hosts and scanner. No plaintext registry or TLS bypass is required.

@@ -177,9 +177,26 @@ class CandidateTest(unittest.TestCase):
     def test_promotion_keeps_dependency_digest(self):
         inputs = {"products": {"example": {"image": "ghcr.io/example/example:1.2.3"}}}
         image = "registry.example.com:5000/team/example@sha256:" + "a" * 64
-        stable = rc.normalized({"image": image, "version": self.label}, self.version, inputs, {"example": image})
+        stable = rc.normalized({"image": image, "version": self.label}, self.version, inputs, {"example": image}, {})
         self.assertEqual(stable["image"], "ghcr.io/example/example@sha256:" + "a" * 64)
         self.assertNotEqual(stable["image"], "ghcr.io/example/example@sha256:" + "b" * 64)
+
+    def test_promotion_keeps_datastore_digest_and_contract(self):
+        tested = "registry.example.com/team/hive-redis@sha256:" + "a" * 64
+        stable = "ghcr.io/example/hive-redis@sha256:" + "b" * 64
+        data = {"version": self.label, "components": {"example-redis": {
+            "image": tested, "storageFormat": "redis-aof-v1",
+        }}}
+        expected = {"components": {"example-redis": {"image": stable}}}
+        images = {"datastore:redis": tested}
+        promoted = rc.normalized(data, self.version, {}, images, expected)
+        self.assertEqual(promoted["components"]["example-redis"], {
+            "image": "ghcr.io/example/hive-redis@sha256:" + "a" * 64,
+            "storageFormat": "redis-aof-v1",
+        })
+        other_role = {"version": self.label, "components": {}}
+        self.assertEqual(rc.normalized(other_role, self.version, {}, images, other_role),
+                         {"version": self.version, "components": {}})
 
 
 if __name__ == "__main__":

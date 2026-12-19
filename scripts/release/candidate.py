@@ -309,13 +309,21 @@ def accept(args, meta):
     print("Signed browser and doctor acceptance", args.evidence)
 
 
-def normalized(data, target, inputs, images):
+def normalized(data, target, inputs, images, stable):
     # Only the RC suffix and explicitly mapped registry locations may change.
     # All digest bytes, init images, contract fields and controller pins survive.
     replacements = {}
     for name, ref in images.items():
-        repository = inputs["products"][name]["image"].rsplit(":", 1)[0]
-        replacements[ref] = repository + "@" + ref.split("@")[1]
+        if name.startswith("datastore:"):
+            components = [key for key, spec in data["components"].items() if spec.get("image") == ref]
+            if not components:
+                continue
+            repositories = {stable["components"][key]["image"].split("@", 1)[0] for key in components}
+            require(len(repositories) == 1, f"Inconsistent stable repository for {name}")
+            repository = repositories.pop()
+        else:
+            repository = inputs["products"][name]["image"].rsplit(":", 1)[0]
+        replacements[ref] = repository + "@" + ref.split("@", 1)[1]
 
     def replace(value):
         if isinstance(value, list):
@@ -353,8 +361,9 @@ def promote(args, meta):
         run("node", RELEASE / "build-suite-manifest.mjs", "--version", version, "--inputs", path,
             "--output", manifest(staged, version, "ops"), cwd=ROOT)
         for kind in KINDS:
-            tested = normalized(read(manifest(args.bundle, version, kind)), version, inputs, images)
-            require(tested == read(manifest(staged, version, kind)), f"Untested {kind} release drift")
+            stable = read(manifest(staged, version, kind))
+            tested = normalized(read(manifest(args.bundle, version, kind)), version, inputs, images, stable)
+            require(tested == stable, f"Untested {kind} release drift")
         source_commit(head)
         write(staged / "comparison.json", dict(source=meta["commit"], candidate=evidence["candidate"],
               acceptance=digest(args.evidence), controller=meta["controller"], release=inventory(staged)))

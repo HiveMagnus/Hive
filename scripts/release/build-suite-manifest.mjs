@@ -145,7 +145,7 @@ if (magnusAgent !== undefined) {
   assert.match(magnusAgent.integrity, /^sha512-[A-Za-z0-9+/]{86}==$/, 'magnusAgent.integrity must be an npm sha512 integrity');
 }
 
-// A lab mirror may supply an unpublished OCI index. Keep the reviewed product
+// A lab mirror may supply an unpublished OCI index. Keep the reviewed image
 // name (including the UI edition), version contract and required platforms.
 // Stable verification never supplies this argument and requires the public repository.
 if (args['lab-images'] !== undefined || args['lab-id'] !== undefined) {
@@ -155,11 +155,12 @@ if (args['lab-images'] !== undefined || args['lab-id'] !== undefined) {
   const mirrors = JSON.parse(readFileSync(args['lab-images'], 'utf8'));
   assert(mirrors && typeof mirrors === 'object' && !Array.isArray(mirrors));
   for (const [name, image] of Object.entries(mirrors)) {
-    assert(Object.hasOwn(products, name), 'Unknown lab product ' + name);
+    assert(Object.hasOwn(references, name), 'Unknown lab image ' + name);
     assert(typeof image === 'string' && /^[a-z0-9][a-z0-9.-]*(?::[0-9]{1,5})?\/(?:[a-z0-9][a-z0-9._-]*\/)*[a-z0-9-]+@sha256:[a-f0-9]{64}$/.test(image),
       name + ': lab image needs a registry and exact index digest');
-    assert.equal(basename(repository(image)), basename(repository(products[name].image)), name + ': wrong product image');
-    references[name] = { ...products[name], image };
+    const reference = references[name];
+    assert.equal(basename(repository(image)), basename(repository(reference.image)), name + ': wrong product image');
+    references[name] = { ...reference, image };
   }
 }
 
@@ -222,7 +223,7 @@ assert.match(controllerSHA256, /^[a-f0-9]{64}$/);
 
 const manifest = coreRelease({ version, images: pinned, user: inputs.user, registryVersion: products['hive-registry'].version });
 addFullComponents(manifest, { images: pinned, user: inputs.user });
-applyDatastoreProfile(manifest, inputs.datastoreProfile, pinned);
+applyDatastoreProfile(manifest, inputs.datastoreProfile, pinned, { lab: args['lab-id'] !== undefined });
 applyStorageRecovery(manifest, inputs.storageRecovery);
 applyProductFormats(manifest, products);
 applyProductInitializations(manifest, products);
