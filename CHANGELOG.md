@@ -6,6 +6,10 @@ All notable changes to this project are documented in this file. The format is b
 
 ## [Unreleased]
 
+### Fixed
+
+- Guided setup can retry Tailscale certificate issuance or continue with operator-supplied HTTPS files after issuance fails.
+
 ### Changed
 
 - Build Hive images from the GHCR copy of Chainguard's Wolfi base. The copy
