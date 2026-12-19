@@ -7,7 +7,7 @@ on:
         type: string
         required: true
       images:
-        description: JSON array of image names, product versions, Dockerfiles, and optional targets and build arguments
+        description: JSON array of image names, product versions, Dockerfiles, and optional source revisions, targets and build arguments
         type: string
         required: true
       only-image:
@@ -41,6 +41,7 @@ jobs:
                 and (.name | matches("^[a-z][a-z0-9-]+$"))
                 and (.version | matches("^[0-9]+[.][0-9]+[.][0-9]+$"))
                 and (.file | matches("^([a-zA-Z0-9_-]+/)*Dockerfile$"))
+                and ((.revision // "") | matches("^([a-f0-9]{40})?$"))
                 and ((.target // "") | matches("^[a-zA-Z0-9_-]*$"))
                 and ((.buildArgs // "") | type == "string")
                 and ((.buildMetadata // false) | type == "boolean")))
@@ -71,6 +72,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ matrix.revision || github.sha }}
           persist-credentials: false
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
       - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
@@ -83,10 +85,12 @@ jobs:
         if: matrix.buildMetadata == true
         env:
           VERSION: ${{ matrix.version }}
+          BUILD_ARGS: ${{ matrix.buildArgs }}
         run: |
           {
             echo 'args<<EOF'
-            printf 'VERSION=%s\nREVISION=%s\nCREATED=%s\n' "$VERSION" "$GITHUB_SHA" "$(git log -1 --format=%cI)"
+            printf '%s\n' "$BUILD_ARGS"
+            printf 'VERSION=%s\nREVISION=%s\nCREATED=%s\n' "$VERSION" "$(git rev-parse HEAD)" "$(git log -1 --format=%cI)"
             echo EOF
           } >> "$GITHUB_OUTPUT"
       - id: build
@@ -101,7 +105,7 @@ jobs:
           provenance: false
           labels: |
             org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
-            org.opencontainers.image.revision=${{ github.sha }}
+            org.opencontainers.image.revision=${{ matrix.revision || github.sha }}
             org.opencontainers.image.version=${{ matrix.version }}
             org.opencontainers.image.licenses=Apache-2.0
       - name: Execute and scan the exact candidate

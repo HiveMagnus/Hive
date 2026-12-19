@@ -7,7 +7,7 @@ ingress and their own edition of HiveXUI.
 
 ## Inspect a release pair
 
-Use the verified 4.0.16 controller for the [Ops example](../examples/ops.json)
+Use the verified 4.0.19 controller for the [Ops example](../examples/ops.json)
 and [Agent example](../examples/agents.json). Run each command on its intended host
 with a local copy of the example.
 
@@ -37,7 +37,7 @@ git clone https://github.com/HiveMagnus/Hive.git hive && cd hive
 ./hive.sh --release latest
 ```
 
-Replace `latest` with an exact version, such as `4.0.16`, to select it explicitly. The launcher
+Replace `latest` with an exact version, such as `4.0.19`, to select it explicitly. The launcher
 resolves `latest` for `install`/`init`, `plan`, `upgrade` and `admin-access`, and reports the exact
 version before starting setup. It retains matching tagged controllers under
 `${XDG_DATA_HOME:-$HOME/.local/share}/hive/releases/`, verifies their clean Git checkout and signed
@@ -66,8 +66,8 @@ new version.
 
 | Image | Built from | Changes from upstream |
 |---|---|---|
-| `hive-registry` | `services/hive-registry/Dockerfile`, built with Node 26.15.0 and run on the shared hardened Node 26.15.0 image | Only runtime dependencies and compiled registry artifacts; no npm, yarn or apt |
-| `hive-node-runtime` 26.15.0-1 | `deployment/runtime/node.Dockerfile` | Digest-pinned official Node security binary on the hardened glibc base, with native-addon libraries and package metadata; verified TLS/HTTP2 and embedded SQLite on both architectures |
+| `hive-registry` | `services/hive-registry/Dockerfile`, built with Node 26.15.1 and run on the shared hardened Node 26.15.1 image | Only runtime dependencies and compiled registry artifacts; no npm, yarn or apt |
+| `hive-node-runtime` 26.15.1-1 | `deployment/runtime/node.Dockerfile` | Digest-pinned official Node security binary on the hardened glibc base, with native-addon libraries and package metadata; verified TLS/HTTP2 and embedded SQLite on both architectures |
 | `hive-ingress` 2.0.13 | `deployment/ingress.Dockerfile` | Caddy 2.11.9 compiled from its pinned Go modules and run on Wolfi as UID 1000, with the existing certificate, configuration and state paths |
 | `hive-postgres` 17.12-2, 18.7-2 | `deployment/datastores/postgres.Dockerfile` | gosu and apt removed. The suite runs PostgreSQL as its non-root service owner, so the entrypoint never reaches its root-only gosu step; initdb and data checksums are unchanged |
 | `hive-redis` 8.2.12-1 | `deployment/datastores/redis.Dockerfile` | Official Redis binaries and modules on Wolfi, with the existing AOF and RDB formats |

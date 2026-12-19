@@ -34,7 +34,7 @@ case "$1 ${2:-}" in
   'compose -f')
     request=$(cat); echo "magnus $(jq -r '.method+" "+.path' <<< "$request")" >> "$state/calls"
     case "$(jq -r '.method+" "+.path' <<< "$request")" in
-      'GET /nodes?pageSize=100') if [[ -e "$state/registered" ]]; then echo '[{"id":"node-1","hostname":"lab.example.ts.net","agentServerId":"trial-agents","status":"ONLINE"}]'; else echo '[]'; fi;;
+      'GET /nodes?pageSize=100') if [[ -e "$state/registered" ]]; then echo '[{"id":"node-1","hostname":"lab.tailnet.example","agentServerId":"trial-agents","status":"ONLINE"}]'; else echo '[]'; fi;;
       'POST /nodes/register') touch "$state/registered"; echo '{"nodeId":"node-1"}';;
       'GET /ardent/installations/node-1') if [[ -e "$state/ardent" ]]; then echo '{"reachable":true,"stagedPackage":{},"installed":{}}'; else echo '{"reachable":true,"stagedPackage":{},"installed":null}'; fi;;
       'POST /ardent/installations/'*) touch "$state/ardent"; echo '{}';;
@@ -95,7 +95,7 @@ release() { # HIVEXUI-VERSION
   jq '.controllerSHA256="fixture"' "$fixture/releases/4.0.14.json" > "$fixture/new" && mv "$fixture/new" "$fixture/releases/4.0.14.json"
 }
 release 0.29.0
-echo '{"BackendState":"Running","CertDomains":["lab.example.ts.net"],"Self":{"DNSName":"lab.example.ts.net."}}' > "$TRIAL_FIXTURE/tailscale.json"
+echo '{"BackendState":"Running","CertDomains":["lab.tailnet.example"],"Self":{"DNSName":"lab.tailnet.example."}}' > "$TRIAL_FIXTURE/tailscale.json"
 
 trial() (
   HIVE_ROOT=$ROOT; source "$ROOT/scripts/suite/controller.sh"; source "$ROOT/scripts/suite/trial.sh"
@@ -147,7 +147,7 @@ grep -Fq 'hive trial-ops install' "$TRIAL_FIXTURE/calls" && fail 'the second run
 [[ $(grep -c 'hive trial-ops magnus-agent issue-node-token' "$TRIAL_FIXTURE/calls") == 2 ]] || fail 'the host agent token was not asked for again'
 grep -Fq 'hive trial-agents join' "$TRIAL_FIXTURE/calls" && fail 'the second run joined again'
 grep -Fq 'They' "$temporary/out" || grep -Fq 'not isolated' "$temporary/out" || fail 'the summary does not say the servers are not isolated'
-grep -Fq 'https://lab.example.ts.net:8443' "$temporary/out" || fail 'the summary misses the Agent address'
+grep -Fq 'https://lab.tailnet.example:8443' "$temporary/out" || fail 'the summary misses the Agent address'
 grep -Eq 'first-password|operator-token' "$temporary/out" && fail 'a credential was printed'
 # Secrets never travel in an argument.
 grep -Eq 'first-password|operator-token' "$TRIAL_FIXTURE/calls" "$TRIAL_FIXTURE/role" "$TRIAL_FIXTURE/assignment" && fail 'a credential was passed as an argument'
@@ -160,8 +160,8 @@ grep -Eq '"(iam|magnus):' "$TRIAL_FIXTURE/role" && fail 'the trial role is wider
 for kind in ops agents; do
   config="$XDG_CONFIG_HOME/hive/trial-$kind/installation.json"
   jq -e --arg kind "$kind" '.trial==true and .kind==$kind and .console.bindAddress=="100.64.0.10" and
-    (if $kind=="ops" then .origin=="https://lab.example.ts.net" and .console.httpsPort==443
-     else .origin=="https://lab.example.ts.net:8443" and .console.httpsPort==8443 and .ops.url=="https://lab.example.ts.net" end) and
+    (if $kind=="ops" then .origin=="https://lab.tailnet.example" and .console.httpsPort==443
+     else .origin=="https://lab.tailnet.example:8443" and .console.httpsPort==8443 and .ops.url=="https://lab.tailnet.example" end) and
     ([.firewall[][]]-["100.64.0.0/10","172.16.0.0/12"]|length==0)' "$config" >/dev/null || fail "unexpected $kind configuration"
   node --input-type=module -e '
     import { readFileSync } from "node:fs";
@@ -177,7 +177,7 @@ for mark in true null; do
   jq --argjson mark "$mark" 'if $mark then . else del(.trial) end' "$XDG_CONFIG_HOME/hive/trial-ops/installation.json" > "$temporary/host.json"
   names=$(HIVE_ROOT=$ROOT; source "$ROOT/scripts/suite/controller.sh"; HIVE_CONFIG="$temporary/host.json" HIVE_ID=trial-ops HIVE_VERSION=4.0.14 HIVE_MANIFEST="$ROOT/releases/4.0.14.json"
     hive_local_docker_group() { :; }; hive_host control $'IFS= read -r packet\njq -c ".magnusControlHostNodes" <<< "$packet"\n')
-  [[ "$names" == "$([[ $mark == true ]] && printf null || printf '["lab.example.ts.net"]')" ]] || fail "unexpected Magnus host names: $names"
+  [[ "$names" == "$([[ $mark == true ]] && printf null || printf '["lab.tailnet.example"]')" ]] || fail "unexpected Magnus host names: $names"
 done
 # The real controller lets a trial's Agent server be uninstalled, and still no other one.
 for mark in true null; do

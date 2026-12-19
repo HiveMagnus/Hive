@@ -3,8 +3,8 @@
   "images": [
     {
       "image": "hive-registry",
-      "version": "2.0.27",
-      "nodeVersion": "26.15.0",
+      "version": "2.0.28",
+      "nodeVersion": "26.15.1",
       "context": "services/hive-registry",
       "file": "services/hive-registry/Dockerfile",
       "check": [
@@ -86,7 +86,7 @@
     },
     {
       "image": "hive-node-runtime",
-      "version": "26.15.0-1",
+      "version": "26.15.1-1",
       "context": "deployment/runtime",
       "file": "deployment/runtime/node.Dockerfile",
       "check": [

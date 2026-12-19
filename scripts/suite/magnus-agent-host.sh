@@ -52,13 +52,13 @@ unit=${MAGNUS_AGENT_UNIT:-/etc/systemd/system/magnus-agent.service}
 entry() { printf '%s/node_modules/%s/dist/index.js\n' "$root" "$package"; }
 # Require the December 2026 security fixes on either supported Node.js release line.
 node_ok() {
-  local version major minor
+  local version major minor patch
   version=$(node --version 2>/dev/null) || return 1
   [[ "$version" =~ ^v([0-9]+)\.([0-9]+)\.([0-9]+)$ ]] || return 1
-  major=${BASH_REMATCH[1]} minor=${BASH_REMATCH[2]}
+  major=${BASH_REMATCH[1]} minor=${BASH_REMATCH[2]} patch=${BASH_REMATCH[3]}
   case "$major" in
     24) (( minor >= 24 ));;
-    26) (( minor >= 15 ));;
+    26) (( minor > 15 || (minor == 15 && patch >= 1) ));;
     *) return 1;;
   esac
 }
@@ -154,7 +154,7 @@ install_node() {
   chmod 0644 /etc/apt/sources.list.d/nodesource.sources
   apt_get update -qq
   apt_get install -y nodejs >/dev/null
-  node_ok || die "Node.js $(node --version 2>/dev/null || echo missing) does not satisfy ^24.24.0 || ^26.15.0"
+  node_ok || die "Node.js $(node --version 2>/dev/null || echo missing) does not satisfy ^24.24.0 || ^26.15.1"
   jq -nc --arg version "$(node --version)" '{node:$version}'
 }
 
@@ -427,7 +427,7 @@ prepare_certificate() {
 
 install_agent() {
   need_root
-  node_ok || die "Node.js $(node --version 2>/dev/null || echo 'is missing and') does not satisfy ^24.24.0 || ^26.15.0"
+  node_ok || die "Node.js $(node --version 2>/dev/null || echo 'is missing and') does not satisfy ^24.24.0 || ^26.15.1"
   local wanted current work tarball changed=false fresh=false enroll=false approved_ca ca_sha control authority control_host existing_control existing_ca unit_root marker
   wanted=$(jq -er .package.version <<< "$request")
   if jq -e '.nodeCredentials=="token"' <<< "$request" >/dev/null; then

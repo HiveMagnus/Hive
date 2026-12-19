@@ -181,7 +181,7 @@ release's bytes only from the controller source of that release's tag.
    skew, upgrade and recovery of the linked Agent server, and both firewall families
    across a Docker restart. The upgrade and skew tests use the previous
    published release of the same kind. Never select the unpublished 4.0.10
-   tag as a baseline. Suite 3 conversion is retired from 4.0.11.
+   or 4.0.16 tags as a baseline. Suite 3 conversion is retired from 4.0.11.
 
    The same checks run nightly. Pull requests touching controller scripts, services,
    deployments, releases or the split workflow run fresh setup and link lifecycle

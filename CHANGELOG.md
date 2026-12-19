@@ -8,18 +8,34 @@ All notable changes to this project are documented in this file. The format is b
 
 ### Changed
 
-- Internal build change: Hive's images build on `ghcr.io/hivemagnus/wolfi-base`, a copy of
-  Chainguard's Wolfi base with the same digest, instead of pulling from cgr.dev, whose rate limit
-  failed a release build. The published images are unchanged.
+- Build Hive images from the GHCR copy of Chainguard's Wolfi base. The copy
+  keeps the upstream digest and avoids anonymous cgr.dev rate limits.
 
-## [4.0.16] - 2026-12-17
+## [4.0.19] - 2026-12-19
+
+- Pin Emberfold 0.11.2 for linked Agent installations that run the Emberfold service. The release retains the existing service and storage contracts. See the [upgrade guide](UPGRADING.md#suite-4019-emberfold-update).
+
+## [4.0.18] - 2026-12-18
+
+### Security
+
+- Rebuild the affected Ops and Agent images with Node.js 26.15.1 for
+  [CVE-2026-143945](https://nodejs.org/en/blog/vulnerability/december-2026-json-parse-vulnerability).
+  Pin Magnus 4.8.1 and use the patched runtime for Registry, backup and recovery.
+- Require Node.js 26.15.1 or later on the Node.js 26 line when provisioning a native Magnus
+  agent. See the [upgrade guide](UPGRADING.md#suite-4018-nodejs-security-update).
+
+## [4.0.17] - 2026-12-18
 
 ### Changed
 
+- Withdraw the unpublished 4.0.16 tag. Its release check of the return from an Agent upgrade
+  held the Agent Registry lock that a 4.0.15 restore takes, so publication stopped. The check now
+  lets the original controller hold that lock itself. Upgrade and release checks start from 4.0.15.
 - Pin Ardent Project Studio 0.16.0, Embermend 0.10.0, Emberpath 2.16.3, HiveMem 1.20.1,
   Oathweave 2.14.0, HiveXUI 0.30.0 and Magnus 4.8.0, including the fleet gateway and native agent
   package. Every other component and the datastores are unchanged from 4.0.15. See the
-  [upgrade guide](UPGRADING.md#suite-4016-product-fixes).
+  [upgrade guide](UPGRADING.md#suite-4017-product-fixes).
 - Oathweave single-installation enrollment no longer returns `iamApiKey` or creates an IAM
   service account. Nothing accepted that key, and linked Hive 4 enrollments never returned it.
   The audit live stream starts at the end of the log or after `Last-Event-ID`.
@@ -45,6 +61,11 @@ All notable changes to this project are documented in this file. The format is b
   buffering it without limit.
 - Ardent Project Studio sends its configured ChatterMost announcements and ends an event stream
   whose access check fails.
+
+## [4.0.16] - 2026-12-17
+
+- Tagged but never published. A release check of the return from an Agent upgrade failed in the
+  test itself. Superseded by 4.0.17 with the same product pins and controller.
 
 ## [4.0.15] - 2026-12-17
 

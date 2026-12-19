@@ -32,7 +32,31 @@ Retain the signed controller and exact configuration that produced the installed
 returning to that release, follow its [linked restore review](deployment/BACKUPS.md#linked-agent-restore).
 A newer controller cannot add this workflow to a previously signed release.
 
-## Suite 4.0.16 product fixes
+## Native Magnus agent Node.js security update
+
+For [CVE-2026-143945](https://nodejs.org/en/blog/vulnerability/december-2026-json-parse-vulnerability),
+check the Node.js executable used by each running agent. For a service on Node.js 26.0.0
+through 26.15.0, upgrade that executable to 26.15.1 or a later 26.x patch, restart the
+service, and verify a fresh heartbeat. Node.js 24 is outside the affected range.
+
+## Suite 4.0.19 Emberfold update
+
+Upgrade from 4.0.18 with the signed 4.0.19 controller. Upgrade Ops first and verify
+sign-in. Upgrade linked Agent servers one at a time with their existing
+configurations and verified recovery archives. The Emberfold update requires no
+storage migration. Run Doctor and link sync after each Agent upgrade.
+
+## Suite 4.0.18 Node.js security update
+
+Upgrade from 4.0.15 or 4.0.17 using the new signed release. Upgrade Ops first and verify
+its health and sign-in before upgrading linked Agent servers one at a time. Use
+`--ops-config PATH` for installer-owned native profiles. Keep the pre-upgrade controller
+and verified recovery archive for each installation.
+
+This update changes the affected container runtimes and pins Magnus 4.8.1. Check
+independently managed services using the [native runtime guidance](#native-magnus-agent-nodejs-security-update).
+
+## Suite 4.0.17 product fixes
 
 From 4.0.15, verify a backup and rehearsal for each server. Upgrade Ops first, check
 sign-in and then upgrade each linked Agent with its existing configuration. Use
@@ -49,7 +73,7 @@ Ardent Project Studio 0.16.0 sends ChatterMost announcements only when its incom
 configured. The suite does not configure one.
 
 Update each native Magnus agent to the pinned 4.8.0 package with
-`./hive.sh magnus-agent install --config agents.json --release 4.0.16`; it keeps the node key.
+`./hive.sh magnus-agent install --config agents.json --release 4.0.17`; it keeps the node key.
 Agents report their running Node.js and Zstandard versions only from 4.8.0, and older agents
 show as unknown on the Nodes page. The package does not replace Node: when a node matches the
 December 2026 Node.js security release, update the Node executable its service uses to 24.24.0,
@@ -58,6 +82,12 @@ December 2026 Node.js security release, update the Node executable its service u
 To return to 4.0.15, roll back Ops with the 4.0.15 controller and restore the Agent from its
 pre-upgrade archive with the same controller, following the
 [linked restore review](deployment/BACKUPS.md#linked-agent-restore).
+
+## Suite 4.0.16 product fixes
+
+Unpublished and withdrawn. A release check of the return from an Agent upgrade failed in the
+test itself. Use [4.0.17](#suite-4017-product-fixes), with the same product pins and controller,
+for a fresh installation or upgrade from 4.0.15.
 
 ## Suite 4.0.15 linked recovery and installation checks
 
