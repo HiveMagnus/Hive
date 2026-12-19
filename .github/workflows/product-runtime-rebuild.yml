@@ -14,6 +14,10 @@ on:
         description: Rebuild one image from the configured list
         type: string
         default: ''
+      rebuild-number:
+        description: Number for a subsequent rebuild with the same product and Node versions
+        type: string
+        default: ''
 
 permissions:
   contents: read
@@ -30,11 +34,15 @@ jobs:
           IMAGES: ${{ inputs.images }}
           NODE_RELEASE: ${{ inputs.node-version }}
           ONLY_IMAGE: ${{ inputs.only-image }}
+          REBUILD_NUMBER: ${{ inputs.rebuild-number }}
         run: |
           set -euo pipefail
           [[ "${GITHUB_REPOSITORY_OWNER,,}" == hivemagnus && "$GITHUB_REF" == refs/heads/main ]]
           [[ "$NODE_RELEASE" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
-          images=$(jq -ce --arg node "$NODE_RELEASE" --arg only "$ONLY_IMAGE" '
+          [[ -z "$REBUILD_NUMBER" || "$REBUILD_NUMBER" =~ ^[1-9][0-9]{0,5}$ ]]
+          suffix="-node$NODE_RELEASE"
+          if [[ -n "$REBUILD_NUMBER" ]]; then suffix+="-r$REBUILD_NUMBER"; fi
+          images=$(jq -ce --arg suffix "$suffix" --arg only "$ONLY_IMAGE" '
             def matches($p): type == "string" and test($p);
             select(type == "array" and length > 0)
             | select(all(.[]; type == "object"
@@ -48,7 +56,7 @@ jobs:
             | select((map(.name) | unique | length) == length)
             | map(select($only == "" or .name == $only))
             | select(length > 0)
-            | map(. + {tag: (.version + "-node" + $node)})
+            | map(. + {tag: (.version + $suffix)})
           ' <<< "$IMAGES")
           native=$(jq -c '[.[] as $image | [{arch:"amd64",runner:"ubuntu-24.04"},{arch:"arm64",runner:"ubuntu-24.04-arm"}][] | $image + .]' <<< "$images")
           printf 'images=%s\nnative=%s\n' "$images" "$native" >> "$GITHUB_OUTPUT"

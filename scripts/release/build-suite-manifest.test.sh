@@ -33,10 +33,13 @@ jq -n '{schema:1,version:"9.9.9",user:"1000:1000",products:({
 jq --arg digest "$(digest 7)" '.products|map_values(.image|sub(":[0-9.]+$";"@"+$digest))' "$temporary/inputs.json" > "$temporary/pinned.json"
 node "$root/scripts/release/build-suite-manifest.mjs" --version 9.9.9 --inputs "$temporary/inputs.json" --pinned "$temporary/pinned.json" --output "$temporary/release.json" >/dev/null
 # A Node rebuild changes the immutable image reference while preserving the product version.
-jq '.products.emberpath.image += "-node26.15.0"' "$temporary/inputs.json" > "$temporary/node-rebuild-inputs.json"
-node "$root/scripts/release/build-suite-manifest.mjs" --version 9.9.9 --inputs "$temporary/node-rebuild-inputs.json" --pinned "$temporary/pinned.json" --output "$temporary/node-rebuild.json" >/dev/null
-cmp "$temporary/release.json" "$temporary/node-rebuild.json"
-for change in '.products.emberpath.image += "-node26.15"' '.products.emberpath.image += "-rc.1"' '.products.emberpath.image += "-node26.15.0" | .products.emberpath.version="1.0.1"'; do
+for suffix in -node26.15.0 -node26.15.0-r2; do
+  jq --arg suffix "$suffix" '.products.emberpath.image += $suffix' "$temporary/inputs.json" > "$temporary/node-rebuild-inputs.json"
+  node "$root/scripts/release/build-suite-manifest.mjs" --version 9.9.9 --inputs "$temporary/node-rebuild-inputs.json" --pinned "$temporary/pinned.json" --output "$temporary/node-rebuild.json" >/dev/null
+  cmp "$temporary/release.json" "$temporary/node-rebuild.json"
+done
+for change in '.products.emberpath.image += "-node26.15"' '.products.emberpath.image += "-rc.1"' \
+  '.products.emberpath.image += "-node26.15.0-r0"' '.products.emberpath.image += "-node26.15.0-r2" | .products.emberpath.version="1.0.1"'; do
   jq "$change" "$temporary/inputs.json" > "$temporary/bad-inputs.json"
   if node "$root/scripts/release/build-suite-manifest.mjs" --version 9.9.9 --inputs "$temporary/bad-inputs.json" --pinned "$temporary/pinned.json" --output "$temporary/bad.json" >/dev/null 2>&1; then
     echo "An invalid product image tag passed: $change" >&2
