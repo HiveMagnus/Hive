@@ -39,6 +39,17 @@ check the Node.js executable used by each running agent. For a service on Node.j
 through 26.15.0, upgrade that executable to 26.15.1 or a later 26.x patch, restart the
 service, and verify a fresh heartbeat. Node.js 24 is outside the affected range.
 
+## Suite 4.0.20 Wolfi glibc update
+
+Upgrade from 4.0.19 using the signed 4.0.20 controller. Upgrade Ops first and
+verify product health and sign-in, then upgrade each linked Agent with its
+existing configuration. Use `--ops-config PATH` for installer-owned native
+profiles. The image rebuilds keep the existing storage contracts.
+
+This release pins Magnus 4.8.3. Verify the enrolled native agent and its
+heartbeat after the upgrade. Check independently managed ingress or relay
+containers against the replacement image digest.
+
 ## Suite 4.0.19 Emberfold update
 
 Upgrade from 4.0.18 with the signed 4.0.19 controller. Upgrade Ops first and verify

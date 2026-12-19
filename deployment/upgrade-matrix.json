@@ -569,6 +569,13 @@
       "flag": "no",
       "note": "Upgrade Ops first, then linked Agents. Verify each installation and retain its recovery archive.",
       "upgrading": "suite-4019-emberfold-update"
+    },
+    {
+      "to": "4.0.20",
+      "from": "4.0.19 Ops and Agents",
+      "flag": "no",
+      "note": "Upgrade Ops first, then linked Agents. Verify the running image digests and retain recovery archives.",
+      "upgrading": "suite-4020-wolfi-glibc-update"
     }
   ]
 }

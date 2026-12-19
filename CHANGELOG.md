@@ -6,15 +6,20 @@ All notable changes to this project are documented in this file. The format is b
 
 ## [Unreleased]
 
+## [4.0.20]
+
 ### Security
 
-- Prepare patched ingress, Redis and shared Node runtime rebuilds for CVE-2026-136270.
+- Rebuild the affected Ops and Agent images with patched Wolfi glibc for [CVE-2026-136270](https://osv.dev/vulnerability/CGA-h49h-6w36-8c5v). Use the patched runtime for Registry, backup and recovery.
+- Pin Magnus 4.8.3 and HiveXUI 0.30.1, including both console editions.
 
 ### Fixed
 
 - Guided setup can retry Tailscale certificate issuance or continue with operator-supplied HTTPS files after issuance fails.
 
 ### Changed
+
+- Signed lab candidates support guided installation on fresh hosts.
 
 - Build Hive images from the GHCR copy of Chainguard's Wolfi base. The copy
   keeps the upstream digest and avoids anonymous cgr.dev rate limits.
