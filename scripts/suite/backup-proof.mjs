@@ -56,7 +56,7 @@ async function sqliteRows(file, scratch) {
 function inContainer(container, code, environment = {}) {
   const result = docker('run', '--rm', '--network', 'container:' + container, '--read-only', '--cap-drop', 'ALL', '--security-opt', 'no-new-privileges:true', '--user', serviceUser,
     ...Object.entries(environment).flatMap(([key, value]) => ['-e', key + '=' + value]), '--mount', `type=bind,source=${join(root, 'scripts/suite')},target=/tools,readonly`,
-    'ghcr.io/hivemagnus/hive-node-runtime:26.15.1-1@sha256:14e2fc452bcad0b0a343da1286384710b0046c3911e6e09202ff632e410ef2cc', 'node', '--no-warnings', '--input-type=module', '-e', code);
+    'ghcr.io/hivemagnus/hive-node-runtime:26.15.1-2@sha256:d9bfda0526b4d8f34c791f8e588aaba6bcacd3cfa4faed71d16f5392a5e40811', 'node', '--no-warnings', '--input-type=module', '-e', code);
   return JSON.parse(result);
 }
 const qdrantPoints = (container, key) => inContainer(container, `
