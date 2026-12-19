@@ -53,7 +53,7 @@ tree_digest_matches() (
   actual=$(LC_ALL="$legacy_locale" sort -z -s -k2b "$work/bytes" | sha256sum) || return 1
   [[ "${actual%% *}" == "$expected" ]]
 )
-recovery_image='ghcr.io/hivemagnus/hive-node-runtime:26.15.1-1@sha256:14e2fc452bcad0b0a343da1286384710b0046c3911e6e09202ff632e410ef2cc'
+recovery_image='ghcr.io/hivemagnus/hive-node-runtime:26.15.1-2@sha256:d9bfda0526b4d8f34c791f8e588aaba6bcacd3cfa4faed71d16f5392a5e40811'
 atomic_json() {
   jq . > "$1.tmp" || return 1
   chmod 600 "$1.tmp" || return 1

@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { applySuiteCatalog, catalogFor, checkCapabilities, checkServiceCapabilities, compareVersions, suiteCatalog } from './suite-catalog.mjs';
-import { addFullComponents, assertDatastoreProfileCurrent, checkReleaseLink, checkReleaseUpgrade, coreRelease, CORE_PRODUCTS, FULL_PRODUCTS, OPTIONAL_PRODUCTS, KIND_COMPONENTS, RELEASE_KINDS, SHARED_KIND_COMPONENTS, checkKindComponents, kindComponentNames, kindRelease } from './release-contracts.mjs';
+import { addFullComponents, assertDatastoreProfileCurrent, checkReleaseLink, checkReleaseUpgrade, coreRelease, datastoreProfileReferences, CORE_PRODUCTS, FULL_PRODUCTS, OPTIONAL_PRODUCTS, KIND_COMPONENTS, RELEASE_KINDS, SHARED_KIND_COMPONENTS, checkKindComponents, kindComponentNames, kindRelease } from './release-contracts.mjs';
 
 const withSince = (name, since, run) => {
   const capability = suiteCatalog[name].capabilities['events.v1'];
@@ -227,7 +227,14 @@ test('versions compare numerically, part by part', () => {
   assert.throws(() => assertDatastoreProfileCurrent('3.21.3', 'runtime-2026-11-pg1712-zstd-openssl3510'), /superseded/);
   assert.doesNotThrow(() => assertDatastoreProfileCurrent('3.25.4', 'runtime-2026-12-openssl404'));
   assert.throws(() => assertDatastoreProfileCurrent('3.25.5', 'runtime-2026-12-openssl404'), /superseded/);
-  assert.doesNotThrow(() => assertDatastoreProfileCurrent('9.9.9', 'runtime-2026-12-zstd160'));
+  assert.doesNotThrow(() => assertDatastoreProfileCurrent('4.0.19', 'runtime-2026-12-zstd160'));
+  assert.throws(() => assertDatastoreProfileCurrent('4.0.20', 'runtime-2026-12-zstd160'), /superseded/);
+  assert.doesNotThrow(() => assertDatastoreProfileCurrent('4.0.20', 'runtime-2026-12-glibc'));
+  const old = datastoreProfileReferences('runtime-2026-12-zstd160');
+  const current = datastoreProfileReferences('runtime-2026-12-glibc');
+  assert.deepEqual(current, { ...old, 'datastore:redis': {
+    ...old['datastore:redis'], image: 'ghcr.io/hivemagnus/hive-redis:8.2.12-2',
+  } });
 });
 
 // Suite 4: the components of one release, divided between the Ops and the Agents manifest.
