@@ -146,11 +146,14 @@ export function datastoreProfileComponent(reference) {
   }
   return DATASTORE_COMPONENTS[name][0];
 }
-export function applyDatastoreProfile(manifest, profile, pinned) {
+export function applyDatastoreProfile(manifest, profile, pinned, { lab = false } = {}) {
+  const imagePattern = lab
+    ? /^[a-z0-9][a-z0-9.-]*(?::[0-9]{1,5})?\/[a-z0-9./_-]+@sha256:[a-f0-9]{64}$/
+    : /^[a-z0-9./-]+@sha256:[a-f0-9]{64}$/;
   for (const reference of Object.keys(datastoreProfileReferences(profile))) {
     const name = reference.slice('datastore:'.length);
     const image = pinned[reference];
-    if (typeof image !== 'string' || !/^[a-z0-9./-]+@sha256:[a-f0-9]{64}$/.test(image)) {
+    if (typeof image !== 'string' || !imagePattern.test(image)) {
       throw new Error('The reviewed datastore profile requires every exact image digest');
     }
     for (const component of DATASTORE_COMPONENTS[name]) {
