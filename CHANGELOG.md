@@ -6,6 +6,10 @@ All notable changes to this project are documented in this file. The format is b
 
 ## [Unreleased]
 
+### Security
+
+- Prepare patched ingress, Redis and shared Node runtime rebuilds for CVE-2026-136270.
+
 ### Fixed
 
 - Guided setup can retry Tailscale certificate issuance or continue with operator-supplied HTTPS files after issuance fails.

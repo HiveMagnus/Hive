@@ -15,7 +15,7 @@
     },
     {
       "image": "hive-ingress",
-      "version": "2.0.13",
+      "version": "2.0.14",
       "context": "deployment",
       "file": "deployment/ingress.Dockerfile",
       "check": [
@@ -59,8 +59,8 @@
     },
     {
       "image": "hive-redis",
-      "version": "8.2.12-1",
-      "upgradeFrom": "ghcr.io/hivemagnus/hive-redis@sha256:66a8a60f71746a8fbd81b57014ec7a5ce9a4a0abcdfe740b6de7075f9605ec2e",
+      "version": "8.2.12-2",
+      "upgradeFrom": "ghcr.io/hivemagnus/hive-redis@sha256:68e9be3b371dc92b2c8da48b4f5e20ece659632e267017d08b304ff72cf962fa",
       "context": "deployment/datastores",
       "file": "deployment/datastores/redis.Dockerfile",
       "check": [
@@ -86,7 +86,7 @@
     },
     {
       "image": "hive-node-runtime",
-      "version": "26.15.1-1",
+      "version": "26.15.1-2",
       "context": "deployment/runtime",
       "file": "deployment/runtime/node.Dockerfile",
       "check": [

@@ -62,7 +62,7 @@ const requiredProducts = [...CORE_PRODUCTS, ...FULL_PRODUCTS, ...(kinds ? ['hive
 assert.deepEqual(Object.keys(products).filter((name) => !OPTIONAL_PRODUCTS.includes(name)).sort(), requiredProducts.sort(), 'Inputs must name exactly the suite product images, and optionally ' + OPTIONAL_PRODUCTS.join(', '));
 for (const [name, product] of Object.entries(products)) {
   const tag = typeof product.image === 'string'
-    && /^ghcr\.io\/[a-z0-9-]+\/[a-z0-9-]+:(\d+\.\d+\.\d+)(-node\d+\.\d+\.\d+)?$/.exec(product.image);
+    && /^ghcr\.io\/[a-z0-9-]+\/[a-z0-9-]+:(\d+\.\d+\.\d+)(-node\d+\.\d+\.\d+(?:-r[1-9][0-9]{0,5})?)?$/.exec(product.image);
   assert(tag, name + ': image must be an exact version or Node runtime rebuild tag');
   assert(product.version === undefined || /^\d+\.\d+\.\d+$/.test(product.version), name + ': invalid product version');
   if (tag[2]) assert.equal(tag[1], product.version, name + ': runtime rebuild tag must match the product version');

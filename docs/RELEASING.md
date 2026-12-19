@@ -90,7 +90,9 @@ release's bytes only from the controller source of that release's tag.
    clients.
    For a Node runtime rebuild, a product's **Rebuild runtime images** workflow publishes a
    separate `X.Y.Z-nodeA.B.C` tag after testing and scanning both native architectures. Set the
-   input's `image` to that tag and keep `version` at the application's version.
+   input's `image` to that tag and keep `version` at the application's version. When a runtime
+   rebuild keeps both versions, set a new `rebuild-number` to publish a separate
+   `X.Y.Z-nodeA.B.C-rN` tag.
 2. **Publish the suite images.** The Hive Registry, the ingress and the hardened datastores are built
    from this repository; `deployment/images.json` gives each one's version and base.
    Merge the release candidate to `main`, then run *Actions > Suite release > Run workflow* on
