@@ -6,6 +6,11 @@ All notable changes to this project are documented in this file. The format is b
 
 ## [Unreleased]
 
+### Changed
+
+- Build Hive images from the GHCR copy of Chainguard's Wolfi base. The copy
+  keeps the upstream digest and avoids anonymous cgr.dev rate limits.
+
 ## [4.0.19] - 2026-12-19
 
 - Pin Emberfold 0.11.2 for linked Agent installations that run the Emberfold service. The release retains the existing service and storage contracts. See the [upgrade guide](UPGRADING.md#suite-4019-emberfold-update).

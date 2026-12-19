@@ -1,6 +1,6 @@
 ARG POSTGRES_IMAGE=mirror.gcr.io/library/postgres:17.12-trixie@sha256:dbb9623d5121b5d2c2c9e2fba56e40193cbb3510d4af7f035b1ab1823aff3205
 FROM ${POSTGRES_IMAGE} AS upstream
-FROM cgr.dev/chainguard/wolfi-base@sha256:b7787f1d3f29dcfb48730372d3515391ac3b218723201a765c94949922676099 AS build
+FROM ghcr.io/hivemagnus/wolfi-base@sha256:b7787f1d3f29dcfb48730372d3515391ac3b218723201a765c94949922676099 AS build
 ARG POSTGRES_MAJOR=17
 ARG POSTGRES_VERSION=17.12
 ARG POSTGRES_SHA256=9cf136a703d8ee2f83465c43be4e9e8e7930c82b0bfba13be7e2537be769ac55
@@ -11,7 +11,7 @@ WORKDIR /src
 RUN curl -fsSLo pg.tar.bz2 https://ftp.postgresql.org/pub/source/v${POSTGRES_VERSION}/postgresql-${POSTGRES_VERSION}.tar.bz2 && echo "${POSTGRES_SHA256}  pg.tar.bz2" | sha256sum -c - && tar -xf pg.tar.bz2 --strip-components=1
 # Keep setup failures from falling through to a later build step.
 RUN set -e; ./configure --prefix=/usr --bindir=/usr/lib/postgresql/${POSTGRES_MAJOR}/bin --libdir=/usr/lib/postgresql/${POSTGRES_MAJOR}/lib --datadir=/usr/share/postgresql/${POSTGRES_MAJOR} --with-openssl --with-libedit-preferred --with-uuid=e2fs --with-libxml --with-libxslt --with-icu --with-lz4 --with-zstd --with-gssapi --with-ldap --with-pam && make -j8 world-bin && make DESTDIR=/stage install-world-bin
-FROM cgr.dev/chainguard/wolfi-base@sha256:b7787f1d3f29dcfb48730372d3515391ac3b218723201a765c94949922676099
+FROM ghcr.io/hivemagnus/wolfi-base@sha256:b7787f1d3f29dcfb48730372d3515391ac3b218723201a765c94949922676099
 ARG POSTGRES_MAJOR=17
 ARG POSTGRES_VERSION=17.12
 # OpenSSL 4.0.4-r0 fixes CVE-2026-107494 and CVE-2026-124709; the explicit versions fail the build if it is missing.

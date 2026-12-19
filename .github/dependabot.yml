@@ -34,7 +34,9 @@ updates:
   # Digest-pinned Dockerfile bases: the ingress (golang, caddy), the Node.js runtime image and the
   # Hive Registry builder. The datastore Dockerfiles take their bases from deployment/images.json
   # build arguments, which change through a reviewed datastore profile. A changed base reaches
-  # users only in a new image version (deployment/images.json) and a signed release.
+  # users only in a new image version (deployment/images.json) and a signed release. The Wolfi
+  # base follows the latest tag of ghcr.io/hivemagnus/wolfi-base, which only the Wolfi base copy
+  # workflow moves (docs/RELEASING.md#the-wolfi-base-copy).
   - package-ecosystem: docker
     directories:
       - /deployment
