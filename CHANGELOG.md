@@ -6,6 +6,10 @@ All notable changes to this project are documented in this file. The format is b
 
 ## [Unreleased]
 
+## [4.0.19] - 2026-12-19
+
+- Pin Emberfold 0.11.2 for linked Agent installations that run the Emberfold service. The release retains the existing service and storage contracts. See the [upgrade guide](UPGRADING.md#suite-4019-emberfold-update).
+
 ## [4.0.18] - 2026-12-18
 
 ### Security

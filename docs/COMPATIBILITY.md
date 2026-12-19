@@ -4,7 +4,7 @@ Each column lists the pins from one signed release pair. A dash means the compon
 from that manifest. Optional components appear even when a profile leaves them out.
 Follow the [upgrade guide](../UPGRADING.md) before changing versions.
 
-| Installation | Component | Hive 4.0.18 | Hive 4.0.17 |
+| Installation | Component | Hive 4.0.19 | Hive 4.0.18 |
 | --- | --- | --- | --- |
 | Ops | Link protocol | 1 | 1 |
 | Ops | ardentstudio | 0.16.0 | 0.16.0 |
@@ -18,8 +18,8 @@ Follow the [upgrade guide](../UPGRADING.md) before changing versions.
 | Ops | hive-registry | 1.10.0 | 1.10.0 |
 | Ops | hivexui | 0.30.0 | 0.30.0 |
 | Ops | ingress | 2.0.13 | 2.0.13 |
-| Ops | magnus | 4.8.1 | 4.8.0 |
-| Ops | magnus-gateway | 4.8.1 | 4.8.0 |
+| Ops | magnus | 4.8.1 | 4.8.1 |
+| Ops | magnus-gateway | 4.8.1 | 4.8.1 |
 | Ops | magnus-postgres | 17.12 | 17.12 |
 | Ops | magnus-redis | 8.2.12 | 8.2.12 |
 | Ops | oathweave | 2.14.0 | 2.14.0 |
@@ -27,18 +27,18 @@ Follow the [upgrade guide](../UPGRADING.md) before changing versions.
 | Agents | Link protocol | 1 | 1 |
 | Agents | chattermost | 0.14.3 | 0.14.3 |
 | Agents | chattermost-postgres | 17.12 | 17.12 |
-| Agents | emberfold | 0.11.1 | 0.11.1 |
+| Agents | emberfold | 0.11.2 | 0.11.1 |
 | Agents | emberpath | 2.16.3 | 2.16.3 |
 | Agents | hivemem | 1.20.1 | 1.20.1 |
 | Agents | hivemem-qdrant | 1.18.3 | 1.18.3 |
 | Agents | hiveskills | 1.15.0 | 1.15.0 |
 | Agents | hivexui | 0.30.0 | 0.30.0 |
 | Agents | ingress | 2.0.13 | 2.0.13 |
-| Agent host | Magnus agent package | 4.8.1 | 4.8.0 |
+| Agent host | Magnus agent package | 4.8.1 | 4.8.1 |
 
 ## Signed manifests and image digests
 
+- Hive 4.0.19 ([Ops](../releases/4.0.19.json), [Agents](../releases/agents/4.0.19.json))
 - Hive 4.0.18 ([Ops](../releases/4.0.18.json), [Agents](../releases/agents/4.0.18.json))
-- Hive 4.0.17 ([Ops](../releases/4.0.17.json), [Agents](../releases/agents/4.0.17.json))
 
 Regenerate with `node scripts/release/compatibility.mjs --write` after signing both manifests.

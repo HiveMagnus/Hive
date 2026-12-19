@@ -562,6 +562,13 @@
       "flag": "no",
       "note": "Upgrade Ops first, then linked Agents. Verify each installation and retain its recovery archive.",
       "upgrading": "suite-4018-nodejs-security-update"
+    },
+    {
+      "to": "4.0.19",
+      "from": "4.0.18 Ops and Agents",
+      "flag": "no",
+      "note": "Upgrade Ops first, then linked Agents. Verify each installation and retain its recovery archive.",
+      "upgrading": "suite-4019-emberfold-update"
     }
   ]
 }
