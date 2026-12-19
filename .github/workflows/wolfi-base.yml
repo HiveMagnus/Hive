@@ -1,0 +1,137 @@
+name: Wolfi base copy
+
+# Hive's images, and the product images that build on Wolfi directly, use Chainguard's wolfi-base
+# through ghcr.io/hivemagnus/wolfi-base: the upstream multi-architecture index copied byte for byte,
+# so the copy has the upstream digest. Builds never pull anonymously from cgr.dev, whose rate limit
+# can fail them. scripts/release/wolfi-base.sh does the work; see docs/RELEASING.md.
+# - Pull requests and main, when a Dockerfile, this workflow or the script changes: every digest a
+#   Dockerfile here pins is copied as digest-<first 16 hex> unless the copy has it, then checked
+#   without credentials: the copy and upstream serve the same index, with linux/amd64 and
+#   linux/arm64, and both platforms pull from the copy. A new copy gets a provenance attestation.
+#   Pull requests from forks and from Dependabot only check.
+# - On main (and weekly, and by hand): also copies the digest upstream's latest tag names and moves
+#   the copy's latest tag to it. Dependabot updates a digest-only pin to its image's latest tag, so its
+#   pull requests here and in the product repositories propose a digest the copy already has.
+#   By hand, the digest input copies one exact upstream digest instead (for a product's pin).
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - '**/*Dockerfile'
+      - scripts/release/wolfi-base.sh
+      - .github/workflows/wolfi-base.yml
+  pull_request:
+    paths:
+      - '**/*Dockerfile'
+      - scripts/release/wolfi-base.sh
+      - .github/workflows/wolfi-base.yml
+  schedule:
+    - cron: '41 4 * * 0'
+  workflow_dispatch:
+    inputs:
+      digest:
+        description: Upstream digest to copy (sha256:...); empty to follow upstream's latest tag
+        type: string
+        default: ''
+
+permissions:
+  contents: read
+
+concurrency:
+  group: wolfi-base-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  plan:
+    name: Select the digests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    outputs:
+      digests: ${{ steps.select.outputs.digests }}
+      latest: ${{ steps.select.outputs.latest }}
+      publish: ${{ steps.select.outputs.publish }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Every Dockerfile builds on the copy
+        run: bash scripts/release/wolfi-base.sh check
+      - name: Select
+        id: select
+        env:
+          EVENT: ${{ github.event_name }}
+          REQUESTED: ${{ inputs.digest }}
+          FROM_THIS_REPOSITORY: ${{ github.event.pull_request.head.repo.full_name == github.repository }}
+          ACTOR: ${{ github.actor }}
+        run: |
+          set -Eeuo pipefail
+          mapfile -t digests < <(bash scripts/release/wolfi-base.sh pins)
+          latest= publish=false
+          case "$EVENT" in
+            push|schedule|workflow_dispatch)
+              [[ "$GITHUB_REF" == refs/heads/main ]] || { echo '::error::Copy the Wolfi base from main'; exit 1; }
+              if [[ -n "$REQUESTED" ]]; then
+                [[ "$REQUESTED" =~ ^sha256:[a-f0-9]{64}$ ]] || { echo "::error::Not a digest: $REQUESTED"; exit 1; }
+                digests+=("$REQUESTED")
+              else
+                latest=$(bash scripts/release/wolfi-base.sh upstream-latest)
+                digests+=("$latest")
+              fi
+              publish=true ;;
+            pull_request) [[ "$FROM_THIS_REPOSITORY" != true || "$ACTOR" == 'dependabot[bot]' ]] || publish=true ;;
+          esac
+          matrix=$(printf '%s\n' "${digests[@]}" | sort -u | jq -Rsc 'split("\n") | map(select(length > 0))')
+          [[ $(jq length <<< "$matrix") -gt 0 ]] || { echo '::error::No digest to copy'; exit 1; }
+          printf 'digests=%s\nlatest=%s\npublish=%s\n' "$matrix" "$latest" "$publish" >> "$GITHUB_OUTPUT"
+
+  copy:
+    name: Copy and check ${{ matrix.digest }}
+    needs: plan
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        digest: ${{ fromJSON(needs.plan.outputs.digests) }}
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+      attestations: write
+    env:
+      IMAGE: ghcr.io/hivemagnus/wolfi-base
+      DIGEST: ${{ matrix.digest }}
+      PUBLISH: ${{ needs.plan.outputs.publish }}
+      LATEST: ${{ needs.plan.outputs.latest == matrix.digest }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        if: env.PUBLISH == 'true'
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Copy unless the copy has it
+        id: copy
+        if: env.PUBLISH == 'true'
+        run: |
+          set -Eeuo pipefail
+          option=(); [[ "$LATEST" != true ]] || option=(--latest)
+          status=$(bash scripts/release/wolfi-base.sh copy "$DIGEST" "${option[@]}")
+          echo "status=$status" >> "$GITHUB_OUTPUT"
+          echo "$IMAGE:digest-${DIGEST:7:16}@$DIGEST ($status)" >> "$GITHUB_STEP_SUMMARY"
+          [[ "$LATEST" != true ]] || echo "$IMAGE:latest@$DIGEST" >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        if: steps.copy.outputs.status == 'copied'
+        with:
+          subject-name: ${{ env.IMAGE }}
+          subject-digest: ${{ matrix.digest }}
+          push-to-registry: true
+      - name: Check the copy without credentials
+        run: |
+          set -Eeuo pipefail
+          bash scripts/release/wolfi-base.sh verify "$DIGEST" | tee -a "$GITHUB_STEP_SUMMARY"
