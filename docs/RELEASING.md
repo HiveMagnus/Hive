@@ -510,6 +510,11 @@ images update the glibc 2.44 package revision and retain ICU 79.1 and the
 existing collation receipt. Redis stays at 8.2.12-1. Verify storage reopen,
 backup, isolated restore and rollback against the previous digests.
 
+The `runtime-2026-12-zstd160` profile remains selectable through suite 4.0.19.
+Suite 4.0.20 selects `runtime-2026-12-glibc`, which updates Redis to 8.2.12-2
+for [CVE-2026-136270](https://osv.dev/vulnerability/CGA-h49h-6w36-8c5v).
+Redis keeps its storage format and PostgreSQL and Qdrant keep their previous digests.
+
 ### Static dependencies
 
 Run the following commands from a clean checkout with Docker Buildx, jq,
