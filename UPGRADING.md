@@ -39,6 +39,13 @@ check the Node.js executable used by each running agent. For a service on Node.j
 through 26.15.0, upgrade that executable to 26.15.1 or a later 26.x patch, restart the
 service, and verify a fresh heartbeat. Node.js 24 is outside the affected range.
 
+## Suite 4.0.19 Emberfold update
+
+Upgrade from 4.0.18 with the signed 4.0.19 controller. Upgrade Ops first and verify
+sign-in. Upgrade linked Agent servers one at a time with their existing
+configurations and verified recovery archives. The Emberfold update requires no
+storage migration. Run Doctor and link sync after each Agent upgrade.
+
 ## Suite 4.0.18 Node.js security update
 
 Upgrade from 4.0.15 or 4.0.17 using the new signed release. Upgrade Ops first and verify
