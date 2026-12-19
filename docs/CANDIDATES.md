@@ -38,6 +38,8 @@ A candidate testing a newer Magnus patch can retain the exact native-agent packa
 from the immediately preceding suite release. This retains the reviewed extensions
 and covers the new container with the published agent. Stable promotion requires the
 matching native-agent package and a candidate that tested that combination.
+Native enrollment in a lab also needs an identical reviewed-extension list with a
+stable publisher signature. The agent verifies that signature using its pinned key.
 
 ### Local builds or private images
 
@@ -68,7 +70,24 @@ anchor supplied by the unverified bundle. Transfer just the bundle directory pri
 Keep the directory mode 0700 and the external trust file mode 0600 under the invoking user.
 Never install either key as the publisher key. Never copy the signing key to a deployment.
 
-Use the host's own local installation JSON. The CLI chooses the role from `kind`. Set
+For a fresh guided installation, start in the terminal of each lab host as the
+intended operator. The controller verifies the candidate role and source before
+it offers to prepare the machine with sudo. Have Python 3.10+, jq and OpenSSL
+available to verify the candidate and the selected manifest.
+
+```bash
+"$rc" guided --trust "$trust" --kind ops "$bundle"
+"$rc" guided --trust "$trust" --kind agents "$bundle"
+```
+
+Install Ops first. Create a one-time join token in Ops and compare the Agent
+fingerprint before approving the link. Save the generated configuration for
+subsequent commands with the candidate runner.
+The Ops wizard installs the core services. Use `run --config FILE BUNDLE -- add PRODUCT`
+to test the optional Ops products from the same signed candidate.
+
+For a preconfigured installation, use the host's own local installation JSON.
+The CLI chooses the role from `kind`. Set
 `release` to the bundle name for new configurations. Preserve the existing ID, tenant, TLS
 material, links, directories and settings for upgrades. Prepare prerequisites separately.
 Explicit manifests use the saved configuration path and skip guided host preparation.

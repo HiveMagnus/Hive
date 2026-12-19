@@ -7,6 +7,24 @@ hive_setup_ask() { hive_confirm "$1"; }
 # Set only by the checks below, in this process; never taken from the environment.
 unset HIVE_SETUP_RELEASE_VERIFIED HIVE_SETUP_UNVERIFIED_NOTED HIVE_SETUP_DEFERRED
 
+# The candidate runner checks its bundle against independent lab trust. Verify the
+# selected role manifest and this controller again before running any sudo helper,
+# including after the Docker group refresh re-executes the controller.
+hive_setup_verify_candidate() { # VERSION KIND MANIFEST SIGNATURE LAB_PUBLIC_KEY
+  local version=$1 kind=$2 manifest=$3 signature=$4 trust=$5 digest file
+  [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+-rc\.[1-9][0-9]*\.[a-f0-9]{12}$ && "$kind" =~ ^(ops|agents)$ ]] || return 1
+  for file in "$manifest" "$signature" "$trust"; do
+    [[ -f "$file" && ! -L "$file" ]] || return 1
+  done
+  command -v jq >/dev/null 2>&1 && command -v openssl >/dev/null 2>&1 || return 1
+  openssl pkeyutl -verify -pubin -inkey "$trust" -rawin -in "$manifest" -sigfile "$signature" >/dev/null 2>&1 || return 1
+  digest=$(hive_controller_digest) || return 1
+  jq -e --arg version "$version" --arg kind "$kind" --arg digest "$digest" '
+    .schema==1 and .version==$version and .kind==$kind and .controllerSHA256==$digest
+  ' "$manifest" >/dev/null || return 1
+  HIVE_SETUP_RELEASE_VERIFIED=yes
+}
+
 # True when this checkout is the controller of a signed release: a manifest in releases/ pins
 # exactly these controller files, and its signature verifies with this checkout's publisher key.
 # It needs only sha256sum, grep and openssl, so it also works before setup has installed jq.
@@ -79,7 +97,7 @@ hive_setup_refresh_groups() {
 
 hive_setup_start() {
   HIVE_GUIDED_SETUP=false
-  local command=install option release=false
+  local command=install option release=false version='' kind='' manifest='' signature='' trust=''
   HIVE_SETUP_ARGUMENTS=("$@")
   [[ -t 0 ]] || return 0
   if (($#)) && [[ $1 != --* ]]; then command=$1; shift; fi
@@ -87,13 +105,25 @@ hive_setup_start() {
   while (($#)); do
     option=$1; shift
     case "$option" in
-      --config|--non-interactive|--help|-h|--manifest|--signature|--trust-key) return 0;;
-      --release) (($#)) || return 0; shift; release=true;;
-      --kind) (($#)) || return 0; shift;;
+      --config|--non-interactive|--help|-h) return 0;;
+      --manifest|--signature|--trust-key)
+        [[ ${HIVE_SETUP_CANDIDATE:-} == yes && $# -gt 0 ]] || return 0
+        case "$option" in
+          --manifest) manifest=$1;;
+          --signature) signature=$1;;
+          --trust-key) trust=$1;;
+        esac
+        shift;;
+      --release) (($#)) || return 0; version=$1; shift; release=true;;
+      --kind) (($#)) || return 0; kind=$1; shift;;
       --yes|--relax-auth-limits) ;;
       *) return 0;;
     esac
   done
+  if [[ ${HIVE_SETUP_CANDIDATE:-} == yes ]]; then
+    hive_setup_verify_candidate "$version" "$kind" "$manifest" "$signature" "$trust" ||
+      hive_die 'Guided candidate setup requires jq and a verified role manifest, lab key and controller'
+  fi
   HIVE_GUIDED_SETUP=true
   if [[ ${HIVE_SETUP_LOCAL:-} != yes && ${HIVE_SETUP_LOCAL:-} != no ]]; then
     printf 'Hive can prepare this machine with Docker and the required tools. Remote installations need only the controller tools here.\n'
@@ -266,13 +296,17 @@ hive_setup_next_steps() {
     printf '  - Setup ran in a shell with your new docker group, but the shell you started it from does not\n'
     printf '    have it yet: log out and back in (or run: newgrp docker) before running other Hive commands.\n'
   fi
-  if [[ ! -x "$entry" ]] && hive_setup_ask "Install the hive command in ~/.local/bin, so later commands run this release's controller from any directory?"; then
-    bash "$HIVE_ROOT/hive.sh" entry-point install || true
-  fi
-  if [[ -x "$entry" ]]; then
-    printf '  - Run later commands as hive COMMAND (for example: hive status). Open a new login shell if hive is not found.\n'
+  if [[ ${HIVE_SETUP_CANDIDATE:-} == yes ]]; then
+    printf '  - Keep using the lab candidate runner and the saved configuration for subsequent commands.\n'
   else
-    printf '  - Run later commands from this release'"'"'s checkout: cd %q && ./hive.sh status\n' "$HIVE_ROOT"
+    if [[ ! -x "$entry" ]] && hive_setup_ask "Install the hive command in ~/.local/bin, so later commands run this release's controller from any directory?"; then
+      bash "$HIVE_ROOT/hive.sh" entry-point install || true
+    fi
+    if [[ -x "$entry" ]]; then
+      printf '  - Run later commands as hive COMMAND (for example: hive status). Open a new login shell if hive is not found.\n'
+    else
+      printf '  - Run later commands from this release'"'"'s checkout: cd %q && ./hive.sh status\n' "$HIVE_ROOT"
+    fi
   fi
   local origin directory
   origin=$(jq -r '.origin // empty' "$HIVE_CONFIG")
