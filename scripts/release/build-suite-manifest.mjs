@@ -141,7 +141,7 @@ const magnusAgent = inputs.magnusAgent;
 if (magnusAgent !== undefined) {
   assert.deepEqual(Object.keys(magnusAgent).sort(), ['integrity', 'name', 'version'], 'magnusAgent has name, version and integrity');
   assert.equal(magnusAgent.name, '@hivemagnus/magnus-agent', 'magnusAgent.name must be @hivemagnus/magnus-agent');
-  assert.equal(magnusAgent.version, products.magnus.version, 'magnusAgent.version must be the Magnus version');
+  assert.match(magnusAgent.version, /^\d+\.\d+\.\d+$/, 'magnusAgent.version must be an exact version');
   assert.match(magnusAgent.integrity, /^sha512-[A-Za-z0-9+/]{86}==$/, 'magnusAgent.integrity must be an npm sha512 integrity');
 }
 
@@ -249,7 +249,8 @@ if (inputs.withdrawn !== undefined) {
 const earlier = (existsSync(join(root, 'releases')) ? readdirSync(join(root, 'releases')) : []).filter((name) => /^[0-9]+\.[0-9]+\.[0-9]+\.json$/.test(name)).map((name) => name.slice(0, -5))
   .filter((name) => { const x = name.split('.').map(Number), y = version.split('.').map(Number); return (x[0] - y[0] || x[1] - y[1] || x[2] - y[2]) < 0; })
   .sort((a, b) => { const x = a.split('.').map(Number), y = b.split('.').map(Number); return x[0] - y[0] || x[1] - y[1] || x[2] - y[2]; }).pop();
-for (const entry of (earlier ? JSON.parse(readFileSync(join(root, 'releases', earlier + '.json'), 'utf8')).withdrawn ?? [] : [])) {
+const previousRelease = earlier ? JSON.parse(readFileSync(join(root, 'releases', earlier + '.json'), 'utf8')) : undefined;
+for (const entry of previousRelease?.withdrawn ?? []) {
   assert((manifest.withdrawn ?? []).some((kept) => kept.version === entry.version), `${earlier} withdrew ${entry.version}; keep it in withdrawn`);
 }
 // Each component records the version of what it runs; applySuiteCatalog falls back to the suite version.
@@ -262,6 +263,15 @@ const datastoreVersion = { [DATASTORE_IMAGES.redis]: DATASTORE_VERSIONS.redis, [
 for (const [name, spec] of Object.entries(datastoreReferences)) datastoreVersion[pinned[name]] = spec.version;
 for (const component of Object.values(manifest.components)) if (component.kind === 'datastore') component.version = datastoreVersion[component.image] ?? assert.fail('Unreviewed datastore image ' + component.image);
 if (magnusAgent) {
+  if (magnusAgent.version !== products.magnus.version) {
+    const serverVersion = products.magnus.version;
+    assert(args['lab-id'] !== undefined && /^\d+\.\d+\.\d+$/.test(serverVersion)
+      && magnusAgent.version.split('.').slice(0, 2).join('.') === serverVersion.split('.').slice(0, 2).join('.')
+      && compareVersions(magnusAgent.version, serverVersion) < 0,
+    'magnusAgent.version must match Magnus except for a lab-only patch upgrade');
+    assert.deepEqual(magnusAgent, previousRelease?.components?.magnus?.agentPackage,
+      'The lab must retain the exact native-agent pin from the previous suite release');
+  }
   if (!args.check && !args.pinned) {
     const published = execFileSync('npm', ['view', `${magnusAgent.name}@${magnusAgent.version}`, 'dist.integrity'], { encoding: 'utf8' }).trim();
     assert.equal(published, magnusAgent.integrity, `${magnusAgent.name}@${magnusAgent.version}: the registry integrity differs from the inputs`);
@@ -298,7 +308,7 @@ if (inputs.reviewedExtensions !== undefined) {
     if (source.issued !== undefined) assert.equal(list.issued, source.issued, 'The reviewed-extension list issue time differs from the inputs');
   }
   // Versions only grow: an agent refuses a lower one, so a later release never ships one.
-  const previous = earlier ? JSON.parse(readFileSync(join(root, 'releases', earlier + '.json'), 'utf8')).components?.magnus?.reviewedExtensions : undefined;
+  const previous = previousRelease?.components?.magnus?.reviewedExtensions;
   if (previous) {
     assert(list.version >= previous.version, `The reviewed-extension list version ${list.version} is lower than ${previous.version} in ${earlier}`);
     if (list.version === previous.version) assert.equal(sha256(listBytes), previous.sha256, `${earlier} pins different bytes for reviewed-extension list version ${list.version}; give the list a new version`);

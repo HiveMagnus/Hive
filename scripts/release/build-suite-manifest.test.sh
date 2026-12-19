@@ -721,6 +721,21 @@ jq '.["datastore:redis"] |= sub("hive-redis"; "hive-qdrant")' "$lab_dir/valid-im
 if "${lab_check[@]}" "${lab_args[@]}" >/dev/null 2>&1; then echo 'Lab Redis accepted the wrong image repository' >&2; exit 1; fi
 jq --arg digest "$(digest 87)" '.["datastore:redis"] |= sub("sha256:.*"; $digest)' "$lab_dir/valid-images.json" > "$lab_dir/images.json"
 if "${lab_check[@]}" "${lab_args[@]}" >/dev/null 2>&1; then echo 'Lab pin mismatch accepted' >&2; exit 1; fi
+cp "$lab_dir/valid-images.json" "$lab_dir/images.json"
+
+# A lab can test a new Magnus patch while retaining the preceding native-agent pin.
+mkdir -p "$root/releases"
+jq '{version:"3.99.0",components:{magnus:{agentPackage:.components.magnus.agentPackage}}}' \
+  "$lab_dir/stable/$base.json" > "$root/releases/3.99.0.json"
+jq '.products.magnus.version="1.0.1" | .products.magnus.image |= sub(":1\\.0\\.0$"; ":1.0.1")' \
+  "$lab_dir/inputs.json" > "$lab_dir/new-magnus.json"
+jq '.components.magnus.version="1.0.1"' "$lab_dir/$base.json" > "$lab_dir/new-ops.json"
+mv "$lab_dir/new-ops.json" "$lab_dir/$base.json"
+"${lab_check[@]}" "${lab_args[@]}" --inputs "$lab_dir/new-magnus.json" >/dev/null
+jq '.magnusAgent.integrity="sha512-"+("B"*86)+"=="' "$lab_dir/new-magnus.json" > "$lab_dir/other-agent.json"
+if "${lab_check[@]}" "${lab_args[@]}" --inputs "$lab_dir/other-agent.json" >/dev/null 2>&1; then echo 'Lab accepted a different native-agent pin' >&2; exit 1; fi
+if build --version "$base" --inputs "$lab_dir/new-magnus.json" --pinned "$lab_dir/pinned.json" --output "$lab_dir/stable-refusal.json" >/dev/null 2>&1; then echo 'Stable build accepted a mismatched native-agent pin' >&2; exit 1; fi
+rm "$root/releases/3.99.0.json"
 
 # The link and the upgrade floor come together, well formed, and only from suite 4.0.0.
 for change in 'del(.upgrade)' 'del(.link)' '.link.protocol=0' '.link.accepts=[]' '.link.accepts=[2]' '.link.accepts=[1,1]' '.link.accepts=[2,1]' '.link.extra=true' '.link="1"' \

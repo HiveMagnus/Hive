@@ -34,6 +34,11 @@ Build verifies the current main SHA, resolves the required platforms, scans both
 signs offline in a network namespace, checks the pair and runs controller plans. Raw scan
 reports stay beside the build in the private store.
 
+A candidate testing a newer Magnus patch can retain the exact native-agent package
+from the immediately preceding suite release. This retains the reviewed extensions
+and covers the new container with the published agent. Stable promotion requires the
+matching native-agent package and a candidate that tested that combination.
+
 ### Local builds or private images
 
 Stage locally built multi-platform indexes in an existing lab-only OCI registry. Both hosts
