@@ -233,6 +233,28 @@ def build(args):
     print(destination)
 
 
+def candidate_environment(bundle):
+    # Keep recorded candidate controllers separate from regular installations.
+    state = bundle.parent / (bundle.name + ".state")
+    state.mkdir(mode=0o700, exist_ok=True)
+    protected(state)
+    env = dict(os.environ, XDG_STATE_HOME=str(state))
+    env.pop("HIVE_ALLOW_WITHDRAWN_RELEASE", None)
+    env.pop("HIVE_SETUP_CANDIDATE", None)
+    return env
+
+
+def guided(args, meta):
+    require(os.isatty(0), "Guided installation requires a terminal")
+    bundle = args.bundle.resolve()
+    version = meta["target"] + "-" + meta["id"]
+    file = manifest(bundle, meta["target"], args.kind)
+    env = dict(candidate_environment(bundle), HIVE_SETUP_CANDIDATE="yes")
+    run(bundle / "controller/hive.sh", "install", "--kind", args.kind,
+        "--release", version, "--manifest", file, "--signature", signature(file),
+        "--trust-key", args.trust.resolve(), env=env)
+
+
 def invoke(args, meta):
     bundle = args.bundle.resolve()
     config = read(args.config)
@@ -242,7 +264,7 @@ def invoke(args, meta):
     extra = args.extra
     if extra[:1] == ["--"]:
         extra = extra[1:]
-    require(extra and extra[0] in ("install", "init", "plan", "join", "leave", "link", "status", "doctor",
+    require(extra and extra[0] in ("install", "init", "plan", "join", "leave", "link", "status", "doctor", "add",
             "upgrade", "rollback", "backup", "rehearse", "restore", "post-upgrade", "setup", "agent-servers", "uninstall"),
             "Specify a lab lifecycle command after --")
     forbidden = {"--release", "--manifest", "--signature", "--trust-key", "--config", "--kind",
@@ -253,12 +275,7 @@ def invoke(args, meta):
     command = [bundle / "controller/hive.sh", *extra, "--config", args.config.resolve(),
                "--release", version, "--manifest", file, "--signature", signature(file),
                "--trust-key", args.trust.resolve()]
-    # Never replace a normal operator's recorded stable controller or discover another installation.
-    state = bundle.parent / (bundle.name + ".state")
-    state.mkdir(mode=0o700, exist_ok=True)
-    protected(state)
-    env = dict(os.environ, XDG_STATE_HOME=str(state))
-    env.pop("HIVE_ALLOW_WITHDRAWN_RELEASE", None)
+    env = candidate_environment(bundle)
     if args.proof:
         require(extra[0] == "doctor", "Only doctor produces an installation proof")
         outside(args.proof, ROOT)
@@ -402,7 +419,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     commands = parser.add_subparsers(dest="action", required=True)
     commands.add_parser("keygen").add_argument("directory", type=Path)
-    for name in ("build", "verify", "run", "accept", "promote", "prune"):
+    for name in ("build", "verify", "guided", "run", "accept", "promote", "prune"):
         p = commands.add_parser(name, allow_abbrev=False)
         p.add_argument("--trust", type=Path, required=True, help="independently pinned lab public key")
         if name in ("build", "prune"):
@@ -423,6 +440,8 @@ def main():
             p.add_argument("--config", type=Path, required=True)
             p.add_argument("--proof", type=Path)
             p.add_argument("extra", nargs=argparse.REMAINDER)
+        if name == "guided":
+            p.add_argument("--kind", choices=KINDS, required=True)
         if name == "accept":
             for option in (*KINDS, "browser"):
                 p.add_argument("--" + option, type=Path, required=True)
@@ -442,7 +461,7 @@ def main():
     if args.action == "verify":
         print(meta["commit"], meta["target"] + "-" + meta["id"], digest(args.bundle / "candidate.json"))
     else:
-        {"run": invoke, "accept": accept, "promote": promote}[args.action](args, meta)
+        {"guided": guided, "run": invoke, "accept": accept, "promote": promote}[args.action](args, meta)
 
 
 if __name__ == "__main__":

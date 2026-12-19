@@ -114,6 +114,39 @@ class CandidateTest(unittest.TestCase):
         finally:
             link.unlink()
 
+    def test_guided_selects_the_verified_role_in_a_terminal(self):
+        meta = rc.verify(self.bundle, self.trust)
+        args = SimpleNamespace(bundle=self.bundle, trust=self.trust, kind="agents")
+        with patch.object(rc.os, "isatty", return_value=False), patch.object(rc, "run") as runner:
+            with self.assertRaisesRegex(ValueError, "requires a terminal"):
+                rc.guided(args, meta)
+            runner.assert_not_called()
+        with patch.object(rc.os, "isatty", return_value=True), patch.object(rc, "run") as runner:
+            rc.guided(args, meta)
+            command = runner.call_args.args
+            self.assertEqual(command[1:4], ("install", "--kind", "agents"))
+            self.assertIn(rc.manifest(self.bundle, self.version, "agents"), command)
+            self.assertIn(self.trust, command)
+            self.assertNotIn("--config", command)
+            self.assertEqual(runner.call_args.kwargs["env"]["HIVE_SETUP_CANDIDATE"], "yes")
+
+    def test_guided_preparation_requires_a_matching_signed_controller(self):
+        file = rc.manifest(self.bundle, self.version, "ops")
+        script = ('HIVE_ROOT=$1; source "$1/scripts/suite/controller.sh"; '
+                  'source "$1/scripts/suite/guided-setup.sh"; shift; '
+                  'hive_setup_verify_candidate "$@"')
+        command = ["bash", "-c", script, "test", self.root, self.label]
+        rc.run(*command, "ops", file, rc.signature(file), self.trust)
+        mismatched = self.base / "other-controller.json"
+        rc.write(mismatched, dict(rc.read(file), controllerSHA256="0" * 64))
+        self.seal(mismatched)
+        for kind, candidate_file, sigfile in (
+            ("agents", file, rc.signature(file)),
+            ("ops", mismatched, rc.signature(mismatched)),
+            ("ops", file, rc.signature(mismatched)),
+        ):
+            self.assertNotEqual(subprocess.call(command + [kind, candidate_file, sigfile, self.trust]), 0)
+
     def test_controller_plans_and_stable_isolation(self):
         for kind in rc.KINDS:
             path = rc.manifest(self.bundle, self.version, kind)
