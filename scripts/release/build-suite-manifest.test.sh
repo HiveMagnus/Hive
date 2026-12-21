@@ -636,11 +636,12 @@ assert.throws(() => verifyCodexMemory(() => Buffer.from('modified')), /archive d
 JS
 echo 'Optional Codex Memory metadata passed both signed profiles, historical and tamper checks'
 # The product version boundary changes only the Ops storage contract in correcting releases.
-for pin in 4.0.3:4.6.0 4.0.4:4.5.5 4.0.4:4.6.0; do
+for pin in 4.0.3:4.6.0 4.0.4:4.5.5 4.0.4:4.6.0 4.0.4:5.0.0; do
   suite=${pin%:*}; magnus_version=${pin#*:}
   mkdir -p "$temporary/magnus-$magnus_version"
   jq --arg suite "$suite" --arg magnus "$magnus_version" '
     .version=$suite | .products.magnus |= (.version=$magnus | .image=("ghcr.io/example/magnus-server:"+$magnus)) |
+    .products["magnus-gateway"] |= (.version=$magnus | .image=("ghcr.io/example/magnus-fleet-gateway:"+$magnus)) |
     .magnusAgent.version=$magnus
   ' "$temporary/kinds-inputs.json" > "$temporary/magnus-$suite-$magnus_version.inputs.json"
   build --version "$suite" --inputs "$temporary/magnus-$suite-$magnus_version.inputs.json" --pinned "$temporary/kinds-pinned.json" \
@@ -658,6 +659,23 @@ jq -e --slurpfile agents "$temporary/magnus-4.6.0/agents/4.0.4.json" '
 ' "$magnus_fixed" >/dev/null
 [[ $(bash "$repository/scripts/release/rollback-crossing.sh" "$temporary/magnus-4.6.0/4.0.3.json" "$magnus_fixed") == magnus ]] ||
   { echo 'Magnus schema rollback must restore the pre-migration data' >&2; exit 1; }
+# Magnus release/5.0.0.json has a 4.0.0 floor, no new environment removals or
+# migrations. Keep the cumulative removals and the 4.6.0 storage transition.
+magnus_five="$temporary/magnus-5.0.0/4.0.4.json"
+magnus_five_agents="$temporary/magnus-5.0.0/agents/4.0.4.json"
+jq -e --slurpfile previous "$magnus_fixed" --slurpfile agents "$magnus_five_agents" '
+  .components.magnus as $m |
+  $m.upgrade.minUpgradeFrom=="4.0.0" and $m.upgrade==$previous[0].components.magnus.upgrade and
+  $m.storageFormat=="magnus-v2" and $m.migration==$previous[0].components.magnus.migration and
+  $m.version=="5.0.0" and .components["magnus-gateway"].version==$m.version and
+  $m.agentPackage.version==$m.version and $agents[0].agentPackage==$m.agentPackage
+' "$magnus_five" >/dev/null
+sign "$magnus_five"
+sign "$magnus_five_agents"
+HIVE_RELEASE_MANIFEST="$magnus_five" HIVE_RELEASE_INPUTS="$temporary/magnus-4.0.4-5.0.0.inputs.json" \
+  "$root/scripts/release/check-suite-release.sh" 4.0.4 >/dev/null 2> "$temporary/magnus-check.log" || { cat "$temporary/magnus-check.log" >&2; exit 1; }
+grep -qF 'signed Hive upgrade to Magnus 5.0.0 requires Magnus 4.0.0 or later' "$temporary/magnus-check.log" || { cat "$temporary/magnus-check.log" >&2; echo 'Offline plan did not report the Magnus 5 floor' >&2; exit 1; }
+if grep -qE 'magnus-ui credentials|retire-ui|from Magnus 2\.x' "$temporary/magnus-check.log"; then echo 'Suite plan recommended legacy or standalone steps for Magnus 5' >&2; exit 1; fi
 # Every component keeps the contract it has in a release of one manifest, and none is left out.
 jq --arg integrity "$integrity" '.version="4.0.0" | .products.hivexui.version="1.2.3" |
   .magnusAgent={name:"@hivemagnus/magnus-agent",version:.products.magnus.version,integrity:$integrity}' "$temporary/inputs.json" > "$temporary/whole-inputs.json"
