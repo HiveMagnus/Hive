@@ -1,4 +1,4 @@
-// Exercise a published patch boundary, then a private incompatible link contract.
+// Exercise adjacent published versions, then a private incompatible link contract.
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { readFileSync, writeFileSync } from 'node:fs';
@@ -6,9 +6,11 @@ import { join, resolve } from 'node:path';
 import { installPair } from './split-harness.mjs';
 
 const [, , output, version, address] = process.argv;
-assert.match(version, /^4\.\d+\.[1-9]\d*$/);
-const agentVersion = process.argv[5] ?? execFileSync('bash', ['scripts/release/upgrade-pair.sh', '--to', version],
+assert.match(version, /^4\.\d+\.\d+$/);
+const previous = execFileSync('bash', ['scripts/release/upgrade-pair.sh', '--to', version],
   { encoding: 'utf8' }).trim().split(' ')[0];
+const agentVersion = process.argv[5] ?? previous;
+assert.equal(agentVersion, previous, 'Test the preceding eligible release');
 assert.match(agentVersion, /^4\.\d+\.\d+$/);
 assert.notEqual(agentVersion, version);
 const { agent } = await installPair({ output, version, agentVersion, address });

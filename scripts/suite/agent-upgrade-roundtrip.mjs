@@ -11,6 +11,9 @@ async function upgradeAgent({ ops, agent }, { output, from, to, rollback = true 
   function command(directory, version, ...args) {
     const result = spawnSync('./hive.sh', [...args, '--config', agent.config, '--release', version, '--non-interactive', '--yes'],
       { cwd: directory, encoding: 'utf8', timeout: 1200000, env: { ...process.env, HIVE_SETUP_LOCAL: 'no' } });
+    // The disposable recovery fixture has no external credentials. Keep its
+    // controller diagnostics on stderr and machine-readable results private.
+    if (result.status !== 0 && args[0] === 'rehearse') process.stderr.write(result.stderr ?? '');
     if (result.status !== 0) throw new Error('Agent ' + args[0] + ' failed for ' + version);
     return result.stdout;
   }

@@ -45,6 +45,9 @@ for release in 4.0.9 4.0.10 4.0.11; do
   git -C "$temporary" tag "v$release"
 done
 [[ $(pair) == '4.0.9 4.0.11' ]] || fail 'The unpublished 4.0.10 became the upgrade baseline'
+cp "$temporary/releases/4.0.2.json" "$temporary/releases/4.1.0.json"
+git -C "$temporary" tag v4.1.0
+[[ $(pair --to v4.1.0) == '4.0.11 4.1.0' ]] || fail 'A minor release lost its preceding patch'
 for args in "migrate-split plan" "install --agent-adoption obsolete.json"; do
   if bash "$ROOT/hive.sh" $args --release latest >"$temporary/retired" 2>&1; then fail "Retired migration accepted"; fi
   grep -q "Suite 3 migration is retired" "$temporary/retired" || fail "Expected refusal before release lookup"
