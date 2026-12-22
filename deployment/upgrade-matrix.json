@@ -576,6 +576,14 @@
       "flag": "no",
       "note": "Upgrade Ops first, then linked Agents. Verify the running image digests and retain recovery archives.",
       "upgrading": "suite-4020-wolfi-glibc-update"
+    },
+    {
+      "to": "4.1.0",
+      "from": "4.0.20 Ops and Agents",
+      "flag": "when",
+      "when": "the Magnus callback journal migration is pending on Ops",
+      "note": "Upgrade Ops first. Verify sign-in and signed traffic before upgrading linked Agents. Review callback moves separately and preserve the previous controller and backup.",
+      "upgrading": "suite-410-shared-https-and-fleet-operations"
     }
   ]
 }
