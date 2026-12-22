@@ -101,6 +101,31 @@ can be omitted. A stores-only backup cannot restore a native profile. Rehearse
 a coordinated backup before upgrading and keep the original signed pair. To recover the previous Agent release,
 use the verified pre-change archive and its original signed controller.
 
+### Rehearsing a 4.0.20 Agent archive after 4.1.0
+
+The 4.1.0 upgrade refreshes the signed Agent Caddyfile before taking its
+automatic stopped backup. When staging a rehearsal, the 4.0.20 controller
+checks the current file against the original installation plan. A changed
+input stops staging before quiescence. Preserve the original configuration
+and all plan receipts.
+
+1. Verify the exact archive, installation identity, current configuration
+   and both signed controllers. Confirm the previous Caddyfile matches the
+   old template and the active file matches the new template, the initializer
+   receipt and the archive. Compare the original deployment input digest
+   with the old template substituted offline. Stop on any other difference.
+   The [isolated test](../scripts/ci/split/review-agent-recovery.sh) shows
+   that comparison for a local core installation.
+2. For **rehearsal only**, make an owner-only copy of the original Agent
+   configuration beside it, changing only `configurationRevision` to an unused
+   value. Review the 4.0.20 plan and run `rehearse` on the verified archive
+   with that copy. Confirm the archive hash, isolation and successful result.
+3. For an approved [restore](BACKUPS.md), use the **original** configuration
+   and matching signed controller for reconciliation, restore and link sync.
+   Retain the required Ops peer and native coverage. Reconcile subsequent
+   writes before authorizing any restore. Verify the link fingerprint, inventory,
+   data, ingress and any native bindings before resuming service.
+
 ## Maintain an approved server
 
 On an Agent server use `./hive.sh link rotate-key --config installation.json` for

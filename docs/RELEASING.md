@@ -200,6 +200,16 @@ release's bytes only from the controller source of that release's tag.
    the upgrade and rehearses recovery where supported. Failure fails the workflow
    even though the release has already been published. Review the result before
    announcing the release.
+   **Resuming v4.1.0 only.** The original release attempt stopped at the
+   patch-only skew assertion and the [Agent recovery rehearsal](../deployment/AGENT_SERVERS.md#rehearsing-a-4020-agent-archive-after-410).
+   Keep the original annotated tag. After the corrected fixtures pass CI,
+   the Suite release workflow on main accepts `resume_410=true` with
+   `dry_run=false`. It rejects a different tag object or release commit and
+   changes outside the test, guide and workflow files. It skips image builds,
+   reruns every publication gate and uses the original tagged checkout for
+   registry checks, security scans and publication. The published release
+   must still pass the upgrade round trip.
+
 7. **Make new packages public.** A first push to GitHub Container Registry creates a private
    package. Set every new package to public before announcing the release.
 
