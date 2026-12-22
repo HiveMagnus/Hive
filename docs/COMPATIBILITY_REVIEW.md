@@ -21,7 +21,7 @@ journey answer different questions.
    rollback to the released client preserves its credentials and configuration. Keep the
    old interface while clients or recovery depend on it.
 
-Where available, these Prometheus queries show estimates for the last day. Select the
+These example Prometheus queries estimate recent usage. The sample range is adjustable. Select the
 installation and service in your monitoring system first. Adjust the Emberpath metric
 prefix for the deployment. Inspect each process before summing. A counter series may
 only appear after the first request, so a missing series or flat increase cannot prove
@@ -42,14 +42,27 @@ sum by (method, operation, status_class) (
 Verify the HiveMem series with an authorized GET of `/dashboard/api/memory-options`
 and the Emberpath series with an authorized GET of `/api/hive/updates`. Compare the
 two scrapes straddling the request. Include failures in the review. For obsolete APIs
-and the npm 1.x coordinator, record the shipped replacement and notice date. Allow at
-least 30 days after shipment and reserve breaking removals for a major release. Neither
-a PR date nor a private candidate starts that interval.
+and the npm 1.x coordinator, assess each interface as soon as evidence is available.
+
+- Record the shipped replacement and public migration notice. Reserve breaking
+  removals for a major release. Keep supported standalone sign-in, CLI and recovery.
+- Identify each caller and its owner. Demonstrate the replacement under equivalent
+  permissions, including denial, interrupted operations and stale clients.
+- Validate each counter with known traffic. Reconcile direct, routed and external
+  usage, including rejected attempts. Account for gaps, restarts and synthetic probes.
+  Replay infrequent jobs and restore paths safely in isolation with representative
+  inputs or obtain independent evidence from the operator.
+- Require zero unresolved dependencies and no unexplained requests. Rehearse
+  rollback using the previous controller and saved configuration. Record the
+  result per interface. Missing coverage holds only the affected withdrawal.
+
+There is no minimum waiting period. Time alone cannot resolve an evidence gap.
 
 ## Reassess the installed services
 
-After feature rollout, compare equal observation windows with the same sources and
-coverage. Confirm direct and external consumers with their operators. Retain the
+After feature rollout, compare equivalent workloads using the same sources and
+coverage. Record the denominators and report rates if the intervals differ. Exercise
+rare workflows in isolation instead of waiting for their next scheduled run. Confirm direct and external consumers with their operators. Retain the
 installed services throughout the review.
 
 | Capability | Separate these observations |
