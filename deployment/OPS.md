@@ -49,7 +49,8 @@ one-time Agent join token cannot perform this operation.
 ```
 
 Check the reconciled count. Wait for **Current** inventory before issuing
-a bound Magnus node token. The listener on Ops accepts linked nodes.
+a bound Magnus node token. The Ops HTTPS origin accepts the allowlisted, signed node requests.
+No additional control-plane port is required. See [existing installations](../UPGRADING.md#move-linked-nodes-to-the-ops-https-origin).
 Running a Magnus host agent on Ops itself is optional.
 The installed timer on each active Agent server
 retries queued inventory. To check immediately, run `./hive.sh link sync --config

@@ -353,6 +353,33 @@ if native_backup_binding "$temporary/agent" > "$temporary/refused" 2>&1; then fa
 printf '%s\n' 'HOST_FQDN=node-1.example.com' 'CONTROL_API_URL=https://console.example.com:7443' > "$temporary/agent/.env"
 native_backup_cli() { printf '{"state":"unbound","nodeId":"node-one"}\n'; }
 if native_backup_binding "$temporary/agent" > "$temporary/refused" 2>&1; then fail 'Unbound node adopted'; fi
+(
+  native_backup_cli() { printf '{"state":"bound","nodeId":"node-one"}\n'; }
+  set_control() { printf '%s\n' 'HOST_FQDN=node-1.example.com' "CONTROL_API_URL=$1" > "$temporary/agent/.env"; }
+  bind() { native_backup_binding "$temporary/agent" >/dev/null; }
+  input='{"kind":"ops","origin":"https://ops.example.com:8443","placements":{"magnus":"control"},"console":{"httpsPort":8443}}'
+  set_control https://ops.example.com:8443; bind || fail 'Local Ops custom HTTPS origin refused'
+  set_control https://ops.example.com:4000
+  if bind 2>/dev/null; then fail 'Implicit legacy endpoint accepted'; fi
+  input=$(jq '.console.nativeListeners=[{component:"magnus",port:4000}]' <<< "$input")
+  bind || fail 'Configured legacy Ops listener refused'
+  input='{"kind":"agents","opsOrigin":"https://ops.example.com:8443","agentServerId":"blue","linkedNative":{"agentServerId":"blue","nodeFqdn":"node-1.example.com","controlURL":"https://ops.example.com:8443"}}'
+  if bind 2>/dev/null; then fail 'Linked backup inferred a legacy port'; fi
+  input=$(jq '.linkedNative.legacyControlURL="https://ops.example.com:4000"' <<< "$input")
+  bind || fail 'Explicit prior listener cannot be recovered'
+  set_control https://ops.example.com:8443; bind || fail 'Linked backup refused the new HTTPS origin'
+  set_control https://ops.example.com
+  if bind 2>/dev/null; then fail 'Dropped custom port was accepted'; fi
+  input=$(jq '.opsOrigin="https://ops.example.com" | .linkedNative.controlURL=.opsOrigin' <<< "$input")
+  bind || fail 'Linked backup refused the default HTTPS port'
+  set_control https://ops.example.com:443
+  bind || fail 'Explicit default HTTPS port did not normalize to the approved Ops origin'
+  input=$(jq '.agentServerId="red"' <<< "$input")
+  if bind 2>/dev/null; then fail 'Different Agent installation accepted'; fi
+  input=$(jq '.agentServerId="blue"|.linkedNative.legacyControlURL="https://another.example.com:4000"' <<< "$input")
+  set_control https://another.example.com:4000
+  if bind 2>/dev/null; then fail 'Foreign legacy control URL accepted'; fi
+)
 # A known service needs privilege before protected-file absence can imply no profiles.
 systemctl() { if [[ "$*" == *WorkingDirectory* ]]; then printf '%s/nonexistent-agent\n' "$temporary"; else printf 'loaded\n'; fi; }
 native_backup_guard() { printf 'guard\n' >> "$temporary/guard-calls"; return 1; }

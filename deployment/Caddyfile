@@ -125,7 +125,8 @@
 	}
 }
 
-# The published port for Magnus host agents, on a fresh installation whose console.nativeListeners
+# @legacy-node-port begin
+# The published port for older Magnus host agents on an installation whose console.nativeListeners
 # names magnus. It goes around the browser allowlist below, so it has its own: only the routes
 # the Magnus agent and its Hermes sync call, with their own credentials (x-node-token,
 # x-log-token, x-hermes-registry-token, and from Magnus 2.10 the five x-magnus-* headers of a
@@ -206,6 +207,7 @@
 	}
 }
 
+# @legacy-node-port end
 # The Magnus fleet gateway's browser routes. Default deny, as for magnus_backend, except
 # that the gateway also needs Origin and Sec-Fetch-Site: without them its cross-origin
 # check is silently off. A header set here is sent even when empty, and the gateway
@@ -265,6 +267,7 @@
 	handle /_hive/refused {
 		respond "API unavailable" 404
 	}
+# @hive-kind node-callback
 # @hive-kind ops-access
 # @hive-kind begin ops
 	# Present only on an installation migrated from native services (hive.sh migrate-native):
@@ -855,8 +858,7 @@
 # @hive-kind ops-management
 
 # @hive-kind begin ops
-# Present only on a migrated installation: the native listeners its clients already use. On a
-# fresh installation with a Magnus agent port, native-listeners-magnus-agents.caddy serves it.
+# Explicit historical listeners only. Current split installations use the HTTPS origin.
 import /config/native-listeners*.caddy
 
 # @hive-kind end

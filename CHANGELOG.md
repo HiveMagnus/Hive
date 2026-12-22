@@ -8,6 +8,14 @@ All notable changes to this project are documented in this file. The format is b
 
 ### Added
 
+- Linked nodes now use the approved Ops HTTPS origin for signed control traffic.
+  Fresh Hive 4 setup no longer asks for a dedicated Magnus ingress port.
+  Existing installations can [move bound nodes](UPGRADING.md#move-linked-nodes-to-the-ops-https-origin)
+  and remove the previous port after verifying every caller.
+- Hive-managed nodes accept signed callbacks on their own HTTPS origin through
+  an installation-specific socket. Existing installations have a separate
+  preview, confirmed cutover and rollback. Independent nodes retain direct access.
+
 - Private candidate verification can compare a signed pair with the reviewed
   Magnus 5.0.0 and HiveXUI 0.31.0 [fleet pins](docs/CANDIDATES.md#check-a-published-fleet-combination-privately).
 

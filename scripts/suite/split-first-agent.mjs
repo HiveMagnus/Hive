@@ -86,15 +86,15 @@ function prepareArdent(ops, agent, output, node) {
     'set-environment', 'NODE_EXTRA_CA_CERTS=' + ca]);
 }
 
-export async function enroll({ ops, agent }, output, port) {
+export async function enroll({ ops, agent }, output) {
   requireResult(!existsSync('/opt/magnus-agent'), 'Use a fresh runner without a Magnus installation');
   trustAgent(ops, agent, output);
   const hostname = new URL(agent.origin).hostname;
-  const node = requireResult(magnus(ops, '/nodes/register', { name: hostname, hostname, ipAddress: hostname, port: 4100 }, 201).node,
+  const node = requireResult(magnus(ops, '/nodes/register', { name: hostname, hostname, ipAddress: hostname, port: Number(new URL(agent.origin).port || 443) }, 201).node,
     'Registration returned no node');
   const file = join(output, 'enrollment.token');
   ops.hive('magnus-agent', 'issue-node-token', node, agent.id, '--token-output', file, '--yes');
-  agent.hive('magnus-agent', 'install', '--install-node', '--magnus-port', String(port), '--enrollment-token-file', file, '--yes');
+  agent.hive('magnus-agent', 'install', '--install-node', '--enrollment-token-file', file, '--yes');
   const inventory = '/ardent/installations/' + encodeURIComponent(node);
   await waitFor(() => {
     const linked = magnus(ops, '/nodes?pageSize=100').nodes.find(entry => entry.id === node);
@@ -113,7 +113,7 @@ export async function deploy({ ops, agent }, node, endpoint) {
     identity_md: '# Test assistant\nSynthetic test data only.', model: { base_url: endpoint, model: 'fixture-model' },
     skills: [], hivemem: true };
   const control = magnus(ops, '/nodes/register', { name: 'ops-test', hostname: new URL(ops.origin).hostname,
-    ipAddress: '127.0.0.1', port: 4100 }, 201).node;
+    ipAddress: new URL(ops.origin).hostname, port: Number(new URL(ops.origin).port || 443) }, 201).node;
   const denied = magnus(ops, '/ardent/agents', { ...definition, nodeId: control }, 409);
   requireResult(denied.code === 'OPS_PROFILE_FORBIDDEN', 'Ops placement was not refused by policy');
   if (!magnus(ops, path).installed)
@@ -151,10 +151,9 @@ assert memory.scheme=='https' and memory.netloc==urlsplit(sys.argv[2]).netloc
 
 if (process.argv[1] && pathToFileURL(resolve(process.argv[1])).href === import.meta.url) {
   const [, , output, version, address] = process.argv;
-  const nativePort = 4000;
   requireResult(!existsSync('/opt/magnus-agent') && !existsSync('/home/hive-agent'), 'A disposable empty runner is required');
-  const pair = await installPair({ output, version, address, nativePort });
-  const node = await enroll(pair, output, nativePort);
+  const pair = await installPair({ output, version, address });
+  const node = await enroll(pair, output);
   const cfg = JSON.parse(readFileSync(pair.agent.config, 'utf8'));
   const server = createServer({ key: readFileSync(cfg.bootstrap.privateKeyFile), cert: readFileSync(pair.agent.ca) }, (req, res) => {
     req.resume();

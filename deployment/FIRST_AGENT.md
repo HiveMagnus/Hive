@@ -16,7 +16,8 @@ and model gateway. This walkthrough uses a llama.cpp endpoint directly.
 - The trusted source networks for the [firewall](FIREWALL.md). Include
   the operator and browser addresses, the Agent source that reaches Ops
   and the Ops source that reaches the Agent. Allow the node to reach the
-  Ops Magnus listener on TCP 4000 and Magnus to reach the node on TCP 4100.
+  Ops HTTPS origin. Allow the Ops control plane to reach the Agent HTTPS origin.
+  Keep the native management socket private to the ingress.
 - A protected channel for two different single-use tokens. For the fresh-node
   inspection, set up SSH from Ops to the Agent operator with a verified host
   key and non-interactive sudo. The example uses `$HOME/review.ssh` for SSH
@@ -58,7 +59,7 @@ access. Members control Docker and effectively have root privileges.
 
 Allow creation of the installation directory. On Ops, pin the public CA for
 this console, enter additional browser sign-in sources and the linked Agent
-server source CIDRs. Keep the Magnus listener at 4000. At **Write protected
+server source CIDRs. At **Write protected
 installation configuration to**, press Enter to keep the proposed path. Check
 the exact plan, then approve it. Accept the offer to install the `hive` command.
 Open a new login shell for Docker group access and return to the checkout.
@@ -153,7 +154,9 @@ Keep the Agent terminal at the offer to install the linked Magnus host agent.
 
 On Ops open **Magnus → Fleet → Nodes → Register node**. Enter `agents` as
 the node name and the Agent’s exact DNS hostname without the scheme or
-port. Keep port 4100. Select the host’s OS and architecture. Choose
+port if using separate fields. Set the port to the Agent server’s HTTPS port.
+In a console with **Connection**, choose **Hive server** and enter the exact
+enrolled Agent HTTPS origin instead. Select the host’s OS and architecture. Choose
 **Register node**, then click the **node name** in the table. Copy the last
 segment of `/fleet/nodes/NODE-ID`. This is the Magnus node ID. The server ID
 is the installation name `agents`.
@@ -167,7 +170,7 @@ running the command. The token output path must be new.
 
 Deliver this second token securely. In the Agent terminal answer yes to
 **Install the linked Magnus host agent and its Node.js runtime on this Agent
-server?** Keep port 4000 for **Magnus API listener port on Ops**. Paste the
+server?** The approved link supplies the exact Ops origin. Paste the
 node token at **One-time Magnus node token issued for this Agent server**.
 Allow installation to finish and accept the `hive` command. Remove the two
 spent token files from Ops. From a new Agent login shell, verify the service
@@ -184,8 +187,9 @@ Wait for that count before restarting Magnus or applying the private CA
 overlay. Otherwise its startup check can refuse the newly registered node.
 
 If the node
-reports a heartbeat but Ardent inventory cannot connect, check TCP 4100,
-hostname resolution and certificate trust from the Magnus container.
+reports a heartbeat but Ardent inventory cannot connect, check the registered HTTPS port,
+`firewall.ops`, the native relay socket, hostname resolution and certificate trust
+from the Magnus container.
 
 ## 5. Approve Ardent and install the package
 

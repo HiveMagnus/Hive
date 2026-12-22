@@ -22,18 +22,19 @@ hive_linked_native_ops_plan() (
   hive_manifest linked-ops-backup
   jq -ce --slurpfile agent "$agent" --slurpfile manifest "$HIVE_MANIFEST" '
     $agent[0] as $agent |
-    select(.kind=="ops" and .origin==$agent.ops.url and .installation==$agent.ops.installation and .tenant==$agent.tenant and
+    select(.kind=="ops" and (.origin|sub(":443$";""))==($agent.ops.url|sub(":443$";"")) and .installation==$agent.ops.installation and .tenant==$agent.tenant and
       .components.magnus!=null and .components.magnus.host==.console.host and
       ($manifest[0].link.accepts|index($agent.ops.linkProtocol)!=null)) |
-    [.console.nativeListeners[]?|select(.component=="magnus")|.port] | select(length==1) | .[0]
+    [.console.nativeListeners[]?|select(.component=="magnus")|.port] | select(length<=1)
   ' "$HIVE_CONFIG" | jq -c --slurpfile ops "$HIVE_CONFIG" --slurpfile agent "$agent" \
     --slurpfile manifest "$HIVE_MANIFEST" \
     --arg version "$HIVE_VERSION" --arg digest "$HIVE_MANIFEST_DIGEST" --arg plan "$HIVE_PLAN_DIGEST" '
     def name: sub("^https://";"") | split(":")[0] | ascii_downcase;
-    . as $port | $ops[0] as $ops | $agent[0] as $agent |
+    . as $legacy | $ops[0] as $ops | $agent[0] as $agent |
     {$version,$digest,$plan,host:$ops.console.host,installation:$ops.installation,image:$manifest[0].components.magnus.image,
      nodeFqdn:($agent.origin|name),agentServerId:($agent.ops.agentServerId // $agent.installation),
-     controlURL:("https://"+($ops.origin|name)+":"+($port|tostring))}
+     controlURL:$ops.origin} +
+    (if ($legacy|length)==1 then {legacyControlURL:("https://"+($ops.origin|name)+":"+($legacy[0]|tostring))} else {} end)
   '
 )
 
@@ -43,7 +44,7 @@ hive_linked_native_prepare() {
   HIVE_LINKED_NATIVE_OPS_CONFIG=$(realpath -e -- "$config") || hive_die 'Could not resolve the Ops configuration'
   HIVE_LINKED_NATIVE_OPS_SHA=$(sha256sum -- "$HIVE_LINKED_NATIVE_OPS_CONFIG" | cut -d ' ' -f1)
   HIVE_LINKED_NATIVE_CONTEXT=$(hive_linked_native_ops_plan "$HIVE_LINKED_NATIVE_OPS_CONFIG") ||
-    hive_die 'Linked native recovery needs the matching signed Ops configuration and its Magnus listener'
+    hive_die 'Linked native recovery needs the matching signed Ops configuration and its HTTPS origin'
   if [[ "$HIVE_OPERATION" != rehearse ]]; then
     hive_linked_native_ops_call null >/dev/null || hive_die 'The linked Ops backup coordinator preflight failed'
   fi
@@ -85,7 +86,7 @@ hive_linked_native_host() (
   mkfifo -m 600 "$scratch/in" "$scratch/out"
   nonce=$(openssl rand -hex 16)
   prefix="HIVE_NATIVE_FENCE_$nonce "
-  HIVE_LINKED_NATIVE_FRAME=$(jq -c --arg nonce "$nonce" '{nonce:$nonce,nodeFqdn,agentServerId,controlURL}' <<< "$HIVE_LINKED_NATIVE_CONTEXT")
+  HIVE_LINKED_NATIVE_FRAME=$(jq -c --arg nonce "$nonce" '{nonce:$nonce,nodeFqdn,agentServerId,controlURL} + (if .legacyControlURL then {legacyControlURL} else {} end)' <<< "$HIVE_LINKED_NATIVE_CONTEXT")
   hive_host "$host" "$script" < "$scratch/in" > "$scratch/out" &
   worker=$!
   exec {outgoing}>"$scratch/in"

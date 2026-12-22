@@ -172,6 +172,17 @@ HIVE_OPERATION=upgrade hive_registry_provision; HIVE_OPERATION=upgrade hive_regi
 cmp -s "$directory/config/ingress/Caddyfile" "$ROOT/deployment/Caddyfile" || fail 'Upgrade did not install the ingress route'
 [[ $(cat "$directory/config/ingress/Caddyfile.pre-registry") == previous-route-file ]] || fail 'The previous Caddyfile was not retained'
 [[ $(jq -r --arg path "$directory/config/ingress/Caddyfile" '.files[$path]' "$directory/config/.initializer/receipt.json") == $(sha256sum "$directory/config/ingress/Caddyfile"|cut -d ' ' -f1) ]] || fail 'The initializer receipt does not record the new Caddyfile'
+# An old saved route must never be loaded by a new optional Caddy import.
+(
+  source <(sed -n '/^refresh_ingress() {$/,/^}$/p' "$ROOT/scripts/suite/registry-host.sh")
+  die() { echo "$1" >&2; exit 1; }
+  input=$(jq -nc --arg template "$(printf '%s\n' 'import /config/native-routes.*addy' '# hive-registry:8095' | base64 -w0)" '{ingressTemplate:$template}')
+  extra="$directory/config/ingress/native-routes.saved.caddy"
+  printf 'old route\n' > "$extra"
+  if (refresh_ingress) 2>"$temporary/unexpected-fragment"; then fail 'A saved copy matched the native route glob'; fi
+  grep -Fq 'Unexpected optional ingress fragment' "$temporary/unexpected-fragment" || fail 'Wrong optional import rejection'
+  mv "$extra" "$temporary/saved-route"
+)
 # With the ingress's internal authority on the host, the registry trusts Oathweave's certificate with it.
 printf 'fixture authority\n' > "$directory/config/ingress/backend-ca.pem"
 HIVE_OPERATION=upgrade hive_registry_provision

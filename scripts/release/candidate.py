@@ -308,7 +308,17 @@ def invoke(args, meta):
     extra = args.extra
     if extra[:1] == ["--"]:
         extra = extra[1:]
-    require(extra and extra[0] in ("install", "init", "plan", "join", "leave", "link", "status", "doctor", "add",
+    if extra and extra[0] == "magnus-agent":
+        require(len(extra) > 1 and extra[1] in (
+            "status", "prepare-relay", "cutover-relay", "rollback-relay", "reopen-relay", "install"
+        ), "Unknown candidate node operation")
+        if extra[1] == "install":
+            require(kind == "agents" and len(extra) >= 4 and extra[2] in
+                    ("--migrate-magnus-port", "--rollback-magnus-port") and
+                    re.fullmatch("[1-9][0-9]{0,4}", extra[3]) and
+                    all(flag in ("--yes", "--non-interactive") for flag in extra[4:]),
+                    "Only an existing linked node endpoint can change during candidate verification")
+    require(extra and extra[0] in ("magnus-agent", "install", "init", "plan", "join", "leave", "link", "status", "doctor", "add",
             "upgrade", "rollback", "backup", "rehearse", "restore", "post-upgrade", "setup", "agent-servers", "uninstall"),
             "Specify a lab lifecycle command after --")
     forbidden = {"--release", "--manifest", "--signature", "--trust-key", "--config", "--kind",

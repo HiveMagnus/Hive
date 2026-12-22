@@ -91,6 +91,11 @@ reject run_ops_init "$temporary/ops-untrusted.json"
 rg -q 'must chain to the first certificate' "$temporary/rejection.log" ||
   { cat "$temporary/rejection.log" >&2; fail 'Ops did not reject the substituted link anchor'; }
 [[ ! -e "$temporary/ops/config/.initializer" ]] || fail 'Wrong Ops link trust left a partial initialization'
+jq '.console.nativeListeners=[{port:4000,component:"magnus"}]' "$temporary/ops.json" > "$temporary/ops-extra-port.json"
+reject run_ops_init "$temporary/ops-extra-port.json"
+rg -q 'New Ops installations use the console HTTPS origin' "$temporary/rejection.log" ||
+  { cat "$temporary/rejection.log" >&2; fail 'Fresh Ops accepted a dedicated port'; }
+[[ ! -e "$temporary/ops/config/.initializer" ]] || fail 'Refused listener left a partial initialization'
 run_ops_init "$temporary/ops.json" > "$temporary/ops.log" 2>&1 || { cat "$temporary/ops.log"; fail 'Ops initialization failed'; }
 issuer="$temporary/ops/config/oathweave.env"
 ops_magnus="$temporary/ops/config/magnus.env"

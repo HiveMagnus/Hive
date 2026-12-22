@@ -75,12 +75,25 @@ hive_uninstall_ardent_receipts() { # DIRECTORY
   else printf 'Hive: kept %s, which holds the Ardent setup receipts of another installation or files Hive did not write.\n' "$directory" >&2; fi
 }
 
+# Old Ops installations can own an agent after removing their last dedicated
+# listener. In a single-host trial the Agent and Ops are distinct installations.
+hive_uninstall_agent_ownership() {
+  local HIVE_AGENT_HOST result
+  if jq -e '.kind=="agents" or (.kind=="ops" and .components.magnus!=null)' "$HIVE_CONFIG" >/dev/null; then
+    HIVE_AGENT_HOST=$(jq -er '.console.host' "$HIVE_CONFIG")
+    result=$(HIVE_HOST_REMOTE_SUDO=true hive_magnus_agent_action "$HIVE_AGENT_HOST" magnus-agent-owned '{}' true) || return 1
+    jq -er '.owned|select(type=="boolean")|tostring' <<< "$result"
+  else
+    jq -r '.components.magnus!=null and any(.console.nativeListeners[]?; .component=="magnus")' "$HIVE_CONFIG"
+  fi
+}
+
 hive_uninstall() {
   local purge=${HIVE_UNINSTALL_PURGE:-false} host directory answer step=1 status=0 removal=0 config_directory agent=false schedule=false certificate=false
   local -a hosts=()
   mapfile -t hosts < <(jq -r '.hosts|keys[]' "$HIVE_CONFIG")
   config_directory=$(dirname -- "$HIVE_OPERATOR_CONFIG")
-  jq -e '.components.magnus!=null and ([.console.nativeListeners // [] | .[] | select(.component=="magnus")]|length>0)' "$HIVE_CONFIG" >/dev/null && agent=true
+  agent=$(hive_uninstall_agent_ownership) || hive_die 'Cannot confirm native agent ownership for this installation'
   hive_uninstall_has_schedule && schedule=true
   hive_uninstall_certificate_service && certificate=true
   printf 'Uninstall installation %s (release %s):\n' "$HIVE_ID" "$(jq -r .release "$HIVE_CONFIG")"
@@ -121,7 +134,10 @@ hive_uninstall() {
   done
   # Within the typed confirmation above: profiles go only with --purge --delete-agent-profiles.
   if [[ "$agent" == true ]]; then
-    if (hive_magnus_agent_target ''; hive_magnus_agent_remove_owned "${HIVE_AGENT_DELETE_PROFILES:-false}"); then :; else
+    if (if jq -e '.kind=="agents"' "$HIVE_CONFIG" >/dev/null; then
+          HIVE_AGENT_HOST=$(jq -er .console.host "$HIVE_CONFIG")
+        else hive_magnus_agent_target ''; fi
+        hive_magnus_agent_remove_owned "${HIVE_AGENT_DELETE_PROFILES:-false}"); then :; else
       removal=$?; status=1
       # The agent host stopped the removal before deleting anything, and repeating it can finish
       # it. A purge stops here too: it would delete the installation file the repeat needs.
@@ -237,7 +253,9 @@ hive_remove_product() {
     fi
   fi
   host=$(jq -r --arg name "$product" '.components[$name].host // .console.host' "$HIVE_CONFIG")
-  if [[ "$product" == magnus ]] && jq -e '([.console.nativeListeners // [] | .[] | select(.component=="magnus")]|length>0)' "$HIVE_CONFIG" >/dev/null; then agent=true; fi
+  if [[ "$product" == magnus ]]; then
+    agent=$(hive_uninstall_agent_ownership) || hive_die 'Cannot confirm the owner of the native agent'
+  fi
   hive_need openssl; hive_need sha256sum; hive_manifest
   if [[ "$phase" == none ]]; then printf 'Remove %s from installation %s (release %s):\n' "$name" "$HIVE_ID" "$HIVE_VERSION"
   else printf 'Continue removing %s from installation %s (release %s), after step "%s":\n' "$name" "$HIVE_ID" "$HIVE_VERSION" "$phase"; fi

@@ -61,10 +61,10 @@
 + (if .firewall and .console.host==$host then
   { firewall:{
       console:(.kind as $kind |
-        ($kind=="ops" and .nativeMigration!=null and .components.magnus.host==$host) as $legacyMagnus |
+        ($kind=="ops" and .components.magnus.host==$host) as $opsNodes |
         ((.console.trustedProxies // []) | map(if contains("/") then . elif contains(":") then .+"/128" else .+"/32" end)) as $proxies |
         .firewall | $proxies + (.operators // []) + (.managementOperators // []) + (.signIn // []) + (.links // []) + (.clients // []) + (.ops // []) +
-        (if $kind=="agents" or $legacyMagnus then (.nodes // []) else [] end) | unique),
+        (if $kind=="agents" or $opsNodes then (.nodes // []) else [] end) | unique),
       nodeAgent:((.firewall.links // []) + (.firewall.nodes // []) | unique)
     },
     firewallNodePort:(.console.nativeListeners // [] | map(select(.component=="magnus")|.port) | first // null)

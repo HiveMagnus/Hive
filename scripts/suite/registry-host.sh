@@ -101,8 +101,21 @@ refresh_ingress() {
   [[ -f "$caddyfile" && ! -L "$caddyfile" ]] || return 0
   template=$(jq -er .ingressTemplate <<< "$input" | base64 -d)
   grep -q 'hive-registry:8095' <<< "$template" || die 'Controller ingress template has no registry route'
+  # Caddy accepts only a single * wildcard for optional imports. Refuse
+  # unintended matches, including retained copies, before activating a template.
+  if grep -Fq 'import /config/native-routes.*addy' <<< "$template"; then
+    local fragment stem
+    for stem in native-routes native-listeners native-routes-01-magnus-services native-routes-02-magnus-metrics; do
+      for fragment in "$directory/config/ingress/$stem".*addy; do
+        [[ -e "$fragment" || -L "$fragment" ]] || continue
+        [[ "$fragment" == "$directory/config/ingress/$stem.caddy" && -f "$fragment" && ! -L "$fragment" ]] ||
+          die 'Unexpected optional ingress fragment. Move backup copies outside the ingress configuration directory before upgrading.'
+      done
+    done
+  fi
   # The Magnus host agent port imports its route set from the Caddyfile.
-  if [[ -f "$directory/config/ingress/native-listeners-magnus-agents.caddy" ]] && ! grep -q '^(magnus_agent_listener) {' <<< "$template"; then
+  if [[ -f "$directory/config/ingress/native-listeners-magnus-agents.caddy" ]] &&
+     jq -e 'any(.console.nativeListeners[]?; .component=="magnus")' <<< "$input" >/dev/null && ! grep -q '^(magnus_agent_listener) {' <<< "$template"; then
     die 'This installation publishes a Magnus host agent port, which this controller cannot serve; use the controller of the release that installed it'
   fi
   ! cmp -s -- "$caddyfile" <(printf '%s\n' "$template") || return 0

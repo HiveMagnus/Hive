@@ -244,6 +244,12 @@ class CandidateTest(unittest.TestCase):
             self.assertEqual((kind, self.label), (plan["kind"], plan["release"]))
             for override in [("--release", "latest"), ("--trust-key", str(self.trust))]:
                 self.assertNotEqual(subprocess.call(cmd + list(override), stderr=subprocess.DEVNULL), 0)
+            for args in (["install", "--enrollment-token-file", "unexpected"],
+                         ["issue-node-token", "recipient", "server"],
+                         ["install", "--migrate-magnus-port", "4000", "--host", "other"]):
+                rejected = subprocess.run(cmd[:-2] + ["magnus-agent", *args], capture_output=True)
+                self.assertNotEqual(rejected.returncode, 0)
+                self.assertIn(b"candidate", rejected.stderr.lower())
             result = subprocess.run([self.root / "hive.sh", "plan", "--config", config, "--non-interactive",
                                      "--manifest", path, "--release", self.label], capture_output=True)
             self.assertNotEqual(result.returncode, 0)

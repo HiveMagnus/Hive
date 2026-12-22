@@ -48,9 +48,10 @@ hive_prompt() {
     'Installation name') value="fixture-$test_kind";;
     'Installation directory on this host') value="$fixture_root/$test_kind";;
     'Bootstrap account email') value='admin@example.com';;
-    'Verified Ops HTTPS origin') exit 10;;
+    'Verified Ops HTTPS origin'|'Magnus API listener port'*) exit 10;;
     'Public CA certificate pinned by the Ops join token') value="$fixture_root/ops-ca.pem";;
     'Additional browser sign-in source CIDRs (blank for none)') value='192.0.2.10/32';;
+    'Ops control-plane source CIDRs for a local Magnus agent (blank for none)') value='192.0.2.12/32';;
     'Linked Agent server source CIDRs (blank for none)'|'Ops source CIDRs for product access (blank for none)') value='192.0.2.11/32';;
   esac
   printf -v "$variable" '%s' "$value"
@@ -66,8 +67,8 @@ for test_kind in ops agents; do
     (if $kind=="agents" then
       .ops.url=="https://ops.example.com:65447" and .ops.caFile==($dir+"/ops-ca.pem") and .ops.agentServerId=="fixture-agents" and
       .firewall.ops==["192.0.2.11/32"] and .components["hive-registry"]==null
-     else .console.nativeListeners==[{"component":"magnus","port":4000}] and .bootstrap.opsLinkCaFile==($dir+"/ops.crt") and
-      .firewall.links==["192.0.2.11/32"] and .firewall.signIn==["192.0.2.10/32"] end)
+     else (.console|has("nativeListeners")|not) and .bootstrap.opsLinkCaFile==($dir+"/ops.crt") and
+      .firewall.ops==["192.0.2.12/32"] and .firewall.links==["192.0.2.11/32"] and .firewall.signIn==["192.0.2.10/32"] end)
   ' "$HIVE_CONFIG" >/dev/null
   [[ $(stat -c %a "$HIVE_CONFIG") == 600 ]]
 done
@@ -154,10 +155,14 @@ bash() {
   [[ "$1" == "$HIVE_ROOT/hive.sh" && "$2" == magnus-agent && "$3" == install ]]
   printf '%s\n' "${@:4}" > "$fixture_root/native-invocation"
 }
+jq '.firewall.ops=[]' "$HIVE_CONFIG" > "$fixture_root/no-callback.json"
+HIVE_CONFIG=$fixture_root/no-callback.json hive_setup_finish > "$fixture_root/skipped"
+grep -Fq 'firewall.ops' "$fixture_root/skipped"
+[[ ! -e "$fixture_root/native-invocation" ]]
 hive_setup_finish
 grep -Fxq -- "$HIVE_CONFIG" "$fixture_root/native-invocation"
 grep -Fxq -- "$HIVE_MANIFEST" "$fixture_root/native-invocation"
-grep -A1 -Fx -- --magnus-port "$fixture_root/native-invocation" | grep -Fxq 4000
+if grep -Fxq -- --magnus-port "$fixture_root/native-invocation"; then exit 1; fi
 grep -Fxq -- --install-node "$fixture_root/native-invocation"
 ! grep -Fq -- --enrollment-token-file "$fixture_root/native-invocation"
 printf 'Passed: separate guided configurations, Agent join approval and optional signed native enrollment.\n'

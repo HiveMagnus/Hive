@@ -784,7 +784,7 @@ case "$action" in
     [[ ! -f "$rehearsal/config/hive-registry.env" || ! -d "$rehearsal/data/hive-registry" ]] || registry_restored=true
     # No production env, network, port, external volume, dispatcher or collector is
     # reachable. The original protected files stay byte-exact in the restored tree.
-    jq --arg base "$directory" --arg restored "$rehearsal" --arg opsCA "$ops_ca" --arg name "rehearsal-$installation-$host-$archive" --argjson registryRestored "$registry_restored" '
+    jq --arg base "$directory" --arg restored "$rehearsal" --arg opsCA "$ops_ca" --arg socketRoot "/var/lib/hive-node-ingress/$installation" --arg name "rehearsal-$installation-$host-$archive" --argjson registryRestored "$registry_restored" '
       (if $registryRestored then . else del(.services["hive-registry"]) end) |
       (.services|keys|map(select(test("collector|dispatcher|agent")|not))) as $selected |
       .name=$name | .services |= with_entries(
@@ -795,8 +795,11 @@ case "$action" in
           (if has("logging") then . else .logging={driver:"json-file",options:{"max-size":"10m","max-file":"3"}} end) |
           (if has("depends_on") then .depends_on |= (if type=="array" then map(select(. as $name|$selected|index($name)!=null)) else with_entries(select(.key as $name|$selected|index($name)!=null)) end) else . end) |
           .environment=((.environment // {}) + {HIVE_REHEARSAL:"true",SECURITY_FUSION_DISPATCH_ENABLED:"false",SECURITY_FUSION_COLLECTOR_ENABLED:"false",SECURITY_DISPATCH_ENABLED:"false",SECURITY_INGEST_ENABLED:"false",SECURITY_RETENTION_ENABLED:"false",SECURITY_NOTIFICATIONS_ENABLED:"false",SECURITY_WRITES_ENABLED:"false",MAGNUS_AUTO_MIGRATE:"false"}) |
+          # The isolated copy must never see the running node or its socket.
+          (if $service=="ingress" then del(.group_add) | .environment.HIVE_CALLBACK_ENABLED="false" else . end) |
           .volumes |= map(
-            if .source|startswith($base+"/") then .source=($restored+.source[($base|length):])
+            if $service=="ingress" and .target=="/run/hive-node" and .type=="bind" and .source==$socketRoot and .read_only==true then empty
+            elif .source|startswith($base+"/") then .source=($restored+.source[($base|length):])
             elif $opsCA!="" and $service=="ingress" and .source==$opsCA and
               .target=="/run/hive-ops-ca.pem" and .type=="bind" and .read_only==true then .source=($restored+"/ops-ca.pem")
             else error("Unowned restore mount") end) |
