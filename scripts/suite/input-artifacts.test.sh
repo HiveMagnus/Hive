@@ -57,7 +57,17 @@ plan=synthetic-other-rehearsal input=$(request rehearse '{"hive-registry":{},"in
 pin_deployment_inputs "$temporary/ingress.json"
 printf 'native routes\n' > "$temporary/config/ingress/native-routes.caddy"
 if assert_deployment_inputs "$temporary/ingress.json" > "$temporary/result" 2>&1; then printf 'FAIL: a rehearsal stopped pinning the other ingress files\n' >&2; exit 1; fi
-# Without the registry on this host nothing refreshes the Caddyfile, so the live file counts.
+# A linked Agent has its own ingress without a local Registry. A rehearsal
+# must pin the incoming template without writing the live file.
+printf 'previous ingress routes\n' > "$temporary/config/ingress/Caddyfile"
+plan=linked-agent-rehearsal
+input=$(request rehearse '{"ingress":{}}' | jq -c '.kind="agents" | .console.host="control" | .host="control"')
+pin_deployment_inputs "$temporary/ingress.json"
+grep -qx 'previous ingress routes' "$temporary/config/ingress/Caddyfile"
+refresh
+input=$(jq -c '.operation="upgrade"' <<< "$input")
+assert_deployment_inputs "$temporary/ingress.json"
+# Other hosts without the registry still use their existing file.
 printf 'previous ingress routes\n' > "$temporary/config/ingress/Caddyfile"
 plan=synthetic-unplaced-rehearsal input=$(request rehearse '{"ingress":{}}')
 pin_deployment_inputs "$temporary/ingress.json"

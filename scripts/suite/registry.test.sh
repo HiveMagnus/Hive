@@ -163,6 +163,44 @@ HIVE_CONFIG=$temporary/identity-elsewhere.json hive_registry_identity | jq -e '.
 jq 'del(.components.oathweave)' "$temporary/config.json" > "$temporary/no-identity.json"
 [[ $(HIVE_CONFIG=$temporary/no-identity.json hive_registry_identity) == null ]] || fail 'An installation without Oathweave got registry sign-in'
 
+# The linked Agent uses the Ops Registry. Its own proxy still belongs to its
+# signed controller and cannot keep the template from the first install.
+(
+  local_dir="$temporary/linked-agent"
+  mkdir -p "$local_dir/config/ingress" "$local_dir/config/.initializer"
+  jq --arg dir "$local_dir" '.kind="agents" | del(.components["hive-registry"]) |
+    .hosts.control.directory=$dir | .components.ingress.configDirectory=($dir+"/config/ingress")' \
+    "$temporary/config.json" > "$temporary/linked-agent.json"
+  HIVE_CONFIG=$temporary/linked-agent.json
+  caddyfile=$local_dir/config/ingress/Caddyfile
+  receipt=$local_dir/config/.initializer/receipt.json
+  printf 'previous Agent template\n' > "$caddyfile"
+  jq -n --arg path "$caddyfile" --arg sha "$(sha256sum "$caddyfile"|cut -d' ' -f1)" \
+    --arg id "$HIVE_ID" '{schema:1,phase:"complete",host:"control",installation:$id,files:{($path):$sha}}' > "$receipt"
+  chmod 600 "$receipt" "$caddyfile"
+  cp -p "$receipt" "$local_dir/prior-receipt"
+  hive_ingress_template | base64 -d > "$temporary/wanted-agent"
+  HIVE_OPERATION=rehearse hive_registry_provision
+  cmp -s "$temporary/wanted-agent" <(base64 -d <<< "${HIVE_BOOTSTRAP_INGRESS:-}") ||
+    fail 'Agent rehearsal did not receive the signed ingress'
+  grep -qx 'previous Agent template' "$caddyfile" || fail 'Rehearsal changed live Agent ingress'
+  HIVE_OPERATION=upgrade hive_registry_refresh_ingress
+  cmp -s "$temporary/wanted-agent" "$caddyfile" || fail 'Agent upgrade kept the older Caddyfile'
+  grep -q '/run/hive-node/agent.sock' "$caddyfile" || fail 'Agent callback missing after upgrade'
+  ! grep -q 'hive-registry:8095' "$caddyfile" || fail 'Agent received Ops management routes'
+  [[ ! -e "$local_dir/config/hive-registry" ]] || fail 'Agent got local Registry credentials'
+  # A crash between the file and receipt renames must be recoverable without
+  # approving an unrelated edit or losing the original rollback copy.
+  cp -p "$local_dir/prior-receipt" "$receipt"
+  HIVE_OPERATION=upgrade hive_registry_refresh_ingress
+  grep -qx 'previous Agent template' "$caddyfile.previous" || fail 'Agent retry lost previous ingress'
+  [[ $(jq -r --arg path "$caddyfile" '.files[$path]' "$receipt") == "$(sha256sum "$caddyfile" | cut -d' ' -f1)" ]] ||
+    fail 'Agent ingress receipt does not match'
+  printf 'local change\n' >> "$caddyfile"
+  if (HIVE_OPERATION=upgrade hive_registry_refresh_ingress) 2>"$temporary/linked-error"; then fail 'Agent overwrote drift'; fi
+  grep -qx 'local change' "$caddyfile" || fail 'Agent changed unreviewed ingress'
+)
+
 # An upgrade gains an empty store and the ingress route, keeping the previous Caddyfile.
 install -d -m 700 "$directory/config/ingress" "$directory/config/.initializer"
 printf 'previous-route-file\n' > "$directory/config/ingress/Caddyfile"; chmod 600 "$directory/config/ingress/Caddyfile"
