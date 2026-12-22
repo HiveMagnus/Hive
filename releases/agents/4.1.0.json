@@ -1,0 +1,655 @@
+{
+  "schema": 1,
+  "version": "4.1.0",
+  "kind": "agents",
+  "profiles": {
+    "core": [
+      "emberpath",
+      "hivemem",
+      "hivemem-qdrant",
+      "hiveskills",
+      "hivexui",
+      "ingress"
+    ],
+    "full": [
+      "chattermost",
+      "chattermost-postgres",
+      "emberfold",
+      "emberpath",
+      "hivemem",
+      "hivemem-qdrant",
+      "hiveskills",
+      "hivexui",
+      "ingress"
+    ]
+  },
+  "networks": {
+    "memory-data": {
+      "driver": "bridge",
+      "internal": true
+    },
+    "chattermost-data": {
+      "driver": "bridge",
+      "internal": true
+    }
+  },
+  "components": {
+    "chattermost": {
+      "image": "ghcr.io/hivemagnus/chattermost@sha256:84a0464cab8ee7b1c104a0b1e67d20723b19d4ed9b660fe5a5e2396169eae885",
+      "kind": "application",
+      "storageFormat": "chattermost-v1",
+      "requiresLocal": [
+        "chattermost-postgres"
+      ],
+      "service": {
+        "user": "1000:1000",
+        "networks": [
+          "default",
+          "chattermost-data"
+        ],
+        "depends_on": {
+          "chattermost-postgres": {
+            "condition": "service_healthy"
+          }
+        },
+        "healthcheck": {
+          "test": [
+            "CMD",
+            "node",
+            "dist/scripts/container.js",
+            "health"
+          ],
+          "interval": "2s",
+          "timeout": "5s",
+          "retries": 40,
+          "start_period": "5s"
+        }
+      },
+      "initialization": {
+        "image": "ghcr.io/hivemagnus/chattermost-migrator@sha256:76daedc28bfaa9f4048135e6c98831c59c3a35bee08f987dd724d565e464c6f2",
+        "command": [
+          "migrate"
+        ],
+        "verificationCommand": [
+          "validate-current"
+        ]
+      },
+      "version": "0.15.0",
+      "catalog": {
+        "displayName": "ChatterMost",
+        "description": "Chat APIs, storage, realtime events and attachments with Mattermost compatibility.",
+        "repository": "https://github.com/HiveMagnus/ChatterMost",
+        "documentation": "https://github.com/HiveMagnus/ChatterMost/blob/HEAD/README.md",
+        "license": "https://github.com/HiveMagnus/ChatterMost/blob/HEAD/LICENSE",
+        "licenseSpdx": "Apache-2.0",
+        "consoleSection": "chat",
+        "required": false,
+        "dependencies": [
+          "oathweave",
+          "chattermost-postgres"
+        ],
+        "connection": {
+          "browserPrefix": "/api/chattermost",
+          "consolePath": null,
+          "nativeApis": {
+            "chat": "/api/v4"
+          },
+          "internalEndpoints": {
+            "api": "https://chattermost:8065"
+          }
+        }
+      }
+    },
+    "chattermost-postgres": {
+      "image": "ghcr.io/hivemagnus/hive-postgres@sha256:3765dff1e15d27103a13390e6b392b0a63489eb6e669dc776fa84803ace5b546",
+      "kind": "datastore",
+      "storageFormat": "chattermost-postgres-17-runtime2",
+      "service": {
+        "user": "1000:1000",
+        "tmpfs": [
+          "/var/run/postgresql"
+        ],
+        "environment": {
+          "PGDATA": "/data/pgdata",
+          "POSTGRES_DB": "chattermost",
+          "POSTGRES_USER": "chattermost_app",
+          "POSTGRES_PASSWORD_FILE": "/config/password",
+          "POSTGRES_INITDB_ARGS": "--data-checksums"
+        },
+        "networks": {
+          "chattermost-data": {
+            "aliases": [
+              "postgres"
+            ]
+          }
+        },
+        "healthcheck": {
+          "test": [
+            "CMD",
+            "pg_isready",
+            "-h",
+            "127.0.0.1",
+            "-U",
+            "chattermost_app",
+            "-d",
+            "chattermost"
+          ],
+          "interval": "2s",
+          "timeout": "5s",
+          "retries": 40,
+          "start_period": "5s"
+        }
+      },
+      "readableFormats": [
+        "chattermost-postgres-17-runtime2"
+      ],
+      "migration": {
+        "from": "chattermost-postgres-17",
+        "command": [
+          "hive-pg-reconcile"
+        ]
+      },
+      "version": "17.12",
+      "catalog": {
+        "displayName": "ChatterMost PostgreSQL",
+        "description": "Private PostgreSQL datastore for ChatterMost.",
+        "repository": "https://github.com/postgres/postgres",
+        "documentation": "https://www.postgresql.org/docs/",
+        "license": "https://www.postgresql.org/about/licence/",
+        "licenseSpdx": "PostgreSQL",
+        "consoleSection": null,
+        "required": false,
+        "dependencies": [],
+        "connection": {
+          "browserPrefix": null,
+          "consolePath": null,
+          "nativeApis": {},
+          "internalEndpoints": {}
+        }
+      }
+    },
+    "emberfold": {
+      "image": "ghcr.io/hivemagnus/emberfold@sha256:ed66487dc778aa7b878b63ced966c8bce0c7193411a4c32b2cba817cc155b000",
+      "kind": "application",
+      "storageFormat": "emberfold-stateless-v1",
+      "service": {
+        "user": "1000:1000",
+        "healthcheck": {
+          "test": [
+            "CMD",
+            "node",
+            "-e",
+            "fetch('http://127.0.0.1:8096/readyz').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"
+          ],
+          "interval": "2s",
+          "timeout": "5s",
+          "retries": 40,
+          "start_period": "5s"
+        }
+      },
+      "version": "0.11.3",
+      "catalog": {
+        "displayName": "Emberfold",
+        "description": "Context engine HTTP service.",
+        "repository": "https://github.com/HiveMagnus/Emberfold",
+        "documentation": "https://github.com/HiveMagnus/Emberfold/blob/HEAD/README.md",
+        "license": "https://github.com/HiveMagnus/Emberfold/blob/HEAD/LICENSE",
+        "licenseSpdx": "Apache-2.0",
+        "consoleSection": null,
+        "required": false,
+        "dependencies": [],
+        "connection": {
+          "browserPrefix": "/api/emberfold",
+          "consolePath": null,
+          "nativeApis": {},
+          "internalEndpoints": {
+            "api": "http://emberfold:8096"
+          }
+        }
+      }
+    },
+    "emberpath": {
+      "image": "ghcr.io/hivemagnus/emberpath@sha256:bccae48fe527745fb3468c2cf4f9e960505b5ab1355f00aaf2183c8ef6bad9d5",
+      "storageFormat": "emberpath-managed-format-3",
+      "kind": "application",
+      "service": {
+        "user": "1000:1000",
+        "healthcheck": {
+          "test": [
+            "CMD",
+            "node",
+            "/app/healthcheck.mjs"
+          ],
+          "interval": "2s",
+          "timeout": "4s",
+          "start_period": "2s",
+          "retries": 30
+        },
+        "networks": [
+          "default"
+        ]
+      },
+      "readableFormats": [
+        "emberpath-managed-format-3"
+      ],
+      "migration": {
+        "from": "emberpath-managed-format-2",
+        "command": [
+          "migrate",
+          "--backup-dir",
+          "/data/migration-backups"
+        ]
+      },
+      "version": "2.17.0",
+      "catalog": {
+        "displayName": "Emberpath",
+        "description": "Model gateway: external providers, routing, aliases, quotas and inference telemetry.",
+        "repository": "https://github.com/HiveMagnus/Emberpath",
+        "documentation": "https://github.com/HiveMagnus/Emberpath/blob/HEAD/README.md",
+        "license": "https://github.com/HiveMagnus/Emberpath/blob/HEAD/LICENSE",
+        "licenseSpdx": "Apache-2.0",
+        "consoleSection": "models",
+        "required": false,
+        "dependencies": [
+          "oathweave"
+        ],
+        "connection": {
+          "browserPrefix": "/api/emberpath",
+          "consolePath": null,
+          "nativeApis": {
+            "model": "/v1"
+          },
+          "internalEndpoints": {
+            "admin": "https://emberpath:9443",
+            "model": "https://emberpath:4020"
+          }
+        },
+        "serviceCapabilities": [
+          {
+            "name": "emberpath.execution-trace.v1",
+            "since": "2.6.0"
+          },
+          {
+            "name": "retry-signal.v1",
+            "since": "2.6.0"
+          }
+        ]
+      }
+    },
+    "hivemem": {
+      "image": "ghcr.io/hivemagnus/hivemem@sha256:026903e1142893a6a9b60d67b41e82a17ce0a47bff51755755e04f9ba96f76fc",
+      "storageFormat": "hivemem-v1",
+      "kind": "application",
+      "service": {
+        "user": "1000:1000",
+        "healthcheck": {
+          "test": [
+            "CMD",
+            "node",
+            "/app/healthcheck.mjs"
+          ],
+          "interval": "2s",
+          "timeout": "4s",
+          "start_period": "2s",
+          "retries": 30
+        },
+        "networks": [
+          "default",
+          "memory-data"
+        ],
+        "depends_on": {
+          "hivemem-qdrant": {
+            "condition": "service_healthy"
+          }
+        }
+      },
+      "requiresLocal": [
+        "hivemem-qdrant"
+      ],
+      "initialization": {
+        "image": "ghcr.io/hivemagnus/hivemem@sha256:026903e1142893a6a9b60d67b41e82a17ce0a47bff51755755e04f9ba96f76fc",
+        "command": [
+          "rename-agent",
+          "--from",
+          "hive-router",
+          "--to",
+          "emberpath"
+        ],
+        "verificationCommand": [
+          "rename-agent",
+          "--from",
+          "hive-router",
+          "--to",
+          "emberpath",
+          "--verify"
+        ]
+      },
+      "version": "1.21.0",
+      "catalog": {
+        "displayName": "HiveMem",
+        "description": "Memory, workspaces, retrieval and consolidation.",
+        "repository": "https://github.com/HiveMagnus/HiveMem",
+        "documentation": "https://github.com/HiveMagnus/HiveMem/blob/HEAD/README.md",
+        "license": "https://github.com/HiveMagnus/HiveMem/blob/HEAD/LICENSE",
+        "licenseSpdx": "Apache-2.0",
+        "consoleSection": "memory",
+        "required": false,
+        "dependencies": [
+          "oathweave",
+          "hivemem-qdrant"
+        ],
+        "connection": {
+          "browserPrefix": "/api/hivemem",
+          "consolePath": null,
+          "nativeApis": {
+            "memory": "/memory/v1"
+          },
+          "internalEndpoints": {
+            "api": "https://hivemem:18790"
+          }
+        },
+        "capabilities": {
+          "events.v1": {
+            "path": "/hive/events"
+          }
+        },
+        "serviceCapabilities": [
+          {
+            "name": "memory.v1",
+            "since": "1.9.1"
+          }
+        ]
+      }
+    },
+    "hivemem-qdrant": {
+      "image": "ghcr.io/hivemagnus/hive-qdrant@sha256:44e5133ea30426c5db8c5ff59d70bc9c63f501c98170ab9bb4c00ea8d7877a09",
+      "kind": "datastore",
+      "storageFormat": "qdrant-v1.18.1",
+      "service": {
+        "user": "1000:1000",
+        "working_dir": "/data",
+        "entrypoint": [
+          "/qdrant/qdrant"
+        ],
+        "command": [
+          "--config-path",
+          "/config/qdrant.yaml"
+        ],
+        "networks": [
+          "memory-data"
+        ],
+        "healthcheck": {
+          "test": [
+            "CMD",
+            "bash",
+            "-ec",
+            "exec 3<>/dev/tcp/127.0.0.1/6333; printf \"GET /readyz HTTP/1.1\\r\\nHost: localhost\\r\\nConnection: close\\r\\n\\r\\n\" >&3; IFS= read -r status <&3; [[ \"$$status\" == *\" 200 \"* ]]"
+          ],
+          "interval": "2s",
+          "timeout": "3s",
+          "retries": 20
+        }
+      },
+      "version": "1.18.3",
+      "catalog": {
+        "displayName": "HiveMem Qdrant",
+        "description": "Private vector datastore for HiveMem.",
+        "repository": "https://github.com/qdrant/qdrant",
+        "documentation": "https://qdrant.tech/documentation/",
+        "license": "https://github.com/qdrant/qdrant/blob/master/LICENSE",
+        "licenseSpdx": "Apache-2.0",
+        "consoleSection": null,
+        "required": false,
+        "dependencies": [],
+        "connection": {
+          "browserPrefix": null,
+          "consolePath": null,
+          "nativeApis": {},
+          "internalEndpoints": {}
+        }
+      }
+    },
+    "hiveskills": {
+      "image": "ghcr.io/hivemagnus/hiveskills@sha256:cf91ffae651de8babaeb6bc14dbe3f811cee441c257284bef7f9124b7bea04da",
+      "storageFormat": "hiveskills-managed-format-7",
+      "kind": "application",
+      "service": {
+        "user": "1000:1000",
+        "healthcheck": {
+          "test": [
+            "CMD",
+            "node",
+            "/app/healthcheck.mjs"
+          ],
+          "interval": "2s",
+          "timeout": "4s",
+          "start_period": "2s",
+          "retries": 30
+        },
+        "networks": [
+          "default"
+        ]
+      },
+      "readableFormats": [
+        "hiveskills-managed-format-7"
+      ],
+      "migration": {
+        "from": "hiveskills-managed-format-6",
+        "command": [
+          "migrate",
+          "--backup-dir",
+          "/data/migration-backups"
+        ]
+      },
+      "version": "1.15.1",
+      "catalog": {
+        "displayName": "HiveSkills",
+        "description": "Skills registry: immutable skill archives, assignments and distribution to agents.",
+        "repository": "https://github.com/HiveMagnus/HiveSkills",
+        "documentation": "https://github.com/HiveMagnus/HiveSkills/blob/HEAD/README.md",
+        "license": "https://github.com/HiveMagnus/HiveSkills/blob/HEAD/LICENSE",
+        "licenseSpdx": "Apache-2.0",
+        "consoleSection": "skills",
+        "required": false,
+        "dependencies": [
+          "oathweave"
+        ],
+        "connection": {
+          "browserPrefix": "/api/hiveskills",
+          "consolePath": null,
+          "nativeApis": {},
+          "internalEndpoints": {
+            "api": "https://hiveskills:4030"
+          }
+        },
+        "capabilities": {
+          "events.v1": {
+            "path": "/v1/hive/events"
+          }
+        },
+        "serviceCapabilities": [
+          {
+            "name": "skills.pinned-release.v1",
+            "since": "1.9.0"
+          }
+        ]
+      }
+    },
+    "hivexui": {
+      "image": "ghcr.io/hivemagnus/hivexui-agents@sha256:c5fd736f9ff360215c1497ee04ac141a6d42a0934c52a8e706647516277fef07",
+      "kind": "static-ui",
+      "service": {
+        "user": "101:101",
+        "healthcheck": {
+          "test": [
+            "CMD",
+            "wget",
+            "-q",
+            "-O",
+            "/dev/null",
+            "http://127.0.0.1:8080/"
+          ],
+          "interval": "2s",
+          "timeout": "3s",
+          "retries": 20
+        }
+      },
+      "version": "0.32.0",
+      "catalog": {
+        "displayName": "HiveXUI",
+        "description": "The browser console for every installed Hive:Magnus product.",
+        "repository": "https://github.com/HiveMagnus/HiveXUI",
+        "documentation": "https://github.com/HiveMagnus/HiveXUI/blob/HEAD/README.md",
+        "license": "https://github.com/HiveMagnus/HiveXUI/blob/HEAD/LICENSE",
+        "licenseSpdx": "Apache-2.0",
+        "consoleSection": null,
+        "required": true,
+        "dependencies": [],
+        "connection": {
+          "browserPrefix": null,
+          "consolePath": "/",
+          "nativeApis": {},
+          "internalEndpoints": {
+            "ui": "http://hivexui:8080"
+          }
+        }
+      }
+    },
+    "ingress": {
+      "image": "ghcr.io/hivemagnus/hive-ingress@sha256:b4568aefe641b657621cf9e61d632b6527ff6e322f706ba9af23e18e029c445d",
+      "kind": "ingress",
+      "requiresLocal": [
+        "hivexui"
+      ],
+      "service": {
+        "user": "1000:1000",
+        "command": [
+          "caddy",
+          "run",
+          "--config",
+          "/config/Caddyfile",
+          "--adapter",
+          "caddyfile"
+        ],
+        "healthcheck": {
+          "test": [
+            "CMD",
+            "wget",
+            "-q",
+            "-O",
+            "/dev/null",
+            "http://127.0.0.1:8081/ready"
+          ],
+          "interval": "2s",
+          "timeout": "3s",
+          "retries": 20
+        },
+        "depends_on": {
+          "hivexui": {
+            "condition": "service_healthy"
+          }
+        }
+      },
+      "version": "2.0.14",
+      "catalog": {
+        "displayName": "Hive Ingress",
+        "description": "HTTPS entry point with explicit browser and native path mappings.",
+        "repository": "https://github.com/HiveMagnus/Hive",
+        "documentation": "https://github.com/HiveMagnus/Hive/blob/HEAD/deployment/README.md",
+        "license": "https://github.com/HiveMagnus/Hive/blob/HEAD/LICENSE",
+        "licenseSpdx": "Apache-2.0",
+        "consoleSection": null,
+        "required": true,
+        "dependencies": [
+          "hivexui"
+        ],
+        "connection": {
+          "browserPrefix": null,
+          "consolePath": null,
+          "nativeApis": {},
+          "internalEndpoints": {}
+        }
+      }
+    }
+  },
+  "controllerSHA256": "888ba875fcb8e54e8bb746691334c063b9db2c76dd6a9312ce79d4f2d840f734",
+  "link": {
+    "protocol": 1,
+    "accepts": [
+      1
+    ],
+    "toolImage": "ghcr.io/hivemagnus/hive-registry@sha256:d9c1ae7d3f58691e334793f7cecbeecf5248d2af56e0c6d7b952cb94b05466d3"
+  },
+  "agentPackage": {
+    "integrity": "sha512-QncMJaZ+Hi5+i8J/d+/fTtMW7Z6+7NjvC3Q6yeUZl9+u9M6s6noB6Ks2gKqIMRsPPsgJSQr3+JcbLG3fEz2m4Q==",
+    "name": "@hivemagnus/magnus-agent",
+    "version": "5.1.0"
+  },
+  "reviewedExtensions": {
+    "version": 5,
+    "sha256": "ad10a5851a2f083ac5c5d569ef143b61b1d847b95e9dc61887f0dfff0788fdfb"
+  },
+  "upgrade": {
+    "sameKindOnly": true
+  },
+  "withdrawn": [
+    {
+      "version": "3.2.1",
+      "action": "refuse",
+      "reason": "Tagged but never published: a fresh image scan rejected its PostgreSQL libxslt dependency before publication",
+      "replacement": "3.2.2"
+    },
+    {
+      "version": "3.12.8",
+      "action": "refuse",
+      "reason": "Tagged but never published: the release image gate found CVE-2026-121707 in the effect package",
+      "replacement": "3.12.9"
+    },
+    {
+      "version": "3.14.0",
+      "action": "warn",
+      "reason": "Magnus 3.3.0 host agents hold native backups and upgrades of Ardent 3.2.0 profiles, and agent-definition installs fail with 500",
+      "replacement": "3.14.3"
+    },
+    {
+      "version": "3.14.1",
+      "action": "warn",
+      "reason": "Agent-definition installs fail with 500 (Magnus 3.3.3)",
+      "replacement": "3.14.3"
+    },
+    {
+      "version": "3.17.0",
+      "action": "refuse",
+      "reason": "Its upgrade refuses an environment value written double-quoted and escaped (as administrator access publication writes JSON) after the one-way migrations have run, and so does a rollback to it",
+      "replacement": "3.17.1"
+    },
+    {
+      "version": "3.21.2",
+      "action": "refuse",
+      "reason": "Tagged but never published: the release image gate found CVE-2026-140009 (ws) in ChatterMost and CVE-2026-107494 (OpenSSL) in HiveXUI and the Redis image",
+      "replacement": "3.21.3"
+    },
+    {
+      "version": "4.0.10",
+      "action": "refuse",
+      "reason": "Unpublished tag. The Suite 3 conversion could not verify the archived Oathweave format.",
+      "replacement": "4.0.11"
+    },
+    {
+      "version": "4.0.16",
+      "action": "refuse",
+      "reason": "Tagged but never published. Its release check of the return from an Agent upgrade held the Registry lock that a 4.0.15 restore takes. 4.0.17 has the same product pins and controller.",
+      "replacement": "4.0.17"
+    }
+  ],
+  "optionalIntegrations": {
+    "lucent-codex-memory": {
+      "version": "0.1.0-rc.2",
+      "installation": "manual-opt-in",
+      "platform": "linux/amd64",
+      "archive": "https://github.com/HiveMagnus/Lucent/releases/download/codex-memory-v0.1.0-rc.2/lucent-codex-memory-0.1.0-rc.2.tar.gz",
+      "sha256": "bb90c5433bdea572e70751379210d4a099fe133974f6a85e8cf1c89bfe4837dc",
+      "guide": "https://github.com/HiveMagnus/Lucent/blob/codex-memory-v0.1.0-rc.2/integrations/codex-memory/README.md"
+    }
+  }
+}
