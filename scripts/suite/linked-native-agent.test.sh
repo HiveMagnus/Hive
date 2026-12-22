@@ -278,7 +278,7 @@ STUB
   chgrp() { [[ "$1" == 64210 && "$2" == "$relay_dir" ]]; }
   stat() {
     case "$*" in
-      "-c %g:%a $relay_dir") echo '64210:710';;
+      "-c %g:%a $relay_dir") printf '64210:%s\n' "$(command stat -c %a "$relay_dir")";;
       "-c %g:%a $relay_dir/agent.sock") echo '64210:660';;
       "-c %u:%g:%a $relay_dir/agent.sock") echo '0:64210:660';;
       *) command stat "$@";;
@@ -288,7 +288,13 @@ STUB
     case "$1" in
       enable) [[ -S "$relay_dir/agent.sock" ]] || python3 -c 'import socket,sys; s=socket.socket(socket.AF_UNIX); s.bind(sys.argv[1])' "$relay_dir/agent.sock";;
       disable) unlink "$relay_dir/agent.sock";;
-      show) if [[ "$3" == --property=FragmentPath && -e "$relay_units/$2" ]]; then echo "$relay_units/$2"; fi;;
+      show)
+        case "$3" in
+          --property=FragmentPath) if [[ -e "$relay_units/$2" ]]; then echo "$relay_units/$2"; fi;;
+          --property=ActiveState) if [[ "$2" == *.socket ]]; then echo "${socket_state:-failed}"; else echo "${proxy_state:-inactive}"; fi;;
+          --property=Result) echo exit-code;;
+          --property=DropInPaths) echo "${dropins:-}";;
+        esac;;
       stop|daemon-reload|is-active|restart) :;;
       *) return 1;;
     esac
@@ -309,10 +315,43 @@ STUB
   relay_manage prepare
   relay_manage check
   grep -Fqx "ListenStream=$relay_dir/agent.sock" "$relay_units/$relay_name.socket"
-  grep -Fqx "SocketGroup=64210" "$relay_units/$relay_name.socket"
+  if grep -Eq '^Socket(User|Group)=' "$relay_units/$relay_name.socket"; then exit 1; fi
+  [[ $(command stat -c %a "$relay_dir") == 2710 ]]
   grep -Fqx 'SocketMode=0660' "$relay_units/$relay_name.socket"
   grep -Fqx 'ExecStart=/usr/lib/systemd/systemd-socket-proxyd 127.0.0.1:4100' "$relay_units/$relay_name.service"
   [[ ! -e "$root/callback-bind.json" ]]
+  # A socket left by the previous installer can fail before bind on
+  # systems that require an NSS record for a numeric SocketGroup.
+  file="$relay_units/$relay_name.socket"
+  cp "$file" "$fixture/new.socket"
+  awk '/^SocketMode=/{print "SocketUser=root"; print "SocketGroup=64210"}1' "$fixture/new.socket" > "$fixture/old.socket"
+  cat "$fixture/old.socket" > "$file"
+  chmod 0710 "$relay_dir"; chmod g-s "$relay_dir"
+  if (relay_manage prepare) 2>/dev/null; then exit 1; fi
+  unlink "$relay_dir/agent.sock"
+  if (relay_manage check) 2>/dev/null; then exit 1; fi
+  if (socket_state=active relay_manage prepare) 2>/dev/null; then exit 1; fi
+  if (proxy_state=active relay_manage prepare) 2>/dev/null; then exit 1; fi
+  if (dropins=foreign.conf relay_manage prepare) 2>/dev/null; then exit 1; fi
+  if (relay_origin=https://agents.example.com:7443 relay_manage prepare) 2>/dev/null; then exit 1; fi
+  mv "$root/ingress-relay.json" "$fixture/record"
+  if (relay_manage prepare) 2>/dev/null; then exit 1; fi
+  mv "$fixture/record" "$root/ingress-relay.json"
+  mv "$relay_units/$relay_name.service" "$fixture/previous.service"
+  if (relay_manage prepare) 2>/dev/null; then exit 1; fi
+  [[ ! -e "$relay_units/$relay_name.service" ]]
+  mv "$fixture/previous.service" "$relay_units/$relay_name.service"
+  cmp "$fixture/old.socket" "$file"
+  echo '# unexpected' >> "$file"
+  if (relay_manage prepare) 2>/dev/null; then exit 1; fi
+  cat "$fixture/old.socket" > "$file"
+  relay_manage prepare
+  cmp "$fixture/new.socket" "$file"
+  [[ $(command stat -c %a "$relay_dir") == 2710 ]]
+  relay_manage check
+  relay_manage prepare
+  relay_manage check
+  echo 'Passed: exact failed relay repair, GID inheritance, receipt checks and safe retry.'
   # Fresh private nodes can never be made public by the rollback command.
   echo NODE_MANAGER_BIND_HOST=127.0.0.1 >> "$root/.env"
   if relay_bind reopen-relay "$node" 2>/dev/null; then exit 1; fi

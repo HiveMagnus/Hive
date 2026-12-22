@@ -21,6 +21,10 @@ All notable changes to this project are documented in this file. The format is b
 
 ### Fixed
 
+- The private agent socket inherits its reserved group on systems where
+  systemd requires an account for a numeric socket group. The signed
+  controller can [repair a failed generated socket](UPGRADING.md#repair-a-failed-private-agent-socket).
+
 - Fresh Cindertrace installs and additions use the current local sign-in settings.
   Restored installations can keep the original names.
 

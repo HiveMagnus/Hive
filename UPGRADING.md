@@ -98,6 +98,23 @@ matching archive and controller for a storage rollback.
    Recheck access and identity. Keep the prior private evidence. Do not create a
    new enrollment or open a direct port on a node that never had one.
 
+## Repair a failed private agent socket
+
+If systemd reports that it could not resolve group 64210 while preparing a
+callback, keep the current listener and registered endpoint. Use the signed
+release containing this fix and repeat the preparation on the affected node.
+
+```sh
+./hive.sh magnus-agent prepare-relay --config installation.json --yes
+```
+
+Preparation replaces only an exact earlier generated socket definition with
+matching ownership records, an inactive proxy and a failed socket without a
+live socket file. Review any local changes or overrides before proceeding.
+The reserved group must remain unassigned. The root-owned directory uses
+mode 2710 so its socket inherits group 64210 and mode 0660 on every bind.
+Verify signed access before continuing with a new callback preview.
+
 ## Choose the upgrade path
 
 | Installed system | Next step |
