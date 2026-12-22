@@ -15,6 +15,10 @@ name: Suite release
 on:
   workflow_dispatch:
     inputs:
+      resume_410:
+        description: Resume the original v4.1.0 release on main after running every gate again. Requires dry_run=false.
+        type: boolean
+        default: false
       image:
         description: "Image to publish from deployment/images.json (NAME:VERSION), or all"
         required: true
@@ -37,7 +41,7 @@ concurrency:
 jobs:
   plan:
     name: Select suite images
-    if: github.event_name == 'workflow_dispatch'
+    if: github.event_name == 'workflow_dispatch' && !inputs.resume_410
     runs-on: ubuntu-24.04
     outputs:
       matrix: ${{ steps.select.outputs.matrix }}
@@ -238,22 +242,48 @@ jobs:
 
   tag-on-main:
     name: Require the tagged commit on main
-    if: github.event_name == 'push'
+    if: github.event_name == 'push' || inputs.resume_410
     runs-on: ubuntu-24.04
     outputs:
       split: ${{ steps.release-pair.outputs.split }}
+      tag: ${{ steps.source.outputs.tag }}
+      commit: ${{ steps.source.outputs.commit }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
       - name: Tag only commits that passed CI on main (docs/RELEASING.md)
+        id: source
+        env:
+          DRY_RUN: ${{ inputs.dry_run }}
         run: |
+          set -euo pipefail
           git fetch --no-tags origin +refs/heads/main:refs/remotes/origin/main
-          git merge-base --is-ancestor "$GITHUB_SHA" origin/main || { echo "::error::$GITHUB_REF_NAME ($GITHUB_SHA) is not on main; tag a commit of main"; exit 1; }
+          tag=$GITHUB_REF_NAME
+          commit=$GITHUB_SHA
+          if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch ]]; then
+            # One retained tag. The newer main provides only the reviewed test fixtures and workflow.
+            [[ "$GITHUB_REF" == refs/heads/main && "$DRY_RUN" == false ]]
+            [[ "$GITHUB_SHA" == "$(git rev-parse origin/main)" ]]
+            tag=v4.1.0
+            commit=3961a47b1ee17b076a95023a31eb73a288b68669
+            [[ "$(git rev-parse refs/tags/v4.1.0)" == dce514ade0cf2e831ccfd6f373c6bdbfd6f62e25 ]]
+            git diff --quiet "$commit" "$GITHUB_SHA" -- . \
+              ':(exclude).github/workflows/suite-release.yml' ':(exclude)docs/RELEASING.md' \
+              ':(exclude)deployment/AGENT_SERVERS.md' ':(exclude)scripts/release/upgrade-pair.test.sh' \
+              ':(exclude)scripts/ci/split/review-agent-recovery.sh' ':(exclude)scripts/suite/skew.mjs' \
+              ':(exclude)scripts/suite/agent-upgrade-roundtrip.mjs'
+          fi
+          [[ "$(git rev-parse "refs/tags/$tag^{commit}")" == "$commit" ]]
+          git merge-base --is-ancestor "$commit" origin/main || { echo "::error::Release commit must be on main"; exit 1; }
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          echo "commit=$commit" >> "$GITHUB_OUTPUT"
       - name: Identify the signed release kind
         id: release-pair
+        env:
+          RELEASE_TAG: ${{ steps.source.outputs.tag }}
         run: |
-          version="${GITHUB_REF_NAME#v}"
+          version="${RELEASE_TAG#v}"
           kind=$(jq -er '.kind // "suite"' "releases/$version.json")
           if [[ $version == 4.* ]]; then
             [[ $kind == ops ]]
@@ -265,14 +295,12 @@ jobs:
 
   continuity:
     needs: tag-on-main
-    if: github.event_name == 'push'
     uses: ./.github/workflows/continuity.yml
     with:
-      version: ${{ github.ref_name }}
+      version: ${{ needs.tag-on-main.outputs.tag }}
 
   recovery:
     needs: tag-on-main
-    if: github.event_name == 'push'
     uses: ./.github/workflows/recovery.yml
     with:
       full: true
@@ -280,25 +308,31 @@ jobs:
   split-checks:
     name: Verify the signed split release
     needs: tag-on-main
-    if: github.event_name == 'push' && needs.tag-on-main.outputs.split == 'true'
+    if: needs.tag-on-main.outputs.split == 'true'
     uses: ./.github/workflows/split-roundtrips.yml
     with:
-      to: ${{ github.ref_name }}
+      to: ${{ needs.tag-on-main.outputs.tag }}
 
   release:
     name: Verify and publish the signed release
     needs: [tag-on-main, recovery, split-checks, continuity]
     if: >-
-      !cancelled() && github.event_name == 'push' &&
+      !cancelled() &&
       needs.tag-on-main.result == 'success' && needs.recovery.result == 'success' && needs.continuity.result == 'success' &&
       (needs.split-checks.result == 'success' ||
       (needs.tag-on-main.outputs.split == 'false' && needs.split-checks.result == 'skipped'))
     runs-on: ubuntu-24.04
+    env:
+      RELEASE_TAG: ${{ needs.tag-on-main.outputs.tag }}
     permissions:
       contents: write
       packages: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.tag-on-main.outputs.commit }}
+          fetch-depth: 0
+          persist-credentials: false
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24.22.3
@@ -309,10 +343,10 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
       - name: Verify the signed manifest against this controller
-        run: bash scripts/release/check-suite-release.sh "${GITHUB_REF_NAME#v}" --registry
+        run: bash scripts/release/check-suite-release.sh "${RELEASE_TAG#v}" --registry
       - name: Require every published image tag the manifest was built from
         run: |
-          version="${GITHUB_REF_NAME#v}"
+          version="${RELEASE_TAG#v}"
           while read -r component tag; do
             published=$(docker buildx imagetools inspect "$tag" --format '{{json .Manifest.Digest}}' | tr -d '"')
             pinned=$(bash scripts/release/release-manifests.sh image "releases/$version.json" "$component")
@@ -333,7 +367,7 @@ jobs:
         env:
           HIVE_IMAGE_SECURITY_MODE: all
         run: |
-          TRIVY_CACHE_DIR="$RUNNER_TEMP/trivy-cache" bash scripts/release/scan-suite-images.sh "releases/${GITHUB_REF_NAME#v}.json" image-security-reports
+          TRIVY_CACHE_DIR="$RUNNER_TEMP/trivy-cache" bash scripts/release/scan-suite-images.sh "releases/${RELEASE_TAG#v}.json" image-security-reports
           bash scripts/release/check-cargo-inventory.sh image-security-reports
       - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         if: always() && steps.trivy-restore.outputs.cache-hit != 'true'
@@ -351,13 +385,17 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          version="${GITHUB_REF_NAME#v}"
-          if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then echo "::error::Release $GITHUB_REF_NAME already exists"; exit 1; fi
+          version="${RELEASE_TAG#v}"
+          [[ "$(git rev-parse HEAD)" == "$(git rev-parse "refs/tags/$RELEASE_TAG^{commit}")" ]]
+          if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then echo "::error::Release $RELEASE_TAG already exists"; exit 1; fi
           awk -v heading="## $version" -v bracketed="## [$version]" '$0==heading || index($0, heading " ")==1 || index($0, bracketed)==1 {on=1; next} on && /^## / {exit} on' CHANGELOG.md > changes.md
           grep -q '[^[:space:]]' changes.md || { echo "::error::CHANGELOG.md has no notes under ## [$version]"; exit 1; }
           {
             cat changes.md
-            printf '\n## Install\n\n```bash\ngit clone --branch %s https://github.com/%s.git hive && cd hive\n./hive.sh --release %s\n```\n\n' "$GITHUB_REF_NAME" "$GITHUB_REPOSITORY" "$version"
+            if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch && "$RELEASE_TAG" == v4.1.0 ]]; then
+              printf '\nFor recovery to 4.0.20, follow the [Agent rehearsal instructions](https://github.com/%s/blob/%s/deployment/AGENT_SERVERS.md#rehearsing-a-4020-agent-archive-after-410).\n' "$GITHUB_REPOSITORY" "$GITHUB_SHA"
+            fi
+            printf '\n## Install\n\n```bash\ngit clone --branch %s https://github.com/%s.git hive && cd hive\n./hive.sh --release %s\n```\n\n' "$RELEASE_TAG" "$GITHUB_REPOSITORY" "$version"
             printf 'The manifest, its signature and the publisher key are attached and also in the tagged tree.\n\n'
             printf -- '- Publisher key fingerprint (SHA-256 of the DER public key): `%s`\n' "$(openssl pkey -pubin -in trust/publisher.pub -outform DER | sha256sum | cut -d ' ' -f1)"
             bash scripts/release/release-manifests.sh notes "releases/$version.json"
@@ -369,7 +407,7 @@ jobs:
           bash scripts/release/release-manifests.sh assets "releases/$version.json" release-assets > release-assets.txt
           mapfile -t assets < release-assets.txt
           assets+=(trust/publisher.pub)
-          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --title "Hive $version" --notes-file notes.md "${assets[@]}"
+          gh release create "$RELEASE_TAG" --verify-tag --repo "$GITHUB_REPOSITORY" --title "Hive $version" --notes-file notes.md "${assets[@]}"
 
   # The published release installed from the one before it, each by its own controller, then
   # upgraded, checked and rolled back. Called here because a release published with GITHUB_TOKEN
@@ -378,10 +416,10 @@ jobs:
     name: Upgrade round trip into the published release
     needs: [tag-on-main, release]
     if: >-
-      !cancelled() && github.event_name == 'push' &&
+      !cancelled() &&
       needs.tag-on-main.result == 'success' && needs.release.result == 'success'
     permissions:
       contents: read
     uses: ./.github/workflows/release-upgrade.yml
     with:
-      to: ${{ github.ref_name }}
+      to: ${{ needs.tag-on-main.outputs.tag }}
