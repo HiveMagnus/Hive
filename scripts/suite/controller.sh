@@ -1709,12 +1709,24 @@ hive_main() {
         hive_need openssl; hive_need sha256sum; hive_manifest
       fi
       # A plan never contacts a host, so the running Magnus is checked by the upgrade itself.
-      if jq -e '.components.magnus!=null' "$HIVE_CONFIG" >/dev/null && hive_magnus_node_keys_only; then
-        printf 'Hive: this release pins Magnus %s (node keys only). An upgrade from Magnus 2.x first checks the running Magnus and stops before any change while a node lacks its key, unless config/magnus.env sets NODE_AUTH_MODE explicitly; see UPGRADING.md, "Magnus 3.0.0: node keys only".\n' "$(jq -r .components.magnus.version "$HIVE_MANIFEST")" >&2
-      fi
-      if jq -e '.components.magnus!=null' "$HIVE_CONFIG" >/dev/null && [[ -n "${HIVE_MANIFEST:-}" ]] && jq -e '.components.magnus.upgrade!=null' "$HIVE_MANIFEST" >/dev/null 2>&1; then
-        printf 'Hive: this release pins Magnus %s, which upgrades from Magnus %s only. An upgrade first checks the running Magnus and its JWT_SECRET and stops before any change otherwise; after the pre-change backup it removes %s from config/magnus.env where set. See UPGRADING.md, "Magnus 4.0.0".\n' \
-          "$(jq -r .components.magnus.version "$HIVE_MANIFEST")" "$(jq -r .components.magnus.upgrade.minUpgradeFrom "$HIVE_MANIFEST")" "$(jq -r '.components.magnus.upgrade.removedEnvironment|join(", ")' "$HIVE_MANIFEST")" >&2
+      if hive_magnus_node_keys_only; then
+        local magnus_target magnus_floor
+        magnus_target=$(jq -r .components.magnus.version "$HIVE_MANIFEST")
+        magnus_floor=$(jq -r '.components.magnus.upgrade.minUpgradeFrom // empty' "$HIVE_MANIFEST")
+        if hive_magnus_version_at_least "$magnus_target" 5.0.0; then
+          if jq -e '.components.magnus!=null' "$HIVE_CONFIG" >/dev/null; then
+            printf 'Hive: the signed Hive upgrade to Magnus %s requires Magnus %s or later. It checks JWT_SECRET before changes and removes obsolete settings (%s) after backup. Verify HiveXUI /fleet and signed heartbeats. See UPGRADING.md, "Magnus 5 dashboard retirement".\n' \
+              "$magnus_target" "$magnus_floor" "$(jq -r '.components.magnus.upgrade.removedEnvironment|join(", ")' "$HIVE_MANIFEST")" >&2
+          elif jq -e '.external.magnus!=null' "$HIVE_CONFIG" >/dev/null; then
+            hive_magnus_external_fleet_notice "$magnus_target" "$magnus_floor"
+          fi
+        elif jq -e '.components.magnus!=null' "$HIVE_CONFIG" >/dev/null; then
+          printf 'Hive: this release pins Magnus %s (node keys only). An upgrade from Magnus 2.x first checks the running Magnus and stops before any change while a node lacks its key, unless config/magnus.env sets NODE_AUTH_MODE explicitly; see UPGRADING.md, "Magnus 3.0.0: node keys only".\n' "$magnus_target" >&2
+          if [[ -n "$magnus_floor" ]]; then
+            printf 'Hive: this release pins Magnus %s, which upgrades from Magnus %s only. An upgrade first checks the running Magnus and its JWT_SECRET and stops before any change otherwise; after the pre-change backup it removes %s from config/magnus.env where set. See UPGRADING.md, "Magnus 4.0.0".\n' \
+              "$magnus_target" "$magnus_floor" "$(jq -r '.components.magnus.upgrade.removedEnvironment|join(", ")' "$HIVE_MANIFEST")" >&2
+          fi
+        fi
       fi
       hive_plan; return;;
     status)

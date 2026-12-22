@@ -183,8 +183,38 @@ check '.components={hivemem:{host:"control"}} | .external={magnus:{url:"https://
 for expected in 'Magnus 4.0.0 upgrades from Magnus 3.7.0 only' 'magnus-ui credentials --check pass against the real console state' '--reencrypt first' 'remove IAM_CORE_URL, IAM_TOKEN_ISSUER, IAM_TOKEN_AUDIENCE, HIVE_ROUTER_ADMIN_URL, HIVE_ROUTER_CA_PATH' 'JWT_SECRET of at least 32 characters'; do
   grep -qF -- "$expected" "$temporary/output" || { cat "$temporary/output" >&2; fail "The external Magnus warning does not say: $expected"; }
 done
-jq -n '{components:{magnus:{version:"3.0.1"}}}' > "$HIVE_MANIFEST"
 printf 'Passed: the upgrade or rollback into a Magnus 4 release refuses, before the plan, a Magnus or an environment Magnus 4 cannot start from, and names the settings it removes.\n'
+
+# Magnus 5 retires the standalone dashboard. The suite contract still has the 4.0.0
+# floor and all previously removed settings (Magnus release/5.0.0.json adds none).
+jq '.components.magnus.version="5.0.0" | .components.magnus.upgrade.minUpgradeFrom="4.0.0"' "$HIVE_MANIFEST" > "$temporary/magnus5.json"
+mv "$temporary/magnus5.json" "$HIVE_MANIFEST"
+contract 4.8.3
+check "$local_magnus"
+[[ $status == 0 && -s "$calls" ]] || fail 'The suite-managed Magnus 4.8.3 readiness check did not pass'
+grep -qF 'signed Hive' "$temporary/output" && grep -qF '/fleet' "$temporary/output" || fail 'The suite upgrade did not explain how to verify Fleet'
+if grep -qE 'magnus-ui credentials|retire-ui' "$temporary/output"; then fail 'Hive-managed Magnus was given standalone commands'; fi
+contract 4.0.0
+check "$local_magnus"
+[[ $status == 0 ]] || fail 'The Magnus 5 floor itself was refused'
+for pinned in 3.7.0 4.0.0-rc.1; do
+  contract "$pinned"
+  HIVE_ROOT=$releases check "$local_magnus"
+  [[ $status != 0 ]] && grep -qF 'Magnus 5.0.0 moves from Magnus 4.0.0 or later only' "$temporary/output" || fail "The Magnus 5 floor accepted $pinned"
+  if grep -qF 'Upgrade to suite' "$temporary/output"; then fail 'Magnus 5 suggested a Suite 3 bridge'; fi
+done
+contract 4.8.3 '.environment.jwtSecret="short"'
+check "$local_magnus"
+[[ $status != 0 ]] && grep -qF 'JWT_SECRET' "$temporary/output" || fail 'Magnus 5 skipped its environment check'
+answer_json=
+check '.components={} | .external={magnus:{url:"https://magnus.example.com:4000"}}'
+[[ $status == 0 && ! -s "$calls" ]] || fail 'An external Magnus was contacted or refused'
+for expected in 'https://magnus.example.com:4000' '4.0.0 or later' '/fleet' 'stop and disable' 'retire-ui --dir DIR --dry-run' 'Compose' 'manual npm' 'signed Hive' 'signed heartbeats'; do
+  grep -qF -- "$expected" "$temporary/output" || { cat "$temporary/output" >&2; fail "The external Magnus 5 warning does not say: $expected"; }
+done
+if grep -qE '3\.x|magnus-ui credentials|--reencrypt|NODE_AUTH_MODE=compat' "$temporary/output"; then fail 'Magnus 5 recommended superseded upgrade steps'; fi
+printf 'Passed: Magnus 5 keeps the upgrade floor and distinguishes signed suite upgrades from standalone dashboard retirement.\n'
+jq -n '{components:{magnus:{version:"3.0.1"}}}' > "$HIVE_MANIFEST"
 
 # The Magnus host's side: the active release, the mode in magnus.env and the fleet as Magnus 3
 # counts it, from a fixture of Magnus 2.10.2's API.

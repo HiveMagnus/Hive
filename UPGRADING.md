@@ -32,6 +32,37 @@ Retain the signed controller and exact configuration that produced the installed
 returning to that release, follow its [linked restore review](deployment/BACKUPS.md#linked-agent-restore).
 A newer controller cannot add this workflow to a previously signed release.
 
+## Magnus 5 dashboard retirement
+
+Magnus 5 retires the standalone dashboard and upgrades from Magnus 4.0.0 or
+later. The Magnus version in the signed Hive manifest determines when this
+transition applies. Hive 4.0.20 still pins Magnus 4.8.3.
+
+**Hive-managed server.** Use its signed Hive upgrade when that release pins
+Magnus 5. Verify HiveXUI sign-in, inventory and permissions under `/fleet`.
+Upgrade Ops before linked Agent servers. Verify signed heartbeats and handle
+native node agents separately under the target release's instructions.
+Hive never runs the standalone retirement command on a suite installation.
+
+**External Magnus.** Hive will not upgrade or inspect that server. If another
+Hive installation owns it, use that installation's signed upgrade. Otherwise,
+follow the [Magnus 5 retirement procedure](https://github.com/HiveMagnus/Magnus/blob/v5.0.0/UPGRADING.md#retiring-the-standalone-dashboard).
+Back up the project, database, private configuration and UI data. Verify
+`/fleet` before retiring browser access. Drain terminal sessions and enrollment
+work, then stop and disable only the old UI.
+
+- For a standalone project created with `magnus init`, preview `retire-ui`
+  using the 5.0.0 installer. Review the result before detaching the UI.
+- For Compose, use the old project and file to stop and remove the UI container.
+  Keep its volumes. For manual npm installs remove the UI service registration.
+  Neither path uses `retire-ui`.
+
+Remove UI-only routes and credentials. Preserve the Control API and any fleet
+gateway credentials. Verify that no old listener or autostart remains, including
+for a separately supervised dashboard. A server upgrade alone cannot prove this.
+Approve the standalone major upgrade explicitly, upgrade the server before its
+node agents and verify signed heartbeats after each agent change.
+
 ## Native Magnus agent Node.js security update
 
 For [CVE-2026-143945](https://nodejs.org/en/blog/vulnerability/december-2026-json-parse-vulnerability),

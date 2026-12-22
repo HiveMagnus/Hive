@@ -6,6 +6,12 @@ All notable changes to this project are documented in this file. The format is b
 
 ## [Unreleased]
 
+### Fixed
+
+- When a release pins Magnus 5, the plan and upgrade checks now distinguish a
+  signed Hive upgrade from [standalone dashboard retirement](UPGRADING.md#magnus-5-dashboard-retirement).
+  Earlier pins keep their original upgrade guidance.
+
 ## [4.0.20]
 
 ### Security

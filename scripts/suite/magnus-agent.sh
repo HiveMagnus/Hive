@@ -717,6 +717,19 @@ hive_magnus_release_pinning() { # VERSION
   done | sort -V | tail -n 1
 }
 
+# An external server can itself belong to a different Hive installation. The caller
+# cannot inspect its service manager, credentials or old dashboard.
+hive_magnus_external_fleet_notice() { # TARGET FLOOR
+  printf 'Hive: warning: this installation does not upgrade the external Magnus at %s. Magnus %s upgrades from Magnus %s or later.\n' \
+    "$(jq -r .external.magnus.url "$HIVE_CONFIG")" "$1" "$2" >&2
+  printf '%s\n' \
+    '  For a Hive-managed server, use its own signed Hive upgrade. Verify HiveXUI /fleet and signed heartbeats.' \
+    '  For standalone installs with a dashboard, back up the project and data, verify /fleet access, drain active work, then stop and disable the old UI only.' \
+    '  Managed project only: preview with npx --yes @hivemagnus/magnus@5.0.0 retire-ui --dir DIR --dry-run before detaching it.' \
+    '  For Compose use the old project to remove only the UI container and retain volumes. For manual npm remove the UI service registration.' \
+    '  Check that the old listener is gone. Upgrade the server before native agents with explicit major approval. See UPGRADING.md, "Magnus 5 dashboard retirement".' >&2
+}
+
 # Before an upgrade to a release that pins Magnus 3.0.0 or later: a suite-managed Magnus that runs
 # 2.x is checked the way Magnus 3's own start-up guard checks its fleet, so that the upgrade stops
 # before it changes anything instead of activating a Magnus that refuses to start. With
@@ -735,6 +748,10 @@ hive_magnus_upgrade_check() {
   contract=$(jq -c '.components.magnus.upgrade // empty' "$HIVE_MANIFEST")
   if jq -e '.components.magnus==null' "$HIVE_CONFIG" >/dev/null; then
     if jq -e '.external.magnus!=null' "$HIVE_CONFIG" >/dev/null; then
+      if hive_magnus_version_at_least "$target" 5.0.0; then
+        hive_magnus_external_fleet_notice "$target" "$(jq -r .minUpgradeFrom <<< "$contract")"
+        return 0
+      fi
       printf 'Hive: warning: this release pins Magnus %s, which accepts node keys only (NODE_AUTH_MODE enforce by default). The external Magnus at %s is upgraded outside this installation: before moving it to 3.x, give every node its key until GET /api/v1/node-credentials/summary reports no blockers, or set NODE_AUTH_MODE=compat explicitly in its environment; otherwise it refuses to start. See UPGRADING.md, "Magnus 3.0.0: node keys only".\n' \
         "$target" "$(jq -r .external.magnus.url "$HIVE_CONFIG")" >&2
       if [[ -n "$contract" ]]; then
@@ -770,6 +787,10 @@ hive_magnus_upgrade_contract_decide() { # READINESS CONTRACT CURRENT TARGET
     hive_die "The Magnus that runs on this installation could not be identified (its active release names no Magnus version), and Magnus $target moves from Magnus $floor or later only. Repair the active release first; nothing was changed"
   fi
   if ! hive_magnus_floor_met "$current" "$floor"; then
+    # The earliest suite pin of 4.0.0 belongs to Suite 3. Never suggest a retired cross-kind upgrade.
+    if hive_magnus_version_at_least "$target" 5.0.0; then
+      hive_die "Magnus $current cannot move to $target directly: Magnus $target moves from Magnus $floor or later only. Check the supported signed Hive upgrade path for this installation in UPGRADING.md. Nothing was changed"
+    fi
     release=$(hive_magnus_release_pinning "$floor")
     if [[ -n "$release" ]]; then
       hive_die "Magnus $current cannot move to $target directly: Magnus $target moves from Magnus $floor or later only. Upgrade to suite $release first (it pins Magnus $floor), then to $HIVE_VERSION. Nothing was changed"
@@ -796,6 +817,10 @@ hive_magnus_upgrade_contract_decide() { # READINESS CONTRACT CURRENT TARGET
   removed=$(jq -r '(.environment.removed // [])|join(", ")' <<< "$readiness")
   if [[ -n "$removed" ]]; then
     printf 'Magnus settings: Magnus %s no longer reads %s; the upgrade removes them from %s after its pre-change backup, which keeps the old file.\n' "$target" "$removed" "$file" >&2
+  fi
+  if hive_magnus_version_at_least "$target" 5.0.0; then
+    printf 'Magnus %s can move to %s with this signed Hive upgrade. Verify HiveXUI /fleet and signed heartbeats. Check any independently installed dashboard separately. See UPGRADING.md, "Magnus 5 dashboard retirement".\n' "$current" "$target" >&2
+    return 0
   fi
   printf 'Magnus %s: the running Magnus %s may move to it. This installation runs no standalone Magnus console (HiveXUI is its console), so it holds no control-node credentials for magnus-ui credentials --check; a console you run yourself against this Magnus follows the Magnus %s upgrade notes.\n' "$target" "$current" "$target" >&2
 }
