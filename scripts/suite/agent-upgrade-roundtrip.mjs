@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import { readFileSync, readdirSync, writeFileSync, statSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -8,8 +8,11 @@ import { call, installPair, scopedReads } from './split-harness.mjs';
 async function upgradeAgent({ ops, agent }, { output, from, to, rollback = true }) {
   const old = join(output, 'previous/controller');
   const current = join(output, 'controller');
+  const recovery = join(output, 'recovery-config.json');
+  const reviewIngress = from === '4.0.20' && to === '4.1.0';
   function command(directory, version, ...args) {
-    const result = spawnSync('./hive.sh', [...args, '--config', agent.config, '--release', version, '--non-interactive', '--yes'],
+    const config = reviewIngress && args[0] === 'rehearse' ? recovery : agent.config;
+    const result = spawnSync('./hive.sh', [...args, '--config', config, '--release', version, '--non-interactive', '--yes'],
       { cwd: directory, encoding: 'utf8', timeout: 1200000, env: { ...process.env, HIVE_SETUP_LOCAL: 'no' } });
     // The disposable recovery fixture has no external credentials. Keep its
     // controller diagnostics on stderr and machine-readable results private.
@@ -64,6 +67,16 @@ async function upgradeAgent({ ops, agent }, { output, from, to, rollback = true 
     const receipt = JSON.parse(readFileSync(join(backups, archive, 'receipt.json')));
     const identity = JSON.parse(readFileSync(join(agent.directory, 'installation.json')));
     assert(receipt.verified && receipt.release.version === from && identity.installation === agent.id);
+    // The older controller checks the live Agent ingress even for an
+    // isolated rehearsal. Give only rehearsal a new reviewed plan. Restore
+    // and reconciliation require the original archived configuration.
+    if (reviewIngress) {
+      execFileSync('bash', [join(import.meta.dirname, '../ci/split/review-agent-recovery.sh'),
+        output, agent.id, archive], { stdio: 'inherit' });
+      const source = JSON.parse(readFileSync(agent.config, 'utf8'));
+      writeFileSync(recovery, JSON.stringify({ ...source, configurationRevision: 'archive-' + archive }),
+        { mode: 0o600, flag: 'wx' });
+    }
     command(old, from, 'rehearse', '--archive', archive);
     const review = command(old, from, 'restore', '--archive', archive, '--prepare-reconciliation');
     // This command only accepts a new output directory. The fixture registered
