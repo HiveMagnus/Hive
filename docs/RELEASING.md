@@ -209,6 +209,9 @@ For paired Hive 4 releases after 4.0.12 the builder adds
 `optionalIntegrations["lucent-codex-memory"]` to both signed manifests. The entry records
 the preview version, Linux platform, manual opt-in, archive URL, SHA-256 and [setup
 guide](https://github.com/HiveMagnus/Lucent/blob/codex-memory-v0.1.0-rc.1/integrations/codex-memory/README.md).
+Hive 4.0.13 through 4.0.x retain preview rc.1. Starting with 4.1.0 the
+[rc.2 guide](https://github.com/HiveMagnus/Lucent/blob/codex-memory-v0.1.0-rc.2/integrations/codex-memory/README.md)
+applies. Verify the published rc.2 bytes before signing the first release with this pin.
 No product image, profile, Magnus reviewed extension or installation configuration changes.
 Building a manifest and checking it offline never downloads the archive. The online
 `check-suite-release.sh X.Y.Z --registry` gate verifies its compressed bytes over HTTPS

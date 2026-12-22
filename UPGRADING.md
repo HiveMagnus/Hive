@@ -1,5 +1,36 @@
 # Upgrading Hive
 
+## Suite 4.1.0 Shared HTTPS and Fleet operations
+
+For an installation on 4.0.20, upgrade Ops first and then each linked Agent
+server. Use the signed manifests for the correct roles. Keep the issuer,
+links, credentials, certificate names, configured ports and source restrictions.
+
+1. Record the current plan and verify a stopped backup and isolated rehearsal
+   for each installation, including native profile coverage where applicable.
+   Retain the matching controllers and the Magnus command ledger.
+2. On Ops with Magnus, review the 5.1.0 migration
+   `20261222160000_hive_node_callback_changes`. Include `--allow-migrations`
+   in the plan and upgrade only after approval. The journal records individual
+   callback changes. It does not switch a node or purge historical data.
+   Restoring the earlier software alone cannot undo the database change.
+   Follow [recovery guidance](deployment/BACKUPS.md) and reconcile later writes.
+3. Verify direct sign-in, permissions under `/fleet`, the mixed pair and
+   fresh signed heartbeats before upgrading a linked Agent. Follow
+   [the Agent guide](deployment/AGENT_SERVERS.md#upgrading-an-existing-agent-server).
+   Verify the link, inventory sync, Chat access and the installed ingress file.
+   Handle native agent package upgrades separately.
+4. [Move bound nodes to Ops HTTPS](#move-linked-nodes-to-the-ops-https-origin)
+   and [review each callback](#move-callbacks-to-the-hive-server-origin)
+   separately. Test a signed request in both directions. Keep the old
+   route available for reversal until all affected callers are accounted for.
+   Independent machines retain their own management endpoints.
+
+If a command result is uncertain, retrieve its signed receipt before taking
+further action. Do not replay the command. The [Magnus 5 dashboard
+procedure](#magnus-5-dashboard-retirement) applies separately to standalone
+installations. A Hive upgrade does not stop an independently managed service.
+
 ## Refresh the linked Agent ingress
 
 Older controllers could keep the original Agent Caddyfile during an upgrade.
