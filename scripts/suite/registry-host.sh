@@ -91,6 +91,51 @@ provision() {
       ;;
   esac
 }
+# An Agent can use this one host action without the Ops Registry. Bind the
+# previous file to its installer receipt. A retry can finish the receipt write
+# only if both the current signed template and the previous bytes match.
+refresh_agent_ingress() (
+  local base="$directory/config/ingress" record="$directory/config/.initializer/receipt.json"
+  local file="$base/Caddyfile" previous="$base/Caddyfile.previous" template prior sha scratch path
+  jq -e '.kind=="agents" and .placements["hive-registry"]==null and
+    .console.host==.host and .placements.ingress.configDirectory==(.directory+"/config/ingress")' <<< "$input" >/dev/null ||
+    die 'Invalid linked Agent ingress placement'
+  [[ "$base" == "$(realpath -e -- "$base")" && "$record" == "$(realpath -e -- "$record")" ]] ||
+    die 'Unexpected linked Agent configuration path'
+  for path in "$file" "$record"; do
+    [[ -f "$path" && -O "$path" && ! -L "$path" && $(stat -c %a:%h "$path") == 600:1 ]] ||
+      die 'Expected protected installer-owned Agent ingress and receipt'
+  done
+  template=$(jq -er .ingressTemplate <<< "$input" | base64 -d)
+  grep -Fq 'reverse_proxy unix//run/hive-node/agent.sock' <<< "$template" &&
+    grep -Fq 'HIVE_OPS_IDENTITY_ORIGIN' <<< "$template" &&
+    ! grep -Fq 'hive-registry:8095' <<< "$template" || die 'Expected the signed Agent ingress template'
+  prior=$(jq -er --arg host "$host" --arg id "$(jq -er .installation <<< "$input")" --arg path "$file" '
+    select(.schema==1 and .phase=="complete" and .host==$host and .installation==$id) |
+    .files[$path] | select(test("^[a-f0-9]{64}$"))' "$record") || die 'Missing Agent ingress ownership receipt'
+  sha=$(printf '%s\n' "$template" | sha256sum | cut -d " " -f1)
+  scratch=$(mktemp -d "$base/.refresh.XXXXXXXX")
+  trap 'rm -f -- "$scratch/current" "$scratch/previous" "$scratch/receipt"; rmdir -- "$scratch"' EXIT
+  if cmp -s "$file" <(printf '%s\n' "$template"); then
+    [[ "$prior" != "$sha" ]] || return 0
+    [[ -f "$previous" && ! -L "$previous" && -O "$previous" && $(stat -c %a:%h "$previous") == 600:1 &&
+       "$(sha256sum "$previous" | cut -d " " -f1)" == "$prior" ]] || die 'Cannot verify interrupted Agent ingress refresh'
+  else
+    [[ ! -L "$previous" && ! -d "$previous" && "$(sha256sum "$file" | cut -d " " -f1)" == "$prior" ]] ||
+      die 'Unreviewed Agent ingress change. Preserve the file and reconcile with the installation receipt'
+    cp -p -- "$file" "$scratch/previous"
+    printf '%s\n' "$template" > "$scratch/current"
+    chmod 0600 "$scratch/current"
+    sync -f "$scratch/current"
+    mv -T -- "$scratch/previous" "$previous"
+    mv -T -- "$scratch/current" "$file"
+  fi
+  jq --arg path "$file" --arg sha "$sha" '.files[$path]=$sha' "$record" > "$scratch/receipt"
+  chmod 0600 "$scratch/receipt"
+  sync -f "$scratch/receipt"
+  mv -T -- "$scratch/receipt" "$record"
+  sync -f "$directory/config"
+)
 # The ingress configuration belongs to the release: an upgrade, rollback or adoption installs
 # this controller's Caddyfile wherever it differs, such as a release that adds the registry
 # route or changes an upstream transport. Fresh installs publish it already. The previous file
@@ -178,7 +223,12 @@ observe() {
 }
 case "$action" in
   registry-provision) placed || exit 0; install -d -m 700 "$directory"; lock; provision;;
-  registry-refresh-ingress) placed || exit 0; lock; refresh_ingress;;
+  registry-refresh-ingress)
+    if jq -e '.kind=="agents"' <<< "$input" >/dev/null; then
+      lock; refresh_agent_ingress
+    else
+      placed || exit 0; lock; refresh_ingress
+    fi;;
   registry-start)
     # Starts before the products it records, on this host only.
     placed || exit 0

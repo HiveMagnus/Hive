@@ -3,6 +3,7 @@ set -Eeuo pipefail
 umask 077
 
 root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd)
+source "$root/scripts/suite/controller.sh"
 source "$root/scripts/suite/registry.sh"
 source "$root/scripts/suite/agent-link.sh"
 source "$root/scripts/suite/lifecycle.sh"
@@ -17,7 +18,7 @@ cat > "$HIVE_CONFIG" <<'JSON'
   "hosts": {"control": {"target": "local"}},
   "origin": "https://agent.example.com",
   "ops": {"url": "https://ops.example.com", "agentServerId": "reviewed-agent", "linkProtocol": 1},
-  "components": {"emberpath": {}, "hivemem": {}, "hivemem-qdrant": {}, "hivexui": {}, "ingress": {}}
+  "components": {"emberpath": {}, "hivemem": {}, "hivemem-qdrant": {}, "hivexui": {}, "ingress": {"host": "control"}}
 }
 JSON
 active='{"status":"active","serverId":"reviewed-agent"}'
@@ -34,6 +35,11 @@ hive_agent_link() {
     *) return 2;;
   esac
 }
+hive_host() {
+  [[ "$1" == control && "$HIVE_HOST_ACTION" == registry-refresh-ingress ]] || return 1
+  [[ "$(base64 -d <<< "$HIVE_BOOTSTRAP_INGRESS")" == *'reverse_proxy unix//run/hive-node/agent.sock'* ]] || return 1
+  printf '%s\n' "$HIVE_HOST_ACTION" >> "$fixture/steps"
+}
 hive_action() { return 0; }
 hive_all() { printf '%s\n' "$1" >> "$fixture/steps"; }
 hive_doctor() { :; }
@@ -46,7 +52,7 @@ HIVE_ROOT=$root
 
 hive_registry_configuration upgrade
 (hive_lifecycle upgrade)
-printf '%s\n' stage adapters-stage native-backup-begin quiesce backup rehearse migrate activate adapters-accept complete sync |
+printf '%s\n' registry-refresh-ingress stage adapters-stage native-backup-begin quiesce backup rehearse migrate activate adapters-accept complete sync |
   diff - "$fixture/steps"
 
 expect_refusal() {

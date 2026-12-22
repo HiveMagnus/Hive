@@ -6,6 +6,12 @@ All notable changes to this project are documented in this file. The format is b
 
 ## [Unreleased]
 
+### Changed
+
+- Linked Agent upgrades refresh the signed ingress routes even when the
+  installation uses the Ops Registry. A stale first-install proxy configuration
+  could otherwise prevent signed callbacks from reaching the local agent.
+
 ### Added
 
 - Linked nodes now use the approved Ops HTTPS origin for signed control traffic.

@@ -10,7 +10,8 @@ declare -gA HIVE_INPUT_OVERRIDES=()
 deployment_inputs_ingress_template() {
   local template
   [[ -n "${input:-}" && -n "${directory:-}" ]] || return 0
-  jq -e '.operation=="rehearse" and .placements["hive-registry"]!=null and (.ingressTemplate // "")!=""' <<< "$input" >/dev/null 2>&1 || return 0
+  jq -e '.operation=="rehearse" and (.placements["hive-registry"]!=null or
+    (.kind=="agents" and .placements.ingress!=null and .console.host==.host)) and (.ingressTemplate // "")!=""' <<< "$input" >/dev/null 2>&1 || return 0
   [[ -f "$directory/config/ingress/Caddyfile" && ! -L "$directory/config/ingress/Caddyfile" ]] || return 0
   template=$(jq -er .ingressTemplate <<< "$input" | base64 -d) || return 1
   printf '%s\n' "$template" | sha256sum | cut -d ' ' -f1

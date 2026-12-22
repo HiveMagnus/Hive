@@ -1,5 +1,20 @@
 # Upgrading Hive
 
+## Refresh the linked Agent ingress
+
+Older controllers could keep the original Agent Caddyfile during an upgrade.
+A linked Agent uses the Registry on Ops, but needs its own signed proxy
+configuration. Upgrade both roles with the matching signed controller. The
+Agent controller checks the local file against its initialization receipt,
+retains the previous file and installs the Agent template without placing an
+Ops Registry on that host. Rehearsal pins the incoming file without changing
+the running proxy.
+
+If the file differs from its receipt, stop and reconcile it with the owner
+before retrying. After the upgrade compare the live Agent Caddyfile with the
+signed role template. Verify a new signed callback preview before changing
+registration. Keep the existing listener available through verification.
+
 ## Move linked nodes to the Ops HTTPS origin
 
 Use the signed controller containing this change on both sides. Preserve the

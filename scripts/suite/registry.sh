@@ -115,6 +115,12 @@ hive_registry_action() {
 
 # Creates the protected credentials and environment, once. Stable across retries.
 hive_registry_provision() {
+  # A linked Agent has no Registry of its own. Its rehearsal still needs
+  # the same role-specific input bytes that upgrade will install.
+  if jq -e '.kind=="agents" and .components.ingress!=null' "$HIVE_CONFIG" >/dev/null; then
+    HIVE_BOOTSTRAP_INGRESS=$(hive_ingress_template)
+    return
+  fi
   hive_registry_placed || return 0
   local host user
   host=$(hive_registry_host)
@@ -138,6 +144,15 @@ hive_registry_identity() {
 # The release's ingress configuration: this step replaces a Caddyfile that differs from the
 # controller's, such as one without the registry route, and retains the previous file beside it.
 hive_registry_refresh_ingress() {
+  if jq -e '.kind=="agents"' "$HIVE_CONFIG" >/dev/null; then
+    local host
+    host=$(jq -er '.components.ingress.host | select(.!=null)' "$HIVE_CONFIG") ||
+      hive_die 'A linked Agent requires its own ingress host'
+    HIVE_BOOTSTRAP_INGRESS=$(hive_ingress_template)
+    hive_registry_action "$host" registry-refresh-ingress ||
+      hive_die 'Cannot refresh the linked Agent ingress. Check the installed configuration and its initialization receipt.'
+    return
+  fi
   hive_registry_placed || return 0
   HIVE_BOOTSTRAP_INGRESS=${HIVE_BOOTSTRAP_INGRESS:-$(hive_ingress_template)}
   hive_registry_action "$(hive_registry_host)" registry-refresh-ingress || hive_die 'The ingress route for the Hive Registry could not be installed; no service was changed'
