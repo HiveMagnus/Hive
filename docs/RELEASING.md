@@ -1,6 +1,7 @@
 # Releasing the Hive suite
 
 For private testing of a main commit, use [signed lab candidates](CANDIDATES.md).
+For changes to existing interfaces, follow the [compatibility review](COMPATIBILITY_REVIEW.md).
 
 A suite release is a signed manifest that pins the exact images `hive.sh` installs. Suite versions
 start at 2.0.0 and use tags `vX.Y.Z`. The `v1.Y.Z` tags belong to the retired npm 1.x line; a
