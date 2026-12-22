@@ -59,6 +59,86 @@ class CandidateTest(unittest.TestCase):
         rc.run("openssl", "pkeyutl", "-sign", "-inkey", cls.key, "-rawin", "-in", path,
                "-out", rc.signature(path))
 
+    def test_reviewed_fleet_cutover(self):
+        # A correctly signed lab pair may still use the wrong published tag,
+        # swapped UI editions or the old native agent. Check the review separately.
+        pins = rc.RELEASE / "fleet-pins/magnus-5.0.0-hivexui-0.31.0.json"
+        review = rc.read(pins)
+        directory = self.base / "fleet"
+        shutil.copytree(self.bundle, directory)
+        ops = rc.manifest(directory, self.version, "ops")
+        agents = rc.manifest(directory, self.version, "agents")
+        server, linked = rc.read(ops), rc.read(agents)
+        native = {"name": "@hivemagnus/magnus-agent", "version": "5.0.0",
+                  "integrity": review["magnus"]["agentIntegrity"]}
+        server["components"]["magnus"].update(agentPackage=native, reviewedExtensions=review["reviewedExtensions"],
+                                               upgrade=review["magnus"]["upgrade"])
+        linked.update(agentPackage=native, reviewedExtensions=review["reviewedExtensions"])
+        products = {}
+        for doc, name, image, version, digest in (
+                (server, "magnus", "magnus-server", "5.0.0", review["magnus"]["server"]),
+                (server, "magnus-gateway", "magnus-fleet-gateway", "5.0.0", review["magnus"]["gateway"]),
+                (server, "hivexui", "hivexui-ops", "0.31.0", review["hivexui"]["ops"]),
+                (linked, "hivexui-agents", "hivexui-agents", "0.31.0", review["hivexui"]["agents"])):
+            repo = "ghcr.io/hivemagnus/" + image
+            products[name] = dict(version=version, image=repo + ":" + version,
+                                  platforms=["linux/amd64", "linux/arm64"])
+            doc["components"]["hivexui" if doc is linked else name].update(version=version, image=repo + "@" + digest)
+        products["magnus"]["embermendProtocol"] = 1
+        service = server["components"]["magnus"]
+        service["initialization"]["image"] = service["image"]
+        source = rc.ROOT / "releases/4.0.20.reviewed-extensions.json"
+        extension = directory / (self.version + ".reviewed-extensions.json")
+        shutil.copyfile(source, extension)
+        self.seal(extension)
+        listing = rc.read(source)
+        listing.pop("schema")
+        inputs = directory / "inputs.json"
+        rc.write(inputs, dict(products=products, magnusAgent=native, reviewedExtensions=listing))
+        ops.write_text(json.dumps(server))
+        agents.write_text(json.dumps(linked))
+
+        index = directory / "candidate.json"
+        def verify():
+            for file in (ops, agents):
+                self.seal(file)
+            index.write_text(json.dumps(dict(rc.read(index), files=rc.inventory(directory))))
+            self.seal(index)
+            rc.verify(directory, self.trust)
+            rc.verify_fleet(directory, self.version, self.trust, pins)
+        verify()
+        for file, fields, wrong in (
+                (ops, ["components", "magnus", "image"], "ghcr.io/hivemagnus/magnus-server@sha256:" + "0" * 64),
+                (ops, ["components", "magnus-gateway", "version"], "4.8.3"),
+                (ops, ["components", "magnus", "upgrade", "minUpgradeFrom"], "3.7.0"),
+                (ops, ["components", "magnus", "upgrade", "removedEnvironment"], []),
+                (ops, ["components", "magnus", "initialization", "image"], "wrong"),
+                (ops, ["components", "magnus", "embermendProtocol"], 0),
+                (agents, ["components", "hivexui", "image"], server["components"]["hivexui"]["image"]),
+                (agents, ["agentPackage", "version"], "4.8.3"),
+                (agents, ["agentPackage", "integrity"], "sha512-" + "A" * 86 + "=="),
+                (agents, ["reviewedExtensions", "sha256"], "0" * 64),
+                (inputs, ["products", "magnus", "platforms"], ["linux/amd64"]),
+                (inputs, ["products", "hivexui", "image"], "ghcr.io/hivemagnus/hivexui:0.31.0"),
+                (inputs, ["reviewedExtensions", "entries"], [])):
+            with self.subTest(fields=fields):
+                original = file.read_bytes()
+                data = rc.read(file)
+                parent = data
+                for key in fields[:-1]:
+                    parent = parent[key]
+                parent[fields[-1]] = wrong
+                file.write_text(json.dumps(data))
+                try:
+                    with self.assertRaises(ValueError):
+                        verify()
+                finally:
+                    file.write_bytes(original)
+        # Even a valid inventory signature cannot substitute for the list's own signature.
+        rc.signature(extension).write_bytes(b"0" * 64)
+        with self.assertRaises(subprocess.CalledProcessError):
+            verify()
+
     def test_clean_exact_main(self):
         with patch.object(rc, "ROOT", self.repo):
             rc.source_commit(self.commit)

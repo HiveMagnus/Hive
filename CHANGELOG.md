@@ -6,6 +6,11 @@ All notable changes to this project are documented in this file. The format is b
 
 ## [Unreleased]
 
+### Added
+
+- Private candidate verification can compare a signed pair with the reviewed
+  Magnus 5.0.0 and HiveXUI 0.31.0 [fleet pins](docs/CANDIDATES.md#check-a-published-fleet-combination-privately).
+
 ### Fixed
 
 - Fresh Cindertrace installs and additions use the current local sign-in settings.
