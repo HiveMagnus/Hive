@@ -39,7 +39,7 @@ hive_configure_v4() {
   local kind=${HIVE_INSTALL_KIND:-} manifest_kind id tenant saved resume directory origin bind port
   local architecture profile selected certificate private_key authority username email operators clients links nodes
   local tailnet_bind='' default_bind=127.0.0.1 operator_default='127.0.0.1/32,::1/128'
-  local ops_origin='' ops_id='' ops_link_port='' temporary output authority_default
+  local callbacks='[]' ops_origin='' ops_id='' temporary output authority_default
   manifest_kind=$(jq -er '.kind|select(IN("ops","agents"))' "$HIVE_MANIFEST") ||
     hive_die 'This release does not contain Hive 4 installation kinds'
   if [[ -z "$kind" && "$manifest_kind" == ops ]]; then
@@ -119,10 +119,8 @@ hive_configure_v4() {
     hive_prompt_valid authority 'Public CA certificate to pin for this Ops console' "$authority_default" 'Enter an absolute file path.' hive_valid_directory
     clients=$(hive_v4_sources 'Additional browser sign-in source CIDRs (blank for none)')
     links=$(hive_v4_sources 'Linked Agent server source CIDRs (blank for none)')
-    hive_prompt ops_link_port 'Magnus API listener port for Agent nodes (none to disable)' "$([[ $port == 4000 ]] && printf 4001 || printf 4000)"
-    if [[ "$ops_link_port" == none ]]; then ops_link_port=''; fi
-    [[ -z "$ops_link_port" ]] || { hive_valid_port "$ops_link_port" && [[ "$ops_link_port" != "$port" ]]; } ||
-      hive_die 'Magnus needs a different valid listener port'
+    printf 'If this Ops server will also run a native node, specify the source addresses Magnus uses to call it. Leave blank to keep inbound callbacks off.\n'
+    callbacks=$(hive_v4_sources 'Ops control-plane source CIDRs for a local Magnus agent (blank for none)')
   else
     hive_prompt_valid profile 'Agent product profile (core/full)' core 'Choose core or full.' hive_valid_choice core full
     hive_guided_join_token
@@ -131,6 +129,7 @@ hive_configure_v4() {
     hive_prompt_valid ops_id 'Ops installation name' ops 'Enter the exact Ops installation ID.' hive_valid_id
     hive_prompt_valid authority 'Public CA certificate pinned by the Ops join token' '' 'Enter an absolute file path.' hive_valid_directory
     clients=$(hive_v4_sources 'Agent console client source CIDRs (blank for none)')
+    printf 'Native agent enrollment requires the explicit source addresses Magnus uses to reach this server over HTTPS.\n'
     links=$(hive_v4_sources 'Ops source CIDRs for product access (blank for none)')
   fi
   selected=$(jq -cer --arg profile "$profile" '.profiles[$profile]|select(type=="array" and length>0)' "$HIVE_MANIFEST")
@@ -138,8 +137,8 @@ hive_configure_v4() {
   jq -n --arg kind "$kind" --arg id "$id" --arg tenant "$tenant" --arg version "$HIVE_VERSION" --arg directory "$directory" \
     --arg arch "$architecture" --arg profile "$profile" --arg origin "$origin" --arg bind "$bind" --arg port "$port" \
     --arg certificate "$certificate" --arg key "$private_key" --arg username "$username" --arg email "$email" \
-    --arg ops "$ops_origin" --arg opsId "$ops_id" --arg authority "$authority" --arg listener "$ops_link_port" \
-    --argjson operators "$operators" --argjson nodes "$nodes" --argjson clients "$clients" --argjson links "$links" \
+    --arg ops "$ops_origin" --arg opsId "$ops_id" --arg authority "$authority" \
+    --argjson operators "$operators" --argjson nodes "$nodes" --argjson clients "$clients" --argjson links "$links" --argjson callbacks "$callbacks" \
     --argjson selected "$selected" --slurpfile release "$HIVE_MANIFEST" '
     {schema:1,$kind,installation:$id,$tenant,release:$version,$profile,$origin,
      hosts:{control:{target:"local",$directory,architecture:$arch}},
@@ -148,11 +147,10 @@ hive_configure_v4() {
          {configDirectory:($directory+"/config/"+$name)} +
          (if $type=="datastore" then {} else {envFile:($directory+"/config/"+$name+".env")} end)
        end))})|from_entries),
-     console:({host:"control",bindAddress:$bind,httpsPort:($port|tonumber),runtimeFile:($directory+"/config/runtime.json")} +
-       (if $listener!="" then {nativeListeners:[{component:"magnus",port:($listener|tonumber)}]} else {} end)),
+     console:{host:"control",bindAddress:$bind,httpsPort:($port|tonumber),runtimeFile:($directory+"/config/runtime.json")},
      bootstrap:{adminUsername:$username,adminEmail:$email,certificateFile:$certificate,privateKeyFile:$key},
      agents:[],inference:[],firewall:{$operators,$nodes}} |
-    if $kind=="ops" then .bootstrap.opsLinkCaFile=$authority | .firewall+={signIn:$clients,links:$links}
+    if $kind=="ops" then .bootstrap.opsLinkCaFile=$authority | .firewall+=({signIn:$clients,links:$links} + (if ($callbacks|length)>0 then {ops:$callbacks} else {} end))
     else .ops={url:$ops,installation:$opsId,agentServerId:$id,caFile:$authority,linkProtocol:$release[0].link.protocol} |
       .firewall+={clients:$clients,ops:$links} end
   ' > "$temporary"

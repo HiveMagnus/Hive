@@ -20,6 +20,7 @@ const docker = (...args) =>
   execFileSync('docker', args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
 const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 let passed = false;
+let callbackServer;
 try {
   execFileSync(
     'openssl',
@@ -251,10 +252,10 @@ gateway.listen(4310,'0.0.0.0');
       req.end(body);
     });
   }
-  async function waitReady(target) {
+  async function waitReady(target, source = {}) {
     for (let attempt = 0; attempt < 80; attempt++) {
       try {
-        if ((await request('/_hive/ready', {}, 'GET', undefined, target)).status === 200) return;
+        if ((await request('/_hive/ready', source, 'GET', undefined, target)).status === 200) return;
       } catch {}
       await delay(100);
     }
@@ -857,7 +858,7 @@ gateway.listen(4310,'0.0.0.0');
     const container = network + '-edge-' + suffix;
     containers.push(container);
     const target = { ...options, port: await startIngress(container, [...externalEnvironment(endpoint, name), ...extra], join(temporary, 'state-' + suffix), [], trustMount) };
-    await waitReady(target);
+    await waitReady(target, suffix === 'ops-management' ? { 'X-Forwarded-For': '192.0.2.10' } : {});
     return target;
   }
   // Oathweave is pointed at the external host too: the public authority must not verify it.
@@ -1168,9 +1169,26 @@ gateway.listen(4310,'0.0.0.0');
     assert.equal(body.headers['x-log-token'], 'obviously-fake-log-token');
   }
   assert.equal((await request('/api/v1/node-enrollment/legacy-upgrade', forged, 'POST', '{}', keysOnly)).status, 404, 'The Magnus 3 agent port routed the legacy upgrade');
-  const splitIngress = async (kind, extraEnv = [], suffix = kind, publishAgentPort = false) => {
+  const relay = join(temporary, 'relay');
+  mkdirSync(relay, { mode: 0o700 });
+  let calls = 0;
+  callbackServer = https.createServer({
+    cert: readFileSync(join(temporary, 'console.crt')), key: readFileSync(join(temporary, 'console.key')),
+  }, (req, res) => {
+    calls++;
+    const parts = [];
+    req.on('data', part => parts.push(part));
+    req.on('end', () => {
+      res.setHeader('Set-Cookie', 'fixture=forged');
+      res.end(JSON.stringify({ path: req.url, method: req.method, body: Buffer.concat(parts).toString(), headers: req.headers }));
+    });
+  });
+  await new Promise((resolve, reject) => callbackServer.once('error', reject).listen(join(relay, 'agent.sock'), resolve));
+  for (const suffix of ['crt','key']) writeFileSync(join(temporary, 'management.' + suffix),
+    readFileSync(join(temporary, 'console.' + suffix)), { mode: 0o600 });
+  const splitIngress = async (kind, extraEnv = [], suffix = kind, migrated = false) => {
     const configuration = join(temporary, suffix + '.json');
-    writeFileSync(configuration, JSON.stringify({ kind }), { mode: 0o600 });
+    writeFileSync(configuration, JSON.stringify({ kind, ...(migrated && { nativeMigration: {} }), ...(suffix === 'ops-management' && { console: { managementOrigin: 'https://localhost' } }) }), { mode: 0o600 });
     const template = execFileSync('bash', ['-c',
       'source "$1/scripts/suite/controller.sh"; HIVE_ROOT=$1 HIVE_CONFIG=$2; hive_ingress_template',
       'ingress', root, configuration], { encoding: 'utf8' });
@@ -1179,8 +1197,8 @@ gateway.listen(4310,'0.0.0.0');
     writeFileSync(join(temporary, config), Buffer.from(template, 'base64'), { mode: 0o600 });
     containers.push(name);
     const target = { ...options, port: await startIngress(name, [...env, ...extraEnv], join(temporary, 'state-' + suffix),
-      publishAgentPort ? [4000] : [], [], '/config/' + config) };
-    await waitReady(target);
+      [], [relay + ':/run/hive-node:ro'], '/config/' + config) };
+    await waitReady(target, suffix === 'ops-management' ? { 'X-Forwarded-For': '192.0.2.10' } : {});
     return target;
   };
   const opsIngress = await splitIngress('ops', ['-e', 'HIVE_OPS_REGISTRY_LINK=true']);
@@ -1194,16 +1212,69 @@ gateway.listen(4310,'0.0.0.0');
     '-e', 'HIVE_OPS_LINKS_ENABLED=true',
     '-e', 'HIVE_OPS_LINKS="192.0.2.12/32"',
   ];
-  const restrictedOps = await splitIngress('ops', opsAccess, 'ops-restricted', true);
-  const opsAgentPort = { ...options, port: agentPort };
+  const callbackEnv = ['-e', 'HIVE_CALLBACK_ENABLED=true', '-e', 'HIVE_CALLBACK_HOST=localhost',
+    '-e', 'HIVE_CALLBACK_SOURCES="192.0.2.15/32"'];
+  const callbackHeaders = { ...forged, 'X-Forwarded-For': '192.0.2.15', 'X-Magnus-Resource-Claim': 'fixture-claim' };
+  for (const kind of ['ops', 'agents']) {
+    const target = await splitIngress(kind, [...opsAccess, ...callbackEnv], kind + '-callback');
+    for (const [method, path] of [
+      ['GET', '/api/v1/commands/receipts/demo/trace?nonce=abc&resourceKey=node%3Aexample'],
+      ['GET', '/api/v1/health/check'], ['GET', '/api/v1/ping'],
+      ['POST', '/api/v1/commands/execute'], ['POST', '/api/v1/commands/managed-http'],
+      ['POST', '/api/v1/terminal/session'], ['DELETE', '/api/v1/cron/demo'],
+    ]) {
+      const body = method === 'POST' ? '{"fixture":true}' : undefined;
+      const response = await request(path, callbackHeaders, method, body, target);
+      assert.equal(response.status, 200, kind + ' node callback ' + method + ' ' + path);
+      const received = JSON.parse(response.body);
+      assert.equal(received.path, path);
+      assert.equal(received.method, method);
+      assert.equal(received.body, body ?? '');
+      assert.equal(response.cookies, undefined);
+      for (const k of ['Node-Id','Key-Id','Timestamp','Nonce','Signature','Resource-Claim']) {
+        const h = 'X-Magnus-' + k;
+        assert.equal(received.headers[h.toLowerCase()], callbackHeaders[h], h);
+      }
+      for (const h of ['authorization', 'cookie', 'x-api-secret', 'x-node-token', 'x-acting-subject']) assert.equal(received.headers[h], undefined);
+    }
+    const before = calls;
+    for (const [method,path,headers] of [
+      ['POST', '/api/v1/commands/execute', { ...callbackHeaders, 'X-Forwarded-For': '192.0.2.11' }],
+      ['POST', '/api/v1/commands/execute', { 'X-Forwarded-For': '192.0.2.15' }],
+      ['GET', '/api/v1/commands/execute', callbackHeaders],
+      ['POST', '/api/v1/commands//execute', callbackHeaders],
+      ['POST', '/api/v1/commands%2Fexecute', callbackHeaders],
+      ['POST', '/api/v1/commands/unknown', callbackHeaders],
+      ['GET', '/api/v1/nodes', callbackHeaders],
+    ]) assert.equal((await request(path, headers, method, undefined, target)).status, 404, kind + ' must refuse ' + path);
+    assert.equal(calls, before, 'An invalid request reached the native node');
+  }
+  const management = await splitIngress('ops', [
+    ...opsAccess, ...callbackEnv,
+    '-e', 'HIVE_CONSOLE_HOST=:8443',
+    '-e', 'HIVE_OPS_MANAGEMENT_HOST=localhost',
+    '-e', 'HIVE_OPS_MANAGEMENT_OPERATORS="192.0.2.10/32","2001:db8::/64"',
+    '-e', 'HIVE_CALLBACK_CERT=/config/management.crt',
+  ], 'ops-management');
+  assert.equal((await request('/api/v1/health/check', callbackHeaders, 'GET', undefined, management)).status, 200);
+  assert.equal((await request('/api/v1/health/check', { ...callbackHeaders, 'X-Forwarded-For': '192.0.2.11' }, 'GET', undefined, management)).status, 404);
+  assert.equal((await request('/api/magnus/health/ready', callbackHeaders, 'GET', undefined, management)).status, 404);
+  assert.equal((await request('/api/magnus/health/ready', { 'X-Forwarded-For': '192.0.2.10' }, 'GET', undefined, management)).status, 200);
+  const restrictedOps = await splitIngress('ops', opsAccess, 'ops-restricted');
+  const standardOps = await splitIngress('ops', [...opsAccess,
+    '-e', 'HIVE_OPS_NODES_ENABLED=true',
+    '-e', 'HIVE_OPS_NODE_READER=true',
+    '-e', 'HIVE_OPS_NODE_SOURCES="192.0.2.12/32","192.0.2.13/32"',
+  ], 'ops-standard');
+  const nodeHeaders = { ...forged, 'X-Forwarded-For': '192.0.2.13' };
   const readerPath = '/api/v1/embermend-read/findings';
-  const routedRead = await request(readerPath, forged, 'GET', undefined, opsAgentPort);
-  assert.equal(routedRead.status, 200, 'The Ops Agent listener refused the Embermend reader request');
+  const routedRead = await request(readerPath, nodeHeaders, 'GET', undefined, standardOps);
+  assert.equal(routedRead.status, 200, 'The shared Ops listener refused the Embermend reader request');
   const readerHeaders = JSON.parse(routedRead.body).headers;
   assert.equal(readerHeaders.authorization, forged.Authorization);
   assert.equal(readerHeaders.cookie, undefined);
   assert.equal(readerHeaders['x-node-token'], undefined);
-  assert.equal((await request(readerPath, forged, 'POST', '{}', opsAgentPort)).status, 404);
+  assert.equal((await request(readerPath, nodeHeaders, 'POST', '{}', standardOps)).status, 404);
   assert.equal((await request(readerPath, forged, 'GET', undefined, keysOnly)).status, 404);
   assert.equal((await request('/api/magnus/embermend-read/findings', { 'X-Forwarded-For': '192.0.2.10' }, 'GET', undefined, restrictedOps)).status, 404);
   for (const [source, method, path, status] of [
@@ -1226,10 +1297,12 @@ gateway.listen(4310,'0.0.0.0');
       method === 'POST' ? '{}' : undefined, restrictedOps);
     assert.equal(result.status, status, source + ' ' + method + ' ' + path);
   }
+  // A stale migration fragment must never supply a second method/path policy.
+  writeFileSync(join(temporary, 'native-routes-00-magnus-agents.caddy'), 'handle /api/v1/heartbeat {\n respond "obsolete" 418\n}\n');
   const legacyOps = await splitIngress('ops', [...opsAccess,
-    '-e', 'HIVE_OPS_LEGACY_MAGNUS_ENABLED=true',
-    '-e', 'HIVE_OPS_LEGACY_MAGNUS_NODES="192.0.2.13/32","198.51.100.0/24"',
-  ], 'ops-legacy-magnus');
+    '-e', 'HIVE_OPS_NODES_ENABLED=true',
+    '-e', 'HIVE_OPS_NODE_SOURCES="192.0.2.13/32","198.51.100.0/24"',
+  ], 'ops-migrated', true);
   const nativePeer = { ...forged, 'X-Forwarded-For': '192.0.2.13' };
   for (const [method, path] of [
     ['POST', '/api/v1/heartbeat'],
@@ -1239,6 +1312,12 @@ gateway.listen(4310,'0.0.0.0');
     ['POST', '/api/v1/resource-leases/enrollment/work/example/node-receipt'],
   ]) {
     const body = method === 'POST' ? '{}' : undefined;
+    for (const source of ['192.0.2.12', '192.0.2.13']) {
+      const forwarded = await request(path, { ...nodeHeaders, 'X-Forwarded-For': source }, method, body, standardOps);
+      assert.equal(forwarded.status, 200, 'Node or linked peer could not use the standard origin ' + path);
+      assert.equal(JSON.parse(forwarded.body).path, path);
+      assert.equal(JSON.parse(forwarded.body).headers['x-magnus-signature'], nodeHeaders['X-Magnus-Signature']);
+    }
     const result = await request(path, nativePeer, method, body, legacyOps);
     assert.equal(result.status, 200, method + ' ' + path + ' did not reach canonical Magnus');
     const forwarded = JSON.parse(result.body);
@@ -1253,7 +1332,7 @@ gateway.listen(4310,'0.0.0.0');
         source + ' reached the migration-only node route ' + path);
     }
     assert.equal((await request(path, nativePeer, method, body, restrictedOps)).status, 404,
-      'Fresh Ops exposed a canonical node route');
+      'Unconfigured Ops exposed a node route');
   }
   for (const [method, path] of [
     ['GET', '/'],
@@ -1276,6 +1355,15 @@ gateway.listen(4310,'0.0.0.0');
   assert.equal((await request('/api/magnus/health/ready', { 'X-Forwarded-For': '192.0.2.10' }, 'GET', undefined, legacyOps)).status, 200);
   assert.equal((await request('/auth/authorize', { 'X-Forwarded-For': '192.0.2.11' }, 'GET', undefined, legacyOps)).status, 200);
   assert.equal((await request('/api/oathweave/installations/join', { 'X-Forwarded-For': '192.0.2.12' }, 'POST', '{}', legacyOps)).status, 200);
+  for (const target of [legacyOps, standardOps]) {
+    for (const source of ['192.0.2.10', '192.0.2.11', '192.0.2.14']) {
+      const headers = { ...forged, 'X-Forwarded-For': source };
+      assert.equal((await request('/api/v1/heartbeat', headers, 'POST', '{}', target)).status, 404);
+      assert.equal((await request(readerPath, headers, 'GET', undefined, target)).status, 404);
+    }
+    assert.equal((await request('/api/v1//heartbeat', nodeHeaders, 'POST', '{}', target)).status, 404);
+    assert.equal((await request('/api/magnus/health/ready', nodeHeaders, 'GET', undefined, target)).status, 404);
+  }
   const registryPath = '/api/registry/v1/agent-servers/fixture-agent';
   const registryLinkHeaders = { ...forged, 'X-Forwarded-For': '192.0.2.12', 'Content-Type': 'application/json' };
   for (const [method, suffix, body] of [
@@ -1388,6 +1476,7 @@ gateway.listen(4310,'0.0.0.0');
   console.error('Disposable ingress evidence retained at ' + temporary);
   throw error;
 } finally {
+  callbackServer?.close();
   for (const container of containers.reverse()) {
     try {
       docker('rm', '-f', container);

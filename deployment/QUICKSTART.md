@@ -53,8 +53,8 @@ address before registering passkeys.
 ## 4. Run the setup
 
 On the [Ops server](OPS.md), choose a tenant ID and record the installation name,
-console origin and Magnus listener port. Configure the listener during initial
-setup if you plan to enroll nodes.
+console HTTPS origin and allowed node sources. Linked nodes use this same
+origin. Each Agent server publishes its own HTTPS origin.
 
 ```bash
 ./hive.sh install --kind ops --release 4.0.20

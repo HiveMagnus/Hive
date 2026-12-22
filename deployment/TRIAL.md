@@ -21,7 +21,8 @@ It takes a few minutes, most of it downloading.
   disk space, and an account with UID and GID 1000 that may use sudo.
 - [Tailscale](https://tailscale.com/download) signed in on it, with MagicDNS and HTTPS
   Certificates turned on in the admin console, and nothing else on ports
-  443, 4000 and 8443 of its Tailscale address.
+  443 and 8443 of its Tailscale address. The private node service needs local
+  loopback port 4100.
 - Optional: an OpenAI-compatible model server the machine can reach, without a key. Without one
   you get both consoles, and can add the agent later.
 
@@ -62,8 +63,8 @@ small leftovers: empty Hive folders, npm's download cache and one empty Docker v
 
 | Part | Where |
 | --- | --- |
-| Ops console, and Magnus for the host agent | The machine's Tailscale name, ports 443 and 4000 |
-| Agent console and host agent | The same name, ports 8443 and 4100 |
+| Ops console, and Magnus for the host agent | The machine's Tailscale name, HTTPS port 443 |
+| Agent console and host agent | The same name, HTTPS port 8443 |
 | Configuration and receipt | `~/.config/hive/trial-ops`, `trial-agents` and `trial` |
 
 Both consoles show a line saying that this is a trial. `doctor` reports the shared machine as a warning.

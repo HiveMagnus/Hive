@@ -269,12 +269,13 @@ hive_setup_finish() {
       fi
     fi
   fi
-  if jq -e '.kind=="agents"' "$HIVE_CONFIG" >/dev/null &&
+  if jq -e '.kind=="agents" and ((.firewall.ops // [])|length)==0' "$HIVE_CONFIG" >/dev/null &&
+      jq -e '.agentPackage!=null' "$HIVE_MANIFEST" >/dev/null; then
+    printf 'Native enrollment is off. Configure the Ops callback source CIDRs in firewall.ops and apply the reviewed configuration before installing the host agent.\n'
+  elif jq -e '.kind=="agents"' "$HIVE_CONFIG" >/dev/null &&
       jq -e '.agentPackage!=null' "$HIVE_MANIFEST" >/dev/null &&
       hive_setup_ask 'Install the linked Magnus host agent and its Node.js runtime on this Agent server?'; then
-    local port
-    hive_prompt_valid port 'Magnus API listener port on Ops' 4000 'Enter the listener port supplied by the Ops operator.' hive_valid_port
-    local -a linked_agent=(magnus-agent install --config "$HIVE_CONFIG" "${release_arguments[@]}" --magnus-port "$port" --install-node --yes)
+    local -a linked_agent=(magnus-agent install --config "$HIVE_CONFIG" "${release_arguments[@]}" --install-node --yes)
     if bash "$HIVE_ROOT/hive.sh" "${linked_agent[@]}"; then
       hive_setup_record_done magnus-agent-enrolled
     else

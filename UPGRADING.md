@@ -1,5 +1,103 @@
 # Upgrading Hive
 
+## Move linked nodes to the Ops HTTPS origin
+
+Use the signed controller containing this change on both sides. Preserve the
+existing issuer, hostnames, trust anchors and browser callbacks. A separate
+Ops management name does not change the enrolled Ops link. A nonstandard
+console HTTPS port remains part of the origin. The server-to-node management
+connection has a separate purpose. Do not repoint it at the control API.
+
+1. Inventory all inbound paths and sources, including offline nodes, registry sync,
+   signed requests, log senders, resource leases, Embermend readers and any custom
+   ingress fragments. Record the origin and the effective client address after
+   trusted proxies. Capture the current signed controller, configurations, stopped
+   backups and isolated restore results for both installations.
+2. Upgrade Ops first. Keep its old listener declared while clients still need it.
+   On fresh Ops, the approved node routes admit the configured node and link
+   networks. A native migration continues to use only its explicit node sources.
+   The signed route table supersedes any previous native node routing fragment.
+   Review nonstandard imports before switching. Check browser sign-in, rejection
+   from unrelated sources and a signed node heartbeat over the standard origin.
+3. Upgrade one linked Agent server at a time. If its bound node still targets a
+   separate port, use the exact previous port. Do not provide an enrollment token.
+
+   ```sh
+   ./hive.sh magnus-agent install --config installation.json --migrate-magnus-port OLD_PORT
+   ./hive.sh magnus-agent status --config installation.json
+   ```
+
+   Confirm the same node and key, a new signed heartbeat, a harmless signed result,
+   registry sync and recovery checks before continuing. If verification fails,
+   stop. While the old endpoint is still available, the corresponding
+   `--rollback-magnus-port OLD_PORT` operation restores the verified prior binding.
+   The compatibility flag `--magnus-port` is an assertion, not an instruction to
+   redirect an existing node.
+4. Once every caller is accounted for, remove just the Magnus entry from
+   `console.nativeListeners` in the Ops configuration. Remove the empty array
+   when appropriate. Increment `configurationRevision` and plan and apply the
+   change through the signed controller. Check the resulting Compose ports,
+   firewall, startup configuration, certificate renewal, both browser paths,
+   signed traffic and backup binding. Keep other products' listeners intact.
+   Confirm the old port is closed after restart. For rollback, restore the
+   prior Ops configuration and verify the endpoint before moving nodes back.
+
+## Move callbacks to the Hive server origin
+
+An installed Hive node uses the Agent server's approved HTTPS origin or, on the
+Ops host, its Ops management origin. A custom HTTPS port remains part of that
+origin. The control server calls the unchanged signed API path. Registration
+of an independent machine still uses its own direct management endpoint.
+
+Use a controller and Magnus server containing callback support. Before upgrading,
+review the additive callback journal migration and rehearse the matching stopped
+backup. An older verifier will reject the new migration history. Restore the
+matching archive and controller for a storage rollback.
+
+1. Put only the effective control-plane source CIDRs in `firewall.ops` on the
+   target installation. Include this field on Ops only if Ops runs its own node.
+   Preserve the origin, issuer, current enrollment, hostname and trusted CA.
+   Check source preservation through any proxy. Do not grant browser permissions
+   to a callback source. Apply the signed configuration before moving a node.
+2. On a new installation, register the server hostname with its **HTTPS port**
+   and complete bound enrollment. On a previously enrolled host, keep the old
+   route working until the new callback verifies. Drain active work and resolve
+   unknown command outcomes before changing the endpoint.
+3. On the target host prepare the relay, then preview the move. For linked
+   Agents, `OPS_FILE` is the verified same-release Ops configuration used for
+   linked backup. Omit `--ops-config OPS_FILE` on Ops itself.
+
+   ```sh
+   ./hive.sh magnus-agent prepare-relay --config installation.json --yes
+   ./hive.sh magnus-agent cutover-relay --config installation.json --ops-config OPS_FILE
+   ```
+
+   Check the exact node, link, current and target ports and signing identity.
+   Use the plan digest only for this reviewed change.
+
+   ```sh
+   ./hive.sh magnus-agent cutover-relay --config installation.json --ops-config OPS_FILE --apply-plan SHA256
+   ```
+
+4. Verify signed replies, a new heartbeat and the bound identity. Verify from
+   a separate machine that the former direct node port is inaccessible. Repeat
+   after a permitted restart. The non-root ingress uses the read-only mount
+   `/run/hive-node` and reserved group 64210 for its installation’s socket.
+   Neither a backup nor an isolated rehearsal forwards requests to that socket.
+5. If the operation is interrupted, inspect the registered endpoint and the
+   local receipt first. For an authorized rollback of a previous direct listener,
+   `reopen-relay` restores the recorded bind, which can expose the old port.
+   Confirm the old firewall policy first. Obtain and review a new reverse plan.
+
+   ```sh
+   ./hive.sh magnus-agent reopen-relay --config installation.json --yes
+   ./hive.sh magnus-agent rollback-relay --config installation.json --ops-config OPS_FILE
+   ./hive.sh magnus-agent rollback-relay --config installation.json --ops-config OPS_FILE --apply-plan REVERSE_SHA256
+   ```
+
+   Recheck access and identity. Keep the prior private evidence. Do not create a
+   new enrollment or open a direct port on a node that never had one.
+
 ## Choose the upgrade path
 
 | Installed system | Next step |

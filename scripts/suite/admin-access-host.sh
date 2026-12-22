@@ -6,6 +6,7 @@ umask 077
 read -r input
 (( ${#input} <= 3145728 )) || { printf 'Administrator access: request too large\n' >&2; exit 1; }
 directory=$(jq -er .directory <<< "$input")
+installation=$(jq -er .installation <<< "$input")
 config="$directory/config"; compose="$directory/compose.json"
 request=$(jq -ce .adminAccess <<< "$input")
 mode=$(jq -er .mode <<< "$request")

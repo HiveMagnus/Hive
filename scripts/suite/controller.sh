@@ -103,13 +103,15 @@ hive_magnus_removed_environment() {
 # installation still reads the original file. Magnus 3 and newer use node keys on the agent port.
 hive_ingress_template() {
   local caddyfile=$HIVE_ROOT/deployment/Caddyfile line=$'\t\theader_up X-Node-Token {http.request.header.X-Node-Token}'
-  local kind=suite management=false
+  local kind=suite management=false native=false migrated=false
   if [[ -n "${HIVE_CONFIG:-}" ]]; then
     kind=$(jq -er '.kind // "suite"' "$HIVE_CONFIG")
     management=$(jq -r '.console.managementOrigin != null' "$HIVE_CONFIG")
   fi
   if [[ "$kind" == ops || "$kind" == agents ]]; then
-    awk -v kind="$kind" -v management="$management" -v caddyfile="$caddyfile" -v legacy="$line" '
+    migrated=$(jq -r '.nativeMigration!=null' "$HIVE_CONFIG")
+    native=$(jq -r 'any(.console.nativeListeners[]?; .component=="magnus")' "$HIVE_CONFIG")
+    awk -v kind="$kind" -v management="$management" -v native="$native" -v migrated="$migrated" -v caddyfile="$caddyfile" -v legacy="$line" '
       /^# @hive-kind begin (ops|agents)$/ {
         if (section != "") exit 1
         section = $4
@@ -121,9 +123,9 @@ hive_ingress_template() {
         section = ""
         next
       }
-      /^# @hive-kind (agents-identity|ops-access|ops-management)$/ {
+      /^# @hive-kind (agents-identity|ops-access|ops-management|node-callback)$/ {
         if (section != "" || ++insertions[$3] != 1) exit 1
-        if (index($3, kind "-") == 1 && ($3 != "ops-management" || management == "true")) {
+        if ($3 == "node-callback" || index($3, kind "-") == 1 && ($3 != "ops-management" || management == "true")) {
           path = caddyfile "." $3
           while ((line_read = getline fragment < path) > 0) print fragment
           if (line_read < 0) exit 1
@@ -132,8 +134,27 @@ hive_ingress_template() {
         next
       }
       /^# @hive-kind/ { exit 1 }
+      # Never load leftover listener fragments on a single-origin installation.
+      /^# @legacy-node-port begin$/ { omit=(native == "false"); next }
+      /^# @legacy-node-port end$/ { omit=0; next }
+      omit { next }
+      /^import \/config\/native-listeners/ {
+        if (kind=="ops" && migrated=="true") print "import /config/native-listeners.*addy"
+        if (kind=="ops" && native=="true") print "import /config/native-listeners-magnus-agents.caddy"
+        next
+      }
+      # Never import a second node route table from a previous installation.
+      # The filename glob matches an optional native file so absent files are allowed.
+      /^\timport \/config\/native-routes/ {
+        if (kind=="ops" && migrated=="true") {
+          print "\timport /config/native-routes-01-magnus-services.*addy"
+          print "\timport /config/native-routes-02-magnus-metrics.*addy"
+          print "\timport /config/native-routes.*addy"
+        }
+        next
+      }
       (section == "" || section == kind) && $0 != legacy { print }
-      END { if (section != "" || !seen["ops"] || !seen["agents"] || insertions["ops-access"] != 1 || insertions["agents-identity"] != 1 || insertions["ops-management"] != 1) exit 1 }
+      END { if (omit || section != "" || !seen["ops"] || !seen["agents"] || insertions["node-callback"] != 1 || insertions["ops-access"] != 1 || insertions["agents-identity"] != 1 || insertions["ops-management"] != 1) exit 1 }
     ' "$caddyfile" | base64 -w0 || hive_die 'Cannot render the signed ingress routes for this installation kind'
     return
   fi
@@ -152,7 +173,7 @@ hive_cleanup() {
 }
 # Keep this a literal printf list: the launcher parses it without executing downloaded code.
 hive_runtime_files() {
-  printf '%s\n' LICENSE hive.sh deployment/Caddyfile deployment/Caddyfile.agents-identity deployment/Caddyfile.ops-access deployment/Caddyfile.ops-management deployment/Caddyfile.management-edge \
+  printf '%s\n' LICENSE hive.sh deployment/Caddyfile deployment/Caddyfile.node-callback deployment/Caddyfile.agents-identity deployment/Caddyfile.ops-access deployment/Caddyfile.ops-management deployment/Caddyfile.management-edge \
     scripts/suite/controller.sh scripts/suite/host-request.jq scripts/suite/entry-point.sh scripts/suite/hive-entry.sh scripts/suite/release-launcher.sh scripts/suite/lifecycle.sh scripts/suite/linked-native-backup.sh scripts/suite/linked-native-fence-host.sh scripts/suite/host-runtime.sh scripts/suite/firewall-host.sh \
     scripts/suite/guided-setup.sh scripts/suite/guided-v4.sh scripts/suite/console-certificate-service.sh scripts/install-prerequisites.sh scripts/console-certificate.sh scripts/prepare-terminal.sh \
     scripts/suite/skills-integration.sh scripts/suite/skills-integration-host.sh scripts/suite/skills-preparation-host.sh scripts/suite/skills-executor.sh scripts/suite/skills-executor-host.sh \
@@ -267,9 +288,16 @@ Usage: hive.sh [init|plan|install|join|leave|link|status|doctor|logs|support-bun
   --kind KIND            fresh Hive 4 install: choose ops or agents
   --agent-ca-file PATH    join only: the Agent server's public CA file on its host
   --operator-token-file FILE  agent-servers: recent Ops access token in a private file or - for stdin
-  --ops-config FILE      Ops configuration for linked native backup lifecycle
+  --ops-config FILE      Ops configuration for linked native recovery or callback migration
+  --apply-plan SHA256    Confirm the exact reviewed cutover-relay or rollback-relay plan
+  magnus-agent prepare-relay --yes    Prepare the existing node for signed callbacks
+  magnus-agent cutover-relay          Preview moving callbacks to the server HTTPS origin
+  magnus-agent reopen-relay --yes     Reopen the recorded previous bind for rollback
+  magnus-agent rollback-relay         Preview restoring the previous callback port
   --enrollment-token-file PATH  magnus-agent install on Agents: protected Ops node token (or -)
-  --magnus-port PORT      magnus-agent install on Agents: Ops Magnus listener port
+  --magnus-port PORT      Assert an existing linked agent endpoint (defaults to the approved Ops origin)
+  --migrate-magnus-port OLD_PORT   Move a bound Agent to the approved Ops HTTPS origin
+  --rollback-magnus-port OLD_PORT  Restore its verified previous endpoint
   --token-output FILE    magnus-agent issue-node-token on Ops: new private token file
   --yes                  Apply the displayed plan without an interactive prompt
   --archive ID           Protected installation backup ID
@@ -842,7 +870,7 @@ hive_validate() {
       . as $config |
       (.kind|IN("ops","agents")) and .console!=null and .bootstrap.productEndpoints==null and
       (.firewall|type=="object" and
-        (keys-(if $config.kind=="ops" then ["operators","signIn","links","nodes","managementOperators"] else ["operators","clients","ops","nodes"] end)|length==0) and
+        (keys-(if $config.kind=="ops" then ["operators","signIn","links","nodes","managementOperators","ops"] else ["operators","clients","ops","nodes"] end)|length==0) and
         (.operators|type=="array" and length>0) and
         all(.[];type=="array" and length<=64 and (unique|length)==length and
           all(.[];type=="string" and length<=49 and test("^[0-9a-fA-F:.]+/[0-9]{1,3}$"))))
@@ -945,7 +973,7 @@ hive_external_validate() {
 
 # Commands that need a signed Ops peer for native profile coordination.
 hive_uses_ops_peer() {
-  [[ "$1" =~ ^(backup|restore|rehearse|upgrade)$ ]]
+  [[ "$1" =~ ^(backup|restore|rehearse|upgrade|magnus-agent)$ ]]
 }
 
 hive_manifest() {
@@ -1353,6 +1381,21 @@ hive_render() {
         (if $name!="hive-registry" and $kind!="datastore" and $c.components["hive-registry"].host==$host then {depends_on:((($r.components[$name].service.depends_on // {})|if type=="array" then map({key:.,value:{condition:"service_started"}})|from_entries else . end)+{"hive-registry":{condition:"service_healthy"}})} else {} end))})|from_entries),networks:({default:({driver:"bridge"}+(if $c.console.networkSubnet then {ipam:{config:[{subnet:$c.console.networkSubnet}]}} else {} end)+(if $c.nativeMigration.rehearsal==true then {internal:true} else {} end))}+($r.networks // {})+(if $c.nativeMigration.rehearsal==true then {edge:{driver:"bridge",ipam:{config:[{subnet:$c.console.edgeSubnet}]}}} else {} end))} |
     # An explicit address plan for hosts whose Docker address pools are limited.
     reduce (($c.nativeMigration.networkSubnets // {})|to_entries[]) as $net (.; if .networks[$net.key] then .networks[$net.key].ipam={config:[{subnet:$net.value}]} else . end) |
+    # The native callback uses a local socket, never a published host port.
+    # Only explicit control-plane sources reach it, even on an operator network.
+    (if $c.kind=="ops" then ($c.console.managementOrigin // $c.origin) else $c.origin end) as $nodeOrigin |
+    (if $c.kind=="ops" and .services.magnus then
+      .services.magnus.environment.MAGNUS_HIVE_CONTROL_ORIGIN=$nodeOrigin else . end) |
+    (if ($c.kind|IN("ops","agents")) and .services.ingress and ($c.firewall.ops // [] | length>0) then
+      .services.ingress.group_add=["64210"] |
+      .services.ingress.volumes += [{type:"bind",source:("/var/lib/hive-node-ingress/"+$c.installation),
+        target:"/run/hive-node",read_only:true,bind:{create_host_path:true}}] |
+      .services.ingress.environment = ((.services.ingress.environment // {}) + {
+        HIVE_CALLBACK_ENABLED:"true",
+        HIVE_CALLBACK_HOST:($nodeOrigin|capture("^https://(?<host>[^:]+)").host),
+        HIVE_CALLBACK_CERT:(if $c.console.managementOrigin then "/config/management.crt" else "/config/console.crt" end),
+        HIVE_CALLBACK_SOURCES:($c.firewall.ops|map(@json)|join(","))
+      }) else . end) |
     # The Agent server link chooses the identity relay target and trust anchor.
     if $c.kind=="agents" and .services.ingress then
       .services.ingress.environment = ((.services.ingress.environment // {}) + {
@@ -1365,7 +1408,11 @@ hive_render() {
       else . end
     elif $c.kind=="ops" and .services.ingress and $c.firewall then
       def cidrs($class): $c.firewall[$class]|map(@json)|join(",");
-      ($c.nativeMigration!=null and .services.magnus!=null and ($c.firewall.nodes // [] | length>0)) as $legacyMagnus |
+      # Linked servers and managed nodes share the console listener on new Ops installs.
+      # An existing native migration retains its narrower explicit source list.
+      (if .services.magnus!=null then
+         (($c.firewall.nodes // []) + (if $c.nativeMigration==null then ($c.firewall.links // []) else [] end) | unique)
+       else [] end) as $peers |
       .services.ingress.environment = ((.services.ingress.environment // {}) + {
         HIVE_OPS_SOURCE_POLICY:"true",
         HIVE_OPS_REGISTRY_LINK:"true",
@@ -1374,11 +1421,12 @@ hive_render() {
         HIVE_OPS_SIGN_IN:(if ($c.firewall.signIn // [])|length>0 then cidrs("signIn") else "\"192.0.2.255/32\"" end),
         HIVE_OPS_LINKS_ENABLED:((($c.firewall.links // [])|length>0)|tostring),
         HIVE_OPS_LINKS:(if ($c.firewall.links // [])|length>0 then cidrs("links") else "\"192.0.2.255/32\"" end),
-        HIVE_OPS_LEGACY_MAGNUS_ENABLED:($legacyMagnus|tostring),
-        HIVE_OPS_LEGACY_MAGNUS_NODES:(if $legacyMagnus then cidrs("nodes") else "\"192.0.2.255/32\"" end)
+        HIVE_OPS_NODE_READER:(($c.nativeMigration==null and ($peers|length>0))|tostring),
+        HIVE_OPS_NODES_ENABLED:(($peers|length>0)|tostring),
+        HIVE_OPS_NODE_SOURCES:(if ($peers|length>0) then ($peers|map(@json)|join(",")) else "\"192.0.2.255/32\"" end)
       } + (if $c.console.managementOrigin then {
         HIVE_OPS_MANAGEMENT_HOST:($c.console.managementOrigin|capture("^https://(?<host>[^:]+)").host),
-        HIVE_OPS_MANAGEMENT_OPERATORS:($c.firewall.managementOperators|join(" ")),
+        HIVE_OPS_MANAGEMENT_OPERATORS:cidrs("managementOperators"),
         HIVE_OPS_OPERATORS:(($c.firewall.operators + $c.firewall.managementOperators)|unique|map(@json)|join(","))
       } else {} end))
     else . end |
@@ -1492,6 +1540,7 @@ hive_main() {
   HIVE_RELEASE_SUMMARY='' HIVE_REGISTRY_FILE='' HIVE_REGISTRY_ORIGINAL_CONFIG='' HIVE_REGISTRY_TEMPORARY='' HIVE_OPERATION='' HIVE_CHECKLIST=''
   HIVE_AGENT_CONFIG_DIRECTORY='' HIVE_AGENT_SECRETS='' HIVE_AGENT_ENROLLMENT='' HIVE_ADD_TEMPORARY='' HIVE_ADD_INPUT=''
   HIVE_AGENT_JOIN_TOKEN_FILE='' HIVE_AGENT_JOIN_CA_FILE=''
+  HIVE_CALLBACK_APPLY_PLAN='' HIVE_LINKED_NODE_TOKEN_FILE='' HIVE_LINKED_NODE_PORT='' HIVE_MIGRATE_MAGNUS_PORT='' HIVE_ROLLBACK_MAGNUS_PORT=''
   HIVE_JSON=false HIVE_LOGS_SINCE='' HIVE_LOGS_TAIL='' HIVE_BUNDLE_OUTPUT='' HIVE_DIAGNOSTICS_INPUT=''
   HIVE_BACKUP_TO='' HIVE_BACKUP_ENCRYPT='' HIVE_BACKUP_FROM='' HIVE_BACKUP_IDENTITY='' HIVE_BACKUP_TRANSFER_INPUT=''
   HIVE_UNINSTALL_PURGE=false HIVE_UNINSTALL_INPUT='' HIVE_AGENT_DELETE_PROFILES=false
@@ -1562,8 +1611,12 @@ hive_main() {
         [[ "$command" == agent-servers ]] || hive_die '--operator-token-file applies only to agent-servers'
         (($#>=2)) && [[ -n $2 && $2 != --* ]] || hive_die "Missing value: $1"
         HIVE_OPS_OPERATOR_TOKEN_FILE=$2; shift 2;;
+      --apply-plan)
+        [[ "$command" == magnus-agent && -z "$HIVE_CALLBACK_APPLY_PLAN" && ${2:-} =~ ^[a-f0-9]{64}$ ]] ||
+          hive_die '--apply-plan requires one reviewed SHA256 for a Magnus callback change'
+        HIVE_CALLBACK_APPLY_PLAN=$2; shift 2;;
       --ops-config)
-        hive_uses_ops_peer "$command" || hive_die "--ops-config requires backup, restore, rehearse or upgrade"
+        hive_uses_ops_peer "$command" || hive_die "--ops-config requires a linked recovery or callback operation"
         (($#>=2)) && [[ -n $2 && $2 != --* ]] || hive_die "Missing value: $1"
         HIVE_LINKED_NATIVE_OPS_CONFIG=$2; shift 2;;
       --profile|--model-url|--model)
@@ -1605,10 +1658,18 @@ hive_main() {
         (($#>=2)) && [[ -n "$2" && "$2" != --* ]] || hive_die "Missing value: $1"
         if [[ "$1" == --join-token-file ]]; then HIVE_AGENT_JOIN_TOKEN_FILE=$2; else HIVE_AGENT_JOIN_CA_FILE=$2; fi
         shift 2;;
-      --enrollment-token-file|--magnus-port)
+      --enrollment-token-file|--magnus-port|--migrate-magnus-port|--rollback-magnus-port)
         [[ "$command" == magnus-agent && $# -ge 2 && -n "$2" && "$2" != --* ]] ||
           hive_die "$1 needs a value and applies to magnus-agent install on Agent servers"
-        if [[ "$1" == --enrollment-token-file ]]; then HIVE_LINKED_NODE_TOKEN_FILE=$2; else HIVE_LINKED_NODE_PORT=$2; fi
+        [[ -z "$HIVE_MIGRATE_MAGNUS_PORT$HIVE_ROLLBACK_MAGNUS_PORT" ]] || hive_die 'Choose exactly one endpoint migration or rollback without an enrollment token'
+        case "$1" in
+          --enrollment-token-file) HIVE_LINKED_NODE_TOKEN_FILE=$2;;
+          --magnus-port) HIVE_LINKED_NODE_PORT=$2;;
+          *)
+            [[ -z "$HIVE_LINKED_NODE_TOKEN_FILE$HIVE_LINKED_NODE_PORT" ]] && hive_valid_port "$2" ||
+              hive_die 'Supply only the previous valid port for endpoint migration or rollback'
+            if [[ "$1" == --migrate-magnus-port ]]; then HIVE_MIGRATE_MAGNUS_PORT=$2; else HIVE_ROLLBACK_MAGNUS_PORT=$2; fi;;
+        esac
         shift 2;;
       --token-output)
         [[ "$command" == magnus-agent && $# -ge 2 && -n "$2" && "$2" != --* ]] ||
@@ -1760,7 +1821,12 @@ hive_main() {
     migrate-native) hive_native_migrate "${registry_arguments[0]:-}" "$confirmed" "$hold_on_failure"; return;;
     tls-refresh) hive_need openssl; hive_need sha256sum; hive_manifest; hive_tls_refresh; return;;
     cindertrace-collector) hive_need openssl; hive_need sha256sum; hive_manifest; hive_cindertrace_collector "${registry_arguments[@]}"; return;;
-    magnus-agent) hive_need openssl; hive_need sha256sum; hive_manifest; HIVE_CONFIRMED=$confirmed hive_magnus_agent "${registry_arguments[@]}"; return;;
+    magnus-agent)
+      [[ -z "$HIVE_CALLBACK_APPLY_PLAN$HIVE_LINKED_NATIVE_OPS_CONFIG" || "${registry_arguments[0]:-}" =~ ^(cutover-relay|rollback-relay)$ ]] ||
+        hive_die 'Use --apply-plan and --ops-config only with cutover-relay or rollback-relay'
+      [[ -z "$HIVE_MIGRATE_MAGNUS_PORT$HIVE_ROLLBACK_MAGNUS_PORT" || "${registry_arguments[0]:-}" == install ]] ||
+        hive_die 'Endpoint migration and rollback apply only to magnus-agent install on Agent servers'
+      hive_need openssl; hive_need sha256sum; hive_manifest; HIVE_CONFIRMED=$confirmed hive_magnus_agent "${registry_arguments[@]}"; return;;
     ardent) hive_need openssl; hive_need sha256sum; hive_manifest; HIVE_CONFIRMED=$confirmed HIVE_ARDENT_INTERACTIVE=$interactive hive_ardent "${registry_arguments[@]}"; return;;
     admin-access) hive_need openssl; hive_need sha256sum; hive_manifest; HIVE_CONFIRMED=$confirmed HIVE_ADMIN_ACCESS_INTERACTIVE=$interactive hive_admin_access "${registry_arguments[@]}"; return;;
     # The reviewed browser policies follow the signed release (Embermend 0.7.0 adds

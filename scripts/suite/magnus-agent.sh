@@ -148,10 +148,13 @@ hive_magnus_agent_node_record() { # FQDN
 # Per-node credentials on the Magnus host (MODE inspect or issue). An issue prints a one-time
 # token: its caller sends the output straight to an owner-only file.
 hive_magnus_agent_node_credential() { # MODE FQDN [AGENT_VERSION]
-  local directory
+  local directory callback=''
+  if [[ "${HIVE_AGENT_ON_CONSOLE:-false}" == true ]] && jq -e '.kind=="ops"' "$HIVE_CONFIG" >/dev/null; then
+    callback=$(hive_agent_callback_port "$(hive_agent_callback_origin)") || return 1
+  fi
   directory=$(jq -r --arg host "$HIVE_MAGNUS_HOST" '.hosts[$host].directory' "${HIVE_AGENT_BASE_CONFIG:-$HIVE_CONFIG}")
   HIVE_CONFIG=${HIVE_AGENT_BASE_CONFIG:-$HIVE_CONFIG} hive_magnus_agent_action "$HIVE_MAGNUS_HOST" magnus-agent-node-credential \
-    "$(jq -nc --arg compose "$directory/compose.json" --arg fqdn "$2" --arg mode "$1" --arg version "${3:-}" '{compose:$compose,hostFqdn:$fqdn,mode:$mode,agentVersion:$version}')"
+    "$(jq -nc --arg compose "$directory/compose.json" --arg fqdn "$2" --arg mode "$1" --arg version "${3:-}" --arg callback "$callback" '{compose:$compose,hostFqdn:$fqdn,mode:$mode,agentVersion:$version} + (if $callback!="" then {agentPort:($callback|tonumber),consoleCallback:true} else {} end)')"
 }
 
 # How this install gives the agent its node key, printed before the confirmation: legacy (a
@@ -319,8 +322,114 @@ hive_magnus_agent_remove_owned() { # DELETE_PROFILES
   fi
 }
 
+# An inbound callback belongs to the node's own console, independent of
+# the Ops URL the node uses for outbound heartbeats.
+hive_agent_callback_origin() {
+  jq -er 'if .kind=="agents" then .origin elif .kind=="ops" then .console.managementOrigin // .origin else empty end' "$HIVE_CONFIG"
+}
+hive_agent_callback_port() {
+  local origin=$1 authority=${1#https://}
+  hive_valid_origin "$origin" || return 1
+  if [[ "$authority" == *:* ]]; then authority=${authority##*:}; else authority=443; fi
+  hive_valid_port "$authority" && [[ "$authority" != 4100 ]] || return 1
+  printf '%s\n' "$authority"
+}
+
+# For Agents, validate the owning Ops installation and signed peer exactly as
+# the native backup coordinator does. Never give the Agent a Magnus API secret.
+hive_agent_callback_server() (
+  local context=$1 peer=$2 request=$3
+  local HIVE_CONFIG=$peer HIVE_ID HIVE_VERSION HIVE_MANIFEST_DIGEST HIVE_PLAN_DIGEST HIVE_AGENT_HOST
+  local HIVE_HOST_SUDO_FILE='' HIVE_HOST_REMOTE_SUDO=true
+  if [[ -n "${HIVE_LINKED_NATIVE_OPS_CONFIG:-}" ]]; then local HIVE_AGENT_SUDO_FILE=''; fi
+  HIVE_ID=$(jq -er .installation <<< "$context")
+  HIVE_VERSION=$(jq -er .version <<< "$context")
+  HIVE_MANIFEST_DIGEST=$(jq -er .digest <<< "$context")
+  HIVE_PLAN_DIGEST=$(jq -er .plan <<< "$context")
+  HIVE_AGENT_HOST=$(jq -er .host <<< "$context")
+  hive_magnus_agent_action "$HIVE_AGENT_HOST" magnus-agent-callback "$request" true
+)
+
+hive_magnus_agent_relay() (
+  local command=$1 origin host kind package request server='' context peer peer_sha reply desired from to node
+  local apply=${HIVE_CALLBACK_APPLY_PLAN:-} HIVE_AGENT_HOST
+  [[ -z "${HIVE_AGENT_TARGET:-}${HIVE_LINKED_NODE_TOKEN_FILE:-}${HIVE_LINKED_NODE_PORT:-}" ]] ||
+    hive_die 'Callback transitions apply only to this installation’s own bound node'
+  kind=$(jq -er '.kind | select(.=="agents" or .=="ops")' "$HIVE_CONFIG") || hive_die 'A split Hive installation is required'
+  host=$(jq -er .console.host "$HIVE_CONFIG")
+  HIVE_AGENT_HOST=$host
+  jq -e '(.firewall.ops // [] | length)>0' "$HIVE_CONFIG" >/dev/null || hive_die 'Configure explicit callback sources in firewall.ops first'
+  origin=$(hive_agent_callback_origin)
+  desired=$(hive_agent_callback_port "$origin") || hive_die 'Use an approved console HTTPS port distinct from private port 4100'
+  package=$(hive_magnus_agent_release)
+  request=$(jq -nc --arg mode "$command" --arg origin "$origin" --argjson package "$package" \
+    '{mode:$mode,nodeRelayOrigin:$origin,package:$package}')
+  if [[ "$kind" == ops && -n "${HIVE_LINKED_NATIVE_OPS_CONFIG:-}" ]]; then hive_die 'Ops already owns this callback, omit --ops-config'; fi
+  if [[ "$kind" == agents ]]; then
+    server=$(jq -er '.ops.agentServerId // .installation' "$HIVE_CONFIG")
+    hive_agent_link describe | jq -e --slurpfile cfg "$HIVE_CONFIG" --arg server "$server" '
+      (.opsOrigin|sub(":443$";""))==($cfg[0].ops.url|sub(":443$";"")) and
+      (.agentOrigin|sub(":443$";""))==($cfg[0].origin|sub(":443$";"")) and .link.serverId==$server' >/dev/null ||
+      hive_die 'The approved link no longer matches this Agent installation'
+  fi
+  if [[ "$command" == prepare-relay || "$command" == reopen-relay ]]; then
+    [[ -z "$apply" ]] || hive_die 'This host-only step takes no callback plan'
+    hive_magnus_agent_confirm "${HIVE_CONFIRMED:-false}" "Confirm $command on $origin for the existing node?" ||
+      hive_die 'Relay change cancelled'
+    hive_magnus_agent_action "$host" magnus-agent-relay "$request" true
+    return
+  fi
+  node=$(hive_magnus_agent_action "$host" magnus-agent-relay "$(jq -c '.mode=(if .mode=="rollback-relay" then "inspect-rollback" else "inspect" end)' <<< "$request")" true) ||
+    hive_die 'Cannot verify this agent and its private socket. Run prepare-relay first'
+  from=4100 to=$desired
+  if [[ "$command" == rollback-relay ]]; then
+    jq -e '.binding=="reopened"' <<< "$node" >/dev/null || hive_die 'Restore the recorded prior bind with reopen-relay before reversing registration'
+    from=$desired to=4100
+  elif jq -e '.binding=="private"' <<< "$node" >/dev/null; then
+    from=$desired
+    apply=''
+  fi
+  if [[ "$kind" == agents ]]; then
+    peer=${HIVE_LINKED_NATIVE_OPS_CONFIG:-}
+    [[ -f "$peer" && ! -L "$peer" ]] || hive_die 'Supply the matching signed Ops --ops-config for callback verification'
+    peer_sha=$(sha256sum < "$peer")
+    context=$(hive_linked_native_ops_plan "$peer") || hive_die 'Cannot verify the linked Ops installation'
+  else
+    peer=$HIVE_CONFIG
+    peer_sha=$(sha256sum < "$peer")
+    context=$(jq -nc --slurpfile cfg "$peer" --slurpfile manifest "$HIVE_MANIFEST" --arg version "$HIVE_VERSION" \
+      --arg digest "$HIVE_MANIFEST_DIGEST" --arg plan "$HIVE_PLAN_DIGEST" '
+      $cfg[0] as $c | select($c.components.magnus.host==$c.console.host) |
+      {$version,$digest,$plan,host:$c.console.host,installation:$c.installation,image:$manifest[0].components.magnus.image}')
+  fi
+  local work
+  work=$(jq -nc --argjson node "$node" --argjson context "$context" --arg origin "$origin" --arg command "$command" \
+    --arg server "$server" --argjson from "$from" --argjson to "$to" --arg apply "$apply" '
+    {nodeId:$node.nodeId,keyId:$node.keyId,origin:$origin,server:$server,from:$from,to:$to,
+     rollback:($command=="rollback-relay"),apply:$apply,image:$context.image}')
+  [[ "$(sha256sum < "$peer")" == "$peer_sha" ]] || hive_die 'The Ops configuration changed during verification'
+  reply=$(hive_agent_callback_server "$context" "$peer" "$work") || hive_die 'Magnus refused the callback change'
+  if [[ "$from" == "$to" || -z "$apply" ]]; then
+    printf '%s\n' "$reply"
+    return
+  fi
+  if [[ "$command" == cutover-relay ]]; then
+    # Even an interrupted apply requires an exact, fresh Magnus receipt.
+    request=$(jq -c --argjson receipt "$reply" '.callback=$receipt' <<< "$request")
+    hive_magnus_agent_action "$host" magnus-agent-relay "$request" true >/dev/null ||
+      hive_die 'Registration changed but the private listener failed acceptance. Check the node and retry this plan'
+    work=$(jq -c '.from=.to | .apply=""' <<< "$work")
+    [[ "$(sha256sum < "$peer")" == "$peer_sha" ]] || hive_die 'The Ops peer changed after cutover'
+    hive_agent_callback_server "$context" "$peer" "$work" >/dev/null ||
+      hive_die 'The new callback failed verification. Check ingress and use reopen-relay for controlled rollback'
+  fi
+  printf '%s\n' "$reply"
+)
+
 hive_magnus_agent_linked() (
   local action=$1 host origin root port description package certificate request preflight identity token='' token_file secrets='' result reviewed
+  local asserted=${HIVE_LINKED_NODE_PORT:-} migrate=${HIVE_MIGRATE_MAGNUS_PORT:-} rollback=${HIVE_ROLLBACK_MAGNUS_PORT:-}
+  local endpoint legacy='' transition=''
   [[ "$action" == install || "$action" == status ]] || hive_die 'Use magnus-agent install or status on an Agent server'
   jq -e '.kind=="agents" and (.hosts|length)==1 and .bootstrap!=null' "$HIVE_CONFIG" >/dev/null ||
     hive_die 'Linked node enrollment needs the local Agent installation configuration'
@@ -334,31 +443,78 @@ hive_magnus_agent_linked() (
     preflight=$(hive_magnus_agent_action "$host" magnus-agent-preflight "$request")
     identity=$(hive_magnus_agent_action "$host" magnus-agent-identity "$request" true)
     jq -n --argjson preflight "$preflight" --argjson identity "$identity" \
-      '{installedVersion:$identity.installedVersion,service:$preflight.service,nodeCredential:$identity.identity}'
+      '{installedVersion:$identity.installedVersion,service:$preflight.service,nodeCredential:$identity.identity,controlApiUrl:$identity.controlApiUrl}'
     return
   fi
   [[ -z "${HIVE_AGENT_TARGET:-}" && ${HIVE_AGENT_TRUST:-false} != true ]] ||
     hive_die 'Install the native agent on this Agent installation without a separate host or web-terminal approval'
-  port=${HIVE_LINKED_NODE_PORT:-}
-  hive_valid_port "$port" || hive_die 'Supply the Magnus listener port on Ops with --magnus-port'
   description=$(hive_agent_link describe) || hive_die 'The Agent server needs an approved Ops link'
   jq -e --slurpfile config "$HIVE_CONFIG" '
-    .opsOrigin==$config[0].ops.url and .agentOrigin==$config[0].origin and
+    (.opsOrigin|sub(":443$";""))==($config[0].ops.url|sub(":443$";"")) and
+    (.agentOrigin|sub(":443$";""))==($config[0].origin|sub(":443$";"")) and
     .link.serverId==($config[0].ops.agentServerId // $config[0].installation)
   ' <<< "$description" >/dev/null || hive_die 'The approved link does not match the Agent configuration'
   package=$(hive_magnus_agent_release)
   reviewed=$(hive_magnus_reviewed_extensions)
-  origin=$(jq -er '.opsOrigin|capture("^https://(?<host>[A-Za-z0-9.-]+)").host' <<< "$description")
+  # Only the approved origin may be used for enrollment. An old port can name
+  # an existing binding for compatibility, never a new credential destination.
+  origin=$(jq -er .opsOrigin <<< "$description")
+  hive_valid_origin "$origin" || hive_die 'Invalid approved Ops HTTPS origin'
+  endpoint=$origin
+  port=${origin#https://}
+  if [[ "$port" == *:* ]]; then port=${port##*:}; else port=443; fi
+  hive_valid_port "$port" || hive_die 'Invalid approved Ops HTTPS port'
+  if [[ -n "$migrate$rollback" ]]; then
+    [[ -z "$migrate" || -z "$rollback" ]] && [[ -z "$asserted${HIVE_LINKED_NODE_TOKEN_FILE:-}" ]] &&
+      hive_valid_port "$migrate$rollback" && [[ "$migrate$rollback" != "$port" ]] ||
+      hive_die 'Choose one previous Magnus port and no enrollment token for endpoint migration or rollback'
+    legacy="${origin%:$port}:$migrate$rollback"
+    transition=migrate
+    if [[ -n "$rollback" ]]; then transition=rollback; endpoint=$legacy; fi
+  elif [[ -n "$asserted" ]]; then
+    hive_valid_port "$asserted" || hive_die 'Invalid legacy Magnus port'
+    if [[ "$asserted" != "$port" ]]; then
+      [[ -z "${HIVE_LINKED_NODE_TOKEN_FILE:-}" ]] || hive_die 'New linked agents must enroll at the approved Ops HTTPS origin'
+      legacy="${origin%:$port}:$asserted"
+      endpoint=$legacy
+    fi
+  fi
   certificate=$(jq -ce '.bootstrap|{certificate:.certificateFile,key:.privateKeyFile,renewal:"console"}' "$HIVE_CONFIG")
-  request=$(jq -nc --arg root "$root" --arg control "https://$origin:$port" --arg fqdn "$(jq -er '.origin|capture("^https://(?<host>[A-Za-z0-9.-]+)").host' "$HIVE_CONFIG")" \
-    --arg ca "$(jq -er '.opsCa' <<< "$description")" --argjson package "$package" --argjson certificate "$certificate" --argjson reviewed "${reviewed:-null}" '
-    {$root,$package,$certificate,nodeKeysOnly:true,controlApiUrl:$control,hostFqdn:$fqdn,linkedControlCa:$ca} +
+  request=$(jq -nc --arg root "$root" --arg control "$endpoint" --arg ops "$origin" --arg legacy "$legacy" --arg transition "$transition" --arg fqdn "$(jq -er '.origin|capture("^https://(?<host>[A-Za-z0-9.-]+)").host' "$HIVE_CONFIG")" \
+    --arg callback "$(hive_agent_callback_origin)" --arg ca "$(jq -er '.opsCa' <<< "$description")" --argjson package "$package" --argjson certificate "$certificate" --argjson reviewed "${reviewed:-null}" '
+    {$root,$package,$certificate,nodeKeysOnly:true,controlApiUrl:$control,hostFqdn:$fqdn,linkedControlCa:$ca,opsOrigin:$ops,nodeRelayOrigin:$callback} +
+    (if $legacy!="" then {legacyControlApiUrl:$legacy} else {} end) +
+    (if $transition!="" then {endpointTransition:$transition} else {} end) +
     (if $reviewed then {reviewedExtensions:$reviewed} else {} end)
   ')
   preflight=$(hive_magnus_agent_action "$host" magnus-agent-preflight "$request") || hive_die 'The Agent host could not be checked'
   jq -e '.systemd==true and .port.state!="occupied"' <<< "$preflight" >/dev/null ||
     hive_die 'The Magnus agent needs systemd and its own listener port'
   identity=$(hive_magnus_agent_action "$host" magnus-agent-identity "$request" true)
+  if [[ -z "$transition" ]] && ! jq -e '.identity.state=="bound" and .unit==true' <<< "$identity" >/dev/null; then
+    jq -e '(.firewall.ops // [] | length)>0' "$HIVE_CONFIG" >/dev/null ||
+      hive_die 'Agent enrollment needs explicit Ops callback sources in firewall.ops'
+  fi
+  if [[ -n "$legacy" ]]; then
+    jq -e '.identity.state=="bound"' <<< "$identity" >/dev/null ||
+      hive_die 'A legacy Magnus port requires an existing bound Agent'
+  fi
+  if [[ -n "$transition" ]]; then
+    jq -e --arg version "$(jq -er .version <<< "$package")" '.installedVersion==$version and .unit==true' <<< "$identity" >/dev/null &&
+      jq -e '.service=="active" and .node.ok==true' <<< "$preflight" >/dev/null ||
+      hive_die 'Endpoint changes require an active linked node already running the signed agent version'
+    hive_magnus_agent_confirm "${HIVE_CONFIRMED:-false}" "Confirm $transition of the existing Agent control endpoint to $endpoint?" ||
+      hive_die 'Endpoint change cancelled'
+    result=$(HIVE_HOST_SECRET_FILE='' hive_magnus_agent_action "$host" magnus-agent-install "$request" true) ||
+      hive_die 'The linked Agent endpoint change did not complete'
+    jq -e --argjson before "$identity" --arg url "$endpoint" '
+      .service=="active" and .controlApiUrl==$url and .heartbeatAcceptedAt!=null and
+      .nodeCredential.state=="bound" and .nodeCredential.nodeId==$before.identity.nodeId and
+      .nodeCredential.keyFingerprint==$before.identity.keyFingerprint' <<< "$result" >/dev/null ||
+      hive_die 'The changed endpoint lacks matching node and heartbeat evidence'
+    printf '%s\n' "$result"
+    return
+  fi
   token_file=${HIVE_LINKED_NODE_TOKEN_FILE:-}
   if [[ "$token_file" == '-' ]]; then
     IFS= read -r -n 48 token || [[ -n "$token" ]]
@@ -419,7 +575,12 @@ hive_magnus_agent_issue_linked() (
 )
 
 hive_magnus_agent() {
-  local subcommand=${1:-} port origin console_name preflight package fqdn request certificate magnus_directory started record fingerprint result
+  local subcommand=${1:-} port origin control console_name preflight package fqdn request certificate magnus_directory started record fingerprint result
+  case "$subcommand" in
+    prepare-relay|cutover-relay|reopen-relay|rollback-relay)
+      [[ $# == 1 ]] || hive_die 'Unexpected relay arguments'
+      hive_magnus_agent_relay "$subcommand"; return;;
+  esac
   if [[ "$subcommand" == issue-node-token ]]; then
     shift
     hive_magnus_agent_issue_linked "$@"
@@ -430,14 +591,19 @@ hive_magnus_agent() {
     hive_magnus_agent_linked "$subcommand"
     return
   fi
-  [[ -z "${HIVE_LINKED_NODE_TOKEN_FILE:-}${HIVE_LINKED_NODE_PORT:-}" ]] ||
+  [[ -z "${HIVE_LINKED_NODE_TOKEN_FILE:-}${HIVE_LINKED_NODE_PORT:-}${HIVE_MIGRATE_MAGNUS_PORT:-}${HIVE_ROLLBACK_MAGNUS_PORT:-}" ]] ||
     hive_die 'Linked node enrollment options apply only to Agent servers'
   jq -e '.components.magnus!=null' "$HIVE_CONFIG" >/dev/null || hive_die 'This installation has no Magnus'
   case "$subcommand" in install|status|remove|prepare-ardent|enroll|reviewed-extensions) ;; *) hive_die 'Use: magnus-agent install|status|remove|prepare-ardent|enroll|reviewed-extensions --config FILE [--host TARGET] [--install-node] [--trust] [--delete-agent-profiles] [--yes]';; esac
   [[ "${HIVE_AGENT_DELETE_PROFILES:-false}" != true || "$subcommand" == remove ]] || hive_die '--delete-agent-profiles applies only to magnus-agent remove'
-  port=$(jq -r '[.console.nativeListeners // [] | .[] | select(.component=="magnus") | .port][0] // empty' "$HIVE_CONFIG")
-  [[ -n "$port" || "$subcommand" != install ]] || hive_die 'This installation publishes no Magnus agent port, so an agent could not reach Magnus. A fresh installation gets one from the setup question "Port for Magnus host agents" (console.nativeListeners in the installation file); a Magnus added later gets one with hive.sh add magnus --agent-port PORT. Giving a Magnus that already runs a port is not supported: removing and adding it again keeps none of its data, since add refuses a kept store. See deployment/FULL.md#magnus-host-agents'
   origin=$(jq -r .origin "$HIVE_CONFIG"); console_name=${origin#https://}; console_name=${console_name%%:*}
+  if jq -e '.kind=="ops"' "$HIVE_CONFIG" >/dev/null; then
+    control=$origin
+  else
+    port=$(jq -r '[.console.nativeListeners // [] | .[] | select(.component=="magnus") | .port][0] // empty' "$HIVE_CONFIG")
+    [[ -n "$port" || "$subcommand" != install ]] || hive_die 'This installation publishes no Magnus agent port. See deployment/FULL.md#magnus-host-agents'
+    control="https://$console_name:$port"
+  fi
   magnus_directory=$(jq -r --arg host "$(jq -r .components.magnus.host "$HIVE_CONFIG")" '.hosts[$host].directory' "$HIVE_CONFIG")
   hive_magnus_agent_target "$HIVE_AGENT_TARGET"
   if [[ "$subcommand" == prepare-ardent ]] && jq -e '.kind=="ops"' "$HIVE_CONFIG" >/dev/null; then
@@ -446,7 +612,12 @@ hive_magnus_agent() {
     return
   fi
   preflight=$(hive_magnus_agent_action "$HIVE_AGENT_HOST" magnus-agent-preflight '{}') || hive_die "Host $HIVE_AGENT_HOST could not be checked; see above"
-  if [[ "$HIVE_AGENT_ON_CONSOLE" == true ]]; then fqdn=$console_name; else fqdn=$(jq -r .tailnetName <<< "$preflight"); fi
+  if [[ "$HIVE_AGENT_ON_CONSOLE" == true ]]; then
+    fqdn=$console_name
+    if jq -e '.kind=="ops"' "$HIVE_CONFIG" >/dev/null; then
+      fqdn=$(hive_agent_callback_origin); fqdn=${fqdn#https://}; fqdn=${fqdn%%:*}
+    fi
+  else fqdn=$(jq -r .tailnetName <<< "$preflight"); fi
 
   case "$subcommand" in
     prepare-ardent|enroll)
@@ -521,13 +692,20 @@ hive_magnus_agent() {
   # The listener certificate: the console's own on the console host, renewed with it;
   # elsewhere a Tailscale certificate the agent renews itself.
   if [[ "$HIVE_AGENT_ON_CONSOLE" == true ]]; then
-    certificate=$(jq -c '{certificate:.bootstrap.certificateFile,key:.bootstrap.privateKeyFile,renewal:"console"}' "$HIVE_CONFIG")
+    certificate=$(jq -c 'if .kind=="ops" and .console.managementOrigin then
+        .components.ingress.configDirectory as $dir | {certificate:($dir+"/management.crt"),key:($dir+"/management.key"),renewal:"console"}
+      else {certificate:.bootstrap.certificateFile,key:.bootstrap.privateKeyFile,renewal:"console"} end' "$HIVE_CONFIG")
   else
     [[ $(jq -r .tailscale <<< "$preflight") == true ]] || hive_die "Host $HIVE_AGENT_HOST has no tailscale for its listener certificate"
     certificate=$(jq -nc --arg root "${HIVE_MAGNUS_AGENT_ROOT:-/opt/magnus-agent}" '{certificate:($root+"/certs/agent.crt"),key:($root+"/certs/agent.key"),renewal:"tailscale"}')
   fi
-  request=$(jq -nc --argjson package "$package" --arg control "https://$console_name:$port" --arg fqdn "$fqdn" --argjson certificate "$certificate" \
+  request=$(jq -nc --argjson package "$package" --arg control "$control" --arg fqdn "$fqdn" --argjson certificate "$certificate" \
     --arg root "${HIVE_MAGNUS_AGENT_ROOT:-}" '{package:$package,controlApiUrl:$control,hostFqdn:$fqdn,certificate:$certificate}+(if $root!="" then {root:$root} else {} end)')
+  if [[ "$HIVE_AGENT_ON_CONSOLE" == true ]] && jq -e '.kind=="ops"' "$HIVE_CONFIG" >/dev/null; then
+    jq -e '(.firewall.ops // [] | length)>0' "$HIVE_CONFIG" >/dev/null ||
+      hive_die 'A native Ops host agent needs explicit callback sources in firewall.ops'
+    request=$(jq -c --arg callback "$(hive_agent_callback_origin)" '.nodeRelayOrigin=$callback' <<< "$request")
+  fi
   if [[ "$HIVE_AGENT_ON_CONSOLE" == true ]] && jq -e '.components["magnus-gateway"]!=null' "$HIVE_CONFIG" >/dev/null; then
     request=$(jq -c --arg user "$(jq -er .bootstrap.magnusGateway.sshUsername "$HIVE_CONFIG")" '.terminalUser=$user' <<< "$request")
   fi

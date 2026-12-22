@@ -214,6 +214,9 @@ if [[ -e "$receipt" || -L "$receipt" ]]; then
   done < <(jq -r '.files|to_entries[]|[.key,.value]|@tsv' "$receipt")
   if [[ $(jq -r .phase "$receipt") == complete ]]; then exit 0; fi
 else
+  if [[ "$installation_kind" == ops ]] && jq -e 'any(.console.nativeListeners[]?; .component=="magnus")' <<< "$input" >/dev/null; then
+    die 'New Ops installations use the console HTTPS origin. Remove the Magnus entry from console.nativeListeners and configure the node sources.'
+  fi
   [[ ! -e "$directory/installation.json" && ! -e "$directory/compose.json" && ! -e "$directory/receipt.json" ]] || die 'Existing installations require explicit adoption, never fresh initialization'
   [[ ! -d "$directory/data" || -z $(find "$directory/data" -mindepth 1 -print -quit) ]] || die 'Existing data and model resources are retained; fresh setup requires an empty deployment directory'
   if [[ -d "$directory/config" ]]; then

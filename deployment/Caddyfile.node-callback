@@ -1,0 +1,58 @@
+	# Server-to-node traffic shares the installation HTTPS listener. Match the
+	# signed native API only. Neither browser sessions nor shared credentials
+	# can authorize a callback. Keep the signed URI, query and body intact.
+	map "{method}:{path}" {hive_callback_route} {
+		~^GET:/api/v1/(ping|health/(check|collect|software)|storage-evidence/?|network-info/?|skills/?|users/?)$ yes
+		~^GET:/api/v1/commands/(host-local-writer-proof|mutation-inventory|receipts/[^/]+(/trace)?)$ yes
+		~^GET:/api/v1/cron(/(all-users|managed-inventory|os-scheduler-writer-proof|source-reconciliation/[^/]+)?)?$ yes
+		~^GET:/api/v1/(files/read|hiveskills/targets/[^/]+|embermend/(capabilities|results/[^/]+)|agent-upgrade/(status|preflight))$ yes
+		~^GET:/api/v1/(profiling(/(heap|cpu|process)?)?|traces(/[^/]*)?|workspace(/([^/]+(/skills)?)?)?)$ yes
+		~^GET:/api/v1/(hermes/state|codex/(state|device-auth/[^/]+)|ardent/(state|profiles/[^/]+/(context(/[^/]+)?|skill-receipts|api/.+)))$ yes
+		~^POST:/api/v1/commands/(execute|stream|managed-http|enrollment-drain|receipts/[^/]+/reconcile)$ yes
+		~^POST:/api/v1/(agent-upgrade/?|health/system-updates/enable|terminal/session|security-response/?|embermend/action|files/write|drift/scan)$ yes
+		~^POST:/api/v1/cron/(enrollment-stage|enrollment-drain|source-reconciliation|sync|managed-sync|managed-activate|managed-revoke)$ yes
+		~^POST:/api/v1/(skills/install|hiveskills/sync|workspace/?|ardent/action|users/(provision|change-password)|codex/(update|logout|device-auth(/[^/]+/cancel)?))$ yes
+		~^POST:/api/v1/hermes/(configure|install|update|uninstall|skills/sync|toolsets/apply|providers/(apply|test)|credential-pools/apply|mcp/apply|messaging/apply|cron/apply|plugins/(install|uninstall)|role/apply)$ yes
+		~^DELETE:/api/v1/(skills|cron)/[^/]+$ yes
+		default no
+	}
+	@node_callback expression <<CEL
+		"{$HIVE_CALLBACK_ENABLED:false}" == "true" &&
+		host("{$HIVE_CALLBACK_HOST:unconfigured.invalid}") &&
+		client_ip({$HIVE_CALLBACK_SOURCES:"192.0.2.255/32"}) &&
+		{hive_callback_route} == "yes" &&
+		{http.request.header.X-Magnus-Node-Id} != "" &&
+		{http.request.header.X-Magnus-Key-Id} != "" &&
+		{http.request.header.X-Magnus-Timestamp} != "" &&
+		{http.request.header.X-Magnus-Nonce} != "" &&
+		{http.request.header.X-Magnus-Signature} != "" &&
+		!{http.request.orig_uri}.matches(r"(?i)^[^?]*(//|/\.\.?(/|\?|$)|\\|%(2f|5c|2e|25|[01][0-9a-f]|7f))")
+		CEL
+	vars @node_callback hive_callback allowed
+	handle @node_callback {
+		import body_limit 8MiB
+		reverse_proxy unix//run/hive-node/agent.sock {
+			flush_interval -1
+			transport http {
+				tls
+				tls_server_name {$HIVE_CALLBACK_HOST:unconfigured.invalid}
+				tls_trust_pool file {$HIVE_CALLBACK_CERT:/config/console.crt}
+				keepalive 2s
+			}
+			header_up -*
+			header_up Host {$HIVE_CALLBACK_HOST:unconfigured.invalid}
+			header_up Content-Type {http.request.header.Content-Type}
+			header_up Accept {http.request.header.Accept}
+			header_up Range {http.request.header.Range}
+			header_up If-Range {http.request.header.If-Range}
+			header_up Last-Event-ID {http.request.header.Last-Event-ID}
+			header_up X-Magnus-Node-Id {http.request.header.X-Magnus-Node-Id}
+			header_up X-Magnus-Key-Id {http.request.header.X-Magnus-Key-Id}
+			header_up X-Magnus-Timestamp {http.request.header.X-Magnus-Timestamp}
+			header_up X-Magnus-Nonce {http.request.header.X-Magnus-Nonce}
+			header_up X-Magnus-Signature {http.request.header.X-Magnus-Signature}
+			header_up X-Magnus-Resource-Claim {http.request.header.X-Magnus-Resource-Claim}
+			header_down -Set-Cookie
+			header_down Cache-Control "no-store"
+		}
+	}

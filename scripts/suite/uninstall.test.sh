@@ -161,3 +161,20 @@ if hive remove cindertrace --keep 3 < /dev/null > /dev/null 2>&1; then fail 'An 
   [[ -f "$directory/data/oathweave/store" ]] || exit 5
 ) || fail "remove did not refuse or remove as expected (status $?)"
 printf 'Passed: uninstall shows its plan, removes containers, the prune line (noting a retention.schedule only in a file it keeps), the renewal service and the command record while keeping data; --purge deletes only after the typed name; hosts refuse foreign directories and open transactions; remove refuses what it does not support.\n'
+
+# The private listener has no nativeListeners entry. A co-located installation
+# can own the node, so always consult the matching host's ownership record.
+(
+  source "$ROOT/scripts/suite/uninstall.sh"
+  HIVE_CONFIG="$temporary/ownership.json"
+  hive_magnus_agent_action() {
+    [[ "$1" == control && "$2" == magnus-agent-owned && "$4" == true ]] || exit 1
+    printf '{"owned":%s}\n' "$owned"
+  }
+  for kind in ops agents; do
+    jq -n --arg kind "$kind" '{kind:$kind,console:{host:"control"},components:(if $kind=="ops" then {magnus:{host:"control"}} else {} end)}' > "$HIVE_CONFIG"
+    for owned in true false; do
+      [[ $(hive_uninstall_agent_ownership) == "$owned" ]] || fail "Ignored $kind ownership"
+    done
+  done
+)

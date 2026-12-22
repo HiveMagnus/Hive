@@ -73,7 +73,7 @@ admin_access_files_record() {
     '{path:$path,kind:$kind,mode:$mode,uid:$uid,gid:$gid} + (if $kind=="file" then {sha256:$sha} else {} end)'
 }
 admin_access_files_input_paths() {
-  jq -er '[.services[]|(.env_file[]? | if type=="string" then . else .path end),(.volumes[]?|select(.read_only==true)|.source)]|unique[]' "$compose"
+  deployment_input_paths "$compose"
 }
 admin_access_files_inventory() (
   set -o pipefail

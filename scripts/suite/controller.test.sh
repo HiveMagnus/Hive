@@ -188,27 +188,51 @@ for variant in linked public unlinked; do
 done
 jq -e '.services.ingress.environment.HIVE_OPS_IDENTITY_ORIGIN==null' "$temporary/suite-default.compose.json" >/dev/null ||
   fail 'The v3 ingress got an Ops identity relay'
-for variant in legacy fresh external empty; do
+# Callback access needs explicit control-plane sources. Nothing publishes a node port.
+for role in ops agents; do
+  jq --arg kind "$role" '.kind=$kind | .firewall={operators:["192.0.2.10/32"],ops:["192.0.2.15/32"]} |
+    del(.console.nativeListeners) | if $kind=="agents" then .ops.url="https://ops.example.com" else . end' \
+    "$temporary/suite.json" > "$temporary/callback.json"
+  HIVE_CONFIG=$temporary/callback.json HIVE_MANIFEST=$temporary/suite-release.json hive_render control |
+    jq -e --slurpfile config "$temporary/callback.json" '
+      .services.ingress | (.ports|length==1) and .group_add==["64210"] and
+      .environment.HIVE_CALLBACK_ENABLED=="true" and .environment.HIVE_CALLBACK_SOURCES=="\"192.0.2.15/32\"" and
+      any(.volumes[]; .source==("/var/lib/hive-node-ingress/"+$config[0].installation) and
+        .target=="/run/hive-node" and .type=="bind" and .read_only==true)
+    ' >/dev/null || fail "Missing single-origin callback binding for $role"
+done
+for variant in legacy fresh transitioning external empty; do
   jq --arg variant "$variant" '
     .kind="ops" | .firewall={operators:["192.0.2.10/32"],links:["192.0.2.12/32"],nodes:["192.0.2.13/32"]} |
-    .components.magnus={host:"control"} |
-    if $variant=="fresh" then .console.nativeListeners=[{component:"magnus",port:4000}]
-    else .nativeMigration={} end |
-    if $variant=="external" then del(.components.magnus) elif $variant=="empty" then .firewall.nodes=[] else . end
+    .components.magnus={host:"control"} | del(.console.nativeListeners) |
+    if $variant=="transitioning" then .console.nativeListeners=[{component:"magnus",port:4000}]
+    elif $variant=="legacy" then .nativeMigration={} else . end |
+    if $variant=="external" then del(.components.magnus) elif $variant=="empty" then .firewall.nodes=[] | .firewall.links=[] else . end
   ' "$temporary/suite.json" > "$temporary/ops-ingress.json"
   HIVE_CONFIG=$temporary/ops-ingress.json HIVE_MANIFEST=$temporary/suite-release.json hive_render control |
     jq -e --arg variant "$variant" '
-      .services.ingress.environment |
-      .HIVE_OPS_LEGACY_MAGNUS_ENABLED==($variant=="legacy"|tostring) and
-      .HIVE_OPS_LEGACY_MAGNUS_NODES==(if $variant=="legacy" then "\"192.0.2.13/32\"" else "\"192.0.2.255/32\"" end)
+      ($variant=="fresh" or $variant=="transitioning") as $new |
+      .services.ingress |
+      (.ports|length==(if $variant=="transitioning" then 2 else 1 end)) and
+      (.environment |
+        .HIVE_OPS_NODES_ENABLED==(($new or $variant=="legacy")|tostring) and
+        .HIVE_OPS_NODE_READER==($new|tostring) and
+        .HIVE_OPS_NODE_SOURCES==(if $variant=="legacy" then "\"192.0.2.13/32\"" elif $new then "\"192.0.2.12/32\",\"192.0.2.13/32\"" else "\"192.0.2.255/32\"" end))
     ' >/dev/null || fail "Unexpected canonical Magnus policy for $variant Ops"
   HIVE_CONFIG=$temporary/ops-ingress.json HIVE_MANIFEST=$temporary/suite-release.json HIVE_ID=fixture HIVE_VERSION=4.0.3 \
     hive_host control 'IFS= read -r input; printf "%s\n" "$input"' |
     jq -e --arg variant "$variant" '
-      ((.firewall.console|index("192.0.2.13/32")!=null)==($variant=="legacy")) and
-      (.firewall.console|index("192.0.2.10/32")!=null) and (.firewall.console|index("192.0.2.12/32")!=null) and
-      (if $variant=="fresh" then .firewallNodePort==4000 and (.firewall.nodeAgent|index("192.0.2.13/32")!=null) else true end)
+      ((.firewall.console|index("192.0.2.13/32")!=null)==($variant|IN("legacy","fresh","transitioning"))) and
+      (.firewall.console|index("192.0.2.10/32")!=null) and
+      (if $variant=="transitioning" then .firewallNodePort==4000 else .firewallNodePort==null end)
     ' >/dev/null || fail "Unexpected firewall input for $variant Ops"
+  HIVE_CONFIG=$temporary/ops-ingress.json hive_ingress_template | base64 -d >"$temporary/ops-routes"
+  if [[ "$variant" == transitioning ]]; then
+    grep -q '^(magnus_agent_listener)' "$temporary/ops-routes" || fail 'Existing node cannot drain'
+  else
+    ! grep -qE 'magnus_agent_listener|native-listeners-magnus-agents' "$temporary/ops-routes" || fail 'Dedicated Magnus listener retained'
+  fi
+  ! grep -qF 'native-routes*' "$temporary/ops-routes" || fail 'Stale node routes can bypass the source policy'
 done
 jq '
   .console.managementOrigin = "https://ops.example.com" |
@@ -217,7 +241,7 @@ jq '
 HIVE_CONFIG=$temporary/ops-management-ingress.json HIVE_MANIFEST=$temporary/suite-release.json hive_render control |
   jq -e '.services.ingress.environment |
     .HIVE_OPS_MANAGEMENT_HOST=="ops.example.com" and
-    .HIVE_OPS_MANAGEMENT_OPERATORS=="192.0.2.20/32 2001:db8::/64" and
+    .HIVE_OPS_MANAGEMENT_OPERATORS=="\"192.0.2.20/32\",\"2001:db8::/64\"" and
     (.HIVE_OPS_OPERATORS|split(",")|map(fromjson))==["192.0.2.10/32","192.0.2.20/32","2001:db8::/64"]
   ' >/dev/null || fail 'Unexpected Caddy address list for the separate Ops origin'
 HIVE_CONFIG=$temporary/suite-subnet.json hive_render control | jq -e '.services.chattermost.environment.TRUSTED_PROXIES=="10.200.0.0/24"' >/dev/null ||

@@ -209,12 +209,16 @@ install_locked_package() {
   mv -T -- "$candidate" "$target"
 }
 
+valid_control_origin() {
+  [[ "$1" =~ ^https://[A-Za-z0-9.-]+(:([1-9][0-9]{0,4}))?$ ]] && (( ${BASH_REMATCH[2]:-443} <= 65535 ))
+}
+
 write_environment() {
   local environment="$root/.env" temporary secret_source control fqdn certificate key renewal reconciliation='' staged_path='' supervisor='' terminal_user='' owned
   control=$(jq -er .controlApiUrl <<< "$request"); fqdn=$(jq -er .hostFqdn <<< "$request")
   certificate=$(jq -er .certificate.certificate <<< "$request"); key=$(jq -er .certificate.key <<< "$request")
   renewal=$(jq -r '.certificate.renewal // ""' <<< "$request")
-  [[ "$control" =~ ^https://[A-Za-z0-9.-]+:[0-9]+$ && "$fqdn" =~ ^[A-Za-z0-9.-]+$ ]] || die 'Invalid control API URL or host name'
+  valid_control_origin "$control" && [[ "$fqdn" =~ ^[A-Za-z0-9.-]+$ ]] || die 'Invalid control API URL or host name'
   temporary=$(mktemp "$root/.env.XXXXXX")
   if [[ -f "$environment" ]]; then staged_path=$(get "$environment" ARDENT_STAGED_PACKAGE); fi
   if [[ -f "$environment" ]]; then supervisor=$(get "$environment" MAGNUS_EXECUTION_SUPERVISOR_ENABLED); fi
@@ -234,6 +238,7 @@ write_environment() {
     # has stay exactly as they are (its records MACed with them must stay readable).
     owned='CONTROL_API_URL|HOST_FQDN|NODE_ENV|MAGNUS_AGENT_PRIVILEGED|NODE_MANAGER_PORT|TLS_CERT_PATH|TLS_KEY_PATH|LOG_LEVEL|MAGNUS_AGENT_TLS_RENEWAL|NODE_MANAGER_SECRET|RESULT_SIGNING_SECRET|COMMAND_RECONCILIATION_SECRET|ARDENT_OWNER_USER|ARDENT_STAGED_PACKAGE|MAGNUS_EXECUTION_SUPERVISOR_ENABLED|MAGNUS_AGENT_MANAGED_TERMINAL_USER'
     [[ "$keys_only" != true ]] || owned='CONTROL_API_URL|HOST_FQDN|NODE_ENV|MAGNUS_AGENT_PRIVILEGED|NODE_MANAGER_PORT|TLS_CERT_PATH|TLS_KEY_PATH|LOG_LEVEL|MAGNUS_AGENT_TLS_RENEWAL|ARDENT_OWNER_USER|ARDENT_STAGED_PACKAGE|MAGNUS_EXECUTION_SUPERVISOR_ENABLED|MAGNUS_AGENT_MANAGED_TERMINAL_USER'
+    if [[ "$relay_private" == true ]]; then owned+='|NODE_MANAGER_BIND_HOST'; fi
     if [[ -n "$linked_control_ca" ]]; then owned+='|NODE_EXTRA_CA_CERTS|CONTROL_API_CA_PATH|MAGNUS_AGENT_INSTALLATION_KIND'; fi
     if [[ -f "$environment" ]]; then
       awk -v owned="^($owned)=" '$0 !~ owned' "$environment"
@@ -243,6 +248,7 @@ write_environment() {
     [[ -z "$terminal_user" ]] || printf 'MAGNUS_AGENT_MANAGED_TERMINAL_USER=%s\n' "$terminal_user"
     [[ -z "$staged_path" ]] || printf 'ARDENT_STAGED_PACKAGE=%s\n' "$staged_path"
     printf 'CONTROL_API_URL=%s\nHOST_FQDN=%s\nNODE_ENV=production\nMAGNUS_AGENT_PRIVILEGED=true\nNODE_MANAGER_PORT=%s\n' "$control" "$fqdn" "$port"
+    if [[ "$relay_private" == true ]]; then printf 'NODE_MANAGER_BIND_HOST=127.0.0.1\n'; fi
     printf 'TLS_CERT_PATH=%s\nTLS_KEY_PATH=%s\nLOG_LEVEL=info\n' "$certificate" "$key"
     if [[ -n "$linked_control_ca" ]]; then
       printf 'NODE_EXTRA_CA_CERTS=%s\nCONTROL_API_CA_PATH=%s\nMAGNUS_AGENT_INSTALLATION_KIND=agents\n' "$linked_control_ca" "$linked_control_ca"
@@ -425,10 +431,448 @@ prepare_certificate() {
   openssl verify -partial_chain -no_check_time -trusted "$certificate" -verify_hostname "$fqdn" "$certificate" >/dev/null 2>&1 || die "The agent certificate is not valid for $fqdn"
 }
 
+# A per-installation Unix socket is the only shared object. The proxy passes
+# encrypted bytes to the existing TLS listener; it never receives the node key.
+relay_base=/var/lib/hive-node-ingress
+relay_dir=$relay_base/$installation
+relay_name=hive-magnus-agent-$installation
+relay_units=/etc/systemd/system
+relay_gid=64210
+relay_private=false
+
+relay_definition() {
+  case "$1" in
+    socket) cat <<UNIT
+[Unit]
+Description=Hive Magnus agent ingress for $installation
+
+[Socket]
+ListenStream=$relay_dir/agent.sock
+SocketUser=root
+SocketGroup=$relay_gid
+SocketMode=0660
+RemoveOnStop=yes
+
+[Install]
+WantedBy=sockets.target
+UNIT
+    ;;
+    service) cat <<UNIT
+[Unit]
+Description=Hive Magnus TLS relay for $installation
+Requires=$relay_name.socket
+After=$relay_name.socket
+
+[Service]
+ExecStart=/usr/lib/systemd/systemd-socket-proxyd 127.0.0.1:4100
+DynamicUser=yes
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+ProtectSystem=strict
+ProtectHome=yes
+PrivateDevices=yes
+PrivateTmp=yes
+RestrictAddressFamilies=AF_INET AF_UNIX
+IPAddressDeny=any
+IPAddressAllow=127.0.0.1
+UNIT
+    ;;
+  esac
+}
+
+relay_owner() {
+  local marker=$root.native-owner.json
+  [[ -n "$installation" && -d "$root" && ! -L "$root" && -O "$root" &&
+     -f "$marker" && ! -L "$marker" && -O "$marker" ]] &&
+    jq -e --arg id "$installation" --arg root "$root" --arg inode "$(directory_inode "$root")" --arg birth "$(directory_birth "$root")" '
+      .schema==1 and .installation==$id and .phase=="complete" and .agentRootCreated==true and
+      .agentRoot==$root and .agentRootInode==$inode and ((.agentRootBirth // "")=="" or .agentRootBirth==$birth)' "$marker" >/dev/null ||
+    die 'A relay requires the exact installer-owned native agent directory'
+}
+
+relay_path() {
+  local path=$1
+  [[ -d "$path" && ! -L "$path" && -O "$path" && "$(realpath -e "$path")" == "$path" &&
+     $((8#$(stat -c %a "$path") & 022)) == 0 ]] || die "Unsafe relay directory: $path"
+}
+
+relay_manage() {
+  local mode=$1 suffix file socket=$relay_dir/agent.sock marker=$root/ingress-relay.json
+  relay_owner
+  if [[ "$mode" != remove ]]; then
+    local directory
+    directory=$(jq -er .directory <<< "$input")
+    jq -e --arg mount "$relay_dir" --arg group "$relay_gid" --arg origin "$relay_origin" '
+      .services.ingress | .environment.HIVE_CALLBACK_ENABLED=="true" and
+      .environment.HIVE_CALLBACK_HOST==($origin|sub("^https://";"")|split(":")[0]) and
+      (.group_add|index($group))!=null and any(.volumes[];
+        .type=="bind" and .read_only==true and .source==$mount and .target=="/run/hive-node")' "$directory/compose.json" >/dev/null ||
+      die 'Apply this installation’s HTTPS ingress and explicit Ops callback sources before preparing the relay'
+  fi
+  if [[ "$mode" == prepare ]]; then
+    [[ -x /usr/lib/systemd/systemd-socket-proxyd ]] || die 'systemd-socket-proxyd is required'
+    if getent group "$relay_gid" >/dev/null || getent passwd | awk -F: -v gid="$relay_gid" '$4==gid{seen=1} END{exit !seen}'; then
+      die "The private ingress GID $relay_gid is already assigned"
+    fi
+    [[ -e "$relay_base" ]] || mkdir -m 0755 -- "$relay_base"
+    relay_path "$relay_base"
+    [[ -e "$relay_dir" ]] || mkdir -m 0700 -- "$relay_dir"
+  fi
+  relay_path "$relay_base"; relay_path "$relay_dir"; relay_path "$relay_units"
+  [[ ! -L "$marker" && ! -L "$socket" ]] || die 'Unsafe relay owner or socket path'
+  if [[ ! -e "$marker" ]]; then
+    [[ "$mode" == prepare && ! -e "$socket" ]] || die 'No private relay owner record'
+    for suffix in service socket; do
+      file=$relay_units/$relay_name.$suffix
+      [[ ! -e "$file" && ! -L "$file" ]] || die 'A relay unit already exists without matching ownership'
+    done
+    (set -o noclobber; jq -nc --arg installation "$installation" --arg origin "$relay_origin" \
+      '{schema:1,$installation,$origin}' > "$marker")
+  fi
+  [[ -f "$marker" && -O "$marker" && $(stat -c %a:%h "$marker") == 600:1 ]] &&
+    jq -e --arg id "$installation" '.schema==1 and .installation==$id' "$marker" >/dev/null ||
+    die 'Relay ownership differs from the native installation'
+  if [[ "$mode" != remove ]]; then
+    jq -e --arg expected "$relay_origin" '.origin==$expected' "$marker" >/dev/null ||
+      die 'A relay cannot change the recorded console origin'
+  fi
+  for suffix in service socket; do
+    file=$relay_units/$relay_name.$suffix
+    if [[ "$mode" == prepare && ! -e "$file" && ! -L "$file" ]]; then
+      [[ -z $(systemctl show "$relay_name.$suffix" --property=FragmentPath --value) ]] ||
+        die 'Review a pre-existing systemd relay before continuing'
+      (set -o noclobber; relay_definition "$suffix" > "$file")
+      chmod 0644 "$file"
+    fi
+    [[ -f "$file" && -O "$file" && ! -L "$file" && $(stat -c %a:%h "$file") == 644:1 ]] &&
+      cmp -s "$file" <(relay_definition "$suffix") ||
+      die 'Existing relay unit differs from the installer-owned definition'
+  done
+  # New definitions are visible to the manager only after daemon-reload.
+  [[ "$mode" != prepare ]] || systemctl daemon-reload
+  local overrides fragment
+  for suffix in service socket; do
+    fragment=$(systemctl show "$relay_name.$suffix" --property=FragmentPath --value) &&
+      overrides=$(systemctl show "$relay_name.$suffix" --property=DropInPaths --value) &&
+      [[ "$fragment" == "$relay_units/$relay_name.$suffix" && -z "$overrides" ]] ||
+      die 'Review systemd overrides before changing this relay'
+  done
+  if [[ -e "$socket" ]]; then
+    [[ -S "$socket" && -O "$socket" && $(stat -c %g:%a "$socket") == "$relay_gid:660" ]] ||
+      die 'Unexpected file at the private agent socket'
+  fi
+  if [[ "$mode" == remove ]]; then
+    systemctl disable --now "$relay_name.socket" >/dev/null
+    systemctl stop "$relay_name.service"
+    rm -- "$relay_units/$relay_name.socket" "$relay_units/$relay_name.service"
+    systemctl daemon-reload
+    rm -- "$marker"
+    return
+  fi
+  if [[ "$mode" == prepare ]]; then
+    chgrp "$relay_gid" "$relay_dir"; chmod 0710 "$relay_dir"
+    systemctl enable --now "$relay_name.socket" >/dev/null
+  fi
+  [[ $(stat -c %g:%a "$relay_dir") == "$relay_gid:710" && -S "$socket" && ! -L "$socket" &&
+     $(stat -c %u:%g:%a "$socket") == "0:$relay_gid:660" ]] &&
+    systemctl is-active --quiet "$relay_name.socket" || die 'The private agent socket is not ready'
+}
+
+# Use the installed agent's own signed health contract and the native certificate.
+# Route the TLS connection over the Unix socket, retaining normal hostname checks.
+relay_health() {
+  local cert fqdn socket=$relay_dir/agent.sock
+  [[ "${1:-socket}" != loopback ]] || socket=''
+  cert=$(get "$root/.env" TLS_CERT_PATH)
+  fqdn=${relay_origin#https://}; fqdn=${fqdn%%:*}
+  [[ "$cert" == /* && -f "$cert" && "$fqdn" == "$(get "$root/.env" HOST_FQDN)" ]] ||
+    die 'The callback must use the agent certificate and its own hostname'
+  as_service timeout 80 node --env-file "$root/.env" --input-type=module -e '
+    import {get} from "node:https";
+    import {readFileSync} from "node:fs";
+    import {Readable} from "node:stream";
+    import {pathToFileURL} from "node:url";
+    const [entry,hostname,cert,socketPath,expectedVersion]=process.argv.slice(1);
+    const {probeAgentAcceptance,selfSignedHealthCheckHeaders}=await import(new URL("acceptance.js",pathToFileURL(entry)));
+    const fetch=(url,init)=>new Promise((resolve,reject)=>{
+      const route=socketPath ? {socketPath} : {hostname:"127.0.0.1",port:4100};
+      get(url,{...route,servername:hostname,ca:readFileSync(cert),allowPartialTrustChain:true,rejectUnauthorized:true,
+        headers:init.headers,signal:init.signal},r=>resolve(new Response(Readable.toWeb(r),{status:r.statusCode}))).on("error",reject);
+    });
+    const result=await probeAgentAcceptance({selfUrl:"https://"+hostname,expectedVersion,waitSeconds:60},
+      {fetch,selfSign:()=>selfSignedHealthCheckHeaders()});
+    console.log(JSON.stringify(result)); if(!result.ok)process.exitCode=1;
+  ' "$(entry)" "$fqdn" "$cert" "$socket" "$(installed_version)"
+}
+
+relay_listener() {
+  ss -Hltn 'sport = :4100' | awk '{print $4}'
+}
+
+relay_restart() {
+  local address=$1 start receipt
+  start=$(date -u +%Y-%m-%dT%H:%M:%S.%3NZ)
+  systemctl restart magnus-agent &&
+    receipt=$(relay_health "${2:-socket}") &&
+    jq -e --arg started "$start" '.ok==true and .heartbeatAcceptedAt>=$started' <<< "$receipt" >/dev/null &&
+    [[ $(relay_listener) == "$address:4100" && $(service_state) == active ]]
+}
+
+relay_bind() (
+  local mode=$1 identity=$2 record=$root/callback-bind.json environment=$root/.env
+  local previous target before after changed=false tmp
+  [[ -O "$environment" && ! -L "$environment" && $(stat -c %a:%h "$environment") == 600:1 &&
+     ! -L "$record" && $(grep -c '^NODE_MANAGER_BIND_HOST=' "$environment") -le 1 ]] || die 'Unsafe listener settings'
+  exec 9<"$root"; flock -n 9 || die 'Another agent change is in progress'
+  previous=$(get "$environment" NODE_MANAGER_BIND_HOST)
+  before=${previous:-0.0.0.0}
+  [[ "$before" == 127.0.0.1 || "$before" == 0.0.0.0 ]] && [[ $(relay_listener) == "$before:4100" ]] ||
+    die 'The running listener must match the reviewed native address'
+  if [[ "$mode" == cutover-relay ]]; then
+    jq -e --argjson node "$identity" --arg origin "$relay_origin" '
+      .callback | .verified==true and .nodeId==$node.nodeId and .keyId==$node.keyId and
+      .origin==$origin and .from==4100 and .rollback==false and (.mode=="applied" or .mode=="verified")' <<< "$request" >/dev/null ||
+      die 'A matching verified Magnus callback change is required'
+    [[ "$before" == 0.0.0.0 ]] || die 'The prior callback listener has changed'
+    target=127.0.0.1
+  else
+    [[ "$before" == 127.0.0.1 && -f "$record" && -O "$record" && $(stat -c %a "$record") == 600 ]] &&
+      jq -e --arg id "$installation" --arg origin "$relay_origin" --argjson node "$identity" '
+        .schema==1 and .installation==$id and .origin==$origin and .node==$node and .prior=="0.0.0.0"' "$record" >/dev/null ||
+      die 'No matching previously public listener to restore'
+    target=$(jq -er .prior "$record")
+  fi
+  tmp=$(mktemp -d "$root/.agent-bind.XXXXXXXX")
+  finish_bind() {
+    if [[ "$changed" == true ]]; then
+      mv -T -- "$tmp/before" "$environment" || die "Restore the retained agent settings from $tmp/before"
+      systemctl restart magnus-agent || die 'Restore the native agent service before continuing'
+    fi
+    rm -f -- "$tmp/before" "$tmp/after" "$tmp/record"; rmdir "$tmp"
+  }
+  trap finish_bind EXIT
+  trap 'exit 1' INT TERM HUP
+  cp -p -- "$environment" "$tmp/before"
+  sed '/^NODE_MANAGER_BIND_HOST=/d' "$environment" > "$tmp/after"
+  printf '\nNODE_MANAGER_BIND_HOST=%s\n' "$target" >> "$tmp/after"
+  as_service node "$(entry)" check --env-file "$tmp/after" >/dev/null || die 'Invalid native listener configuration'
+  if [[ "$mode" == cutover-relay ]]; then
+    jq -nc --arg installation "$installation" --arg origin "$relay_origin" --argjson node "$identity" --arg prior "$before" \
+      '{schema:1,$installation,$origin,$node,$prior}' > "$tmp/record"
+    mv -T -- "$tmp/record" "$record"
+  fi
+  sync -f "$tmp/after"
+  cmp -s "$environment" "$tmp/before" || die 'Concurrent listener change'
+  changed=true
+  mv -T -- "$tmp/after" "$environment"
+  relay_restart "$target" "${probe:-socket}" || die 'Signed relay acceptance failed. Restoring previous listener settings'
+  after=$(relay_identity)
+  [[ "$identity" == "$after" ]] || die 'Node identity changed while switching the listener'
+  changed=false
+)
+
+relay_identity() {
+  as_service node "$(entry)" identity show --json | jq -ce '
+    select(.state=="bound" and (.nodeId|test("^[A-Za-z0-9_-]{1,128}$")) and (.keyId|test("^[a-f0-9]{64}$"))) |
+    {nodeId,keyId}'
+}
+
+relay_action() {
+  need_root
+  local mode node binding relay_origin probe=socket record=$root/callback-bind.json
+  mode=$(jq -er .mode <<< "$request")
+  relay_origin=$(jq -er .nodeRelayOrigin <<< "$request")
+  valid_control_origin "$relay_origin" &&
+    [[ "$(jq -er 'if .kind=="ops" then .console.managementOrigin // .origin elif .kind=="agents" then .origin else empty end' <<< "$input")" == "$relay_origin" &&
+       "$(installed_version)" == "$(jq -er .package.version <<< "$request")" &&
+       "$(get "$root/.env" NODE_MANAGER_PORT)" == 4100 && $(service_state) == active &&
+       $(systemctl show magnus-agent.service --property=WorkingDirectory --value) == "$root" ]] ||
+    die 'The signed agent, its active service and callback origin must match this installation'
+  relay_owner
+  [[ -z "$(get "$root/.env" MAGNUS_AGENT_SELF_URL)" ]] ||
+    die 'Review the explicit native self-probe URL before switching to a private listener'
+  node=$(relay_identity) || die 'An active, bound agent is required'
+  case "$mode" in
+    prepare-relay) relay_manage prepare;;
+    inspect|cutover-relay) relay_manage check;;
+    reopen-relay|inspect-rollback) probe=loopback;;
+    *) die 'Unknown relay operation';;
+  esac
+  relay_health "$probe" >/dev/null || die 'Signed native health could not be verified'
+  case "$mode" in cutover-relay|reopen-relay) relay_bind "$mode" "$node";; esac
+  case "$(relay_listener)" in
+    127.0.0.1:4100) binding=private;;
+    0.0.0.0:4100)
+      binding=public
+      if [[ -f "$record" && -O "$record" && ! -L "$record" ]] &&
+        jq -e --arg id "$installation" --arg origin "$relay_origin" --argjson node "$node" \
+          '.installation==$id and .origin==$origin and .node==$node and .prior=="0.0.0.0"' "$record" >/dev/null; then binding=reopened; fi;;
+    *) die 'Unexpected native listener address';;
+  esac
+  jq -nc --argjson node "$node" --arg binding "$binding" --arg origin "$relay_origin" '$node+{$binding,$origin,verified:true}'
+}
+
+callback_action() {
+  local directory image container node key server origin from to apply rollback reply
+  directory=$(jq -er .directory <<< "$input")
+  image=$(jq -er '.image | select(test("^[a-zA-Z0-9./:_-]+@sha256:[a-f0-9]{64}$"))' <<< "$request")
+  [[ "$directory" == "$(realpath -e "$directory")" && -f "$directory/compose.json" && ! -L "$directory/compose.json" ]] &&
+    jq -e --slurpfile owner "$directory/installation.json" --slurpfile installed "$directory/receipt.json" '
+      .kind=="ops" and .placements.magnus!=null and .console!=null and .installation==$owner[0].installation and
+      .host==$owner[0].host and .version==$installed[0].version and .digest==$installed[0].digest' <<< "$input" >/dev/null ||
+    die 'The active Ops release or ownership differs from its signed configuration'
+  container=$(docker --host unix:///var/run/docker.sock compose -f "$directory/compose.json" ps -q magnus)
+  [[ "$container" =~ ^[a-f0-9]{12,64}$ && "$(docker --host unix:///var/run/docker.sock inspect -f '{{.Config.Image}}' "$container")" == "$image" ]] ||
+    die 'The running Magnus container must match the signed Ops release'
+  node=$(jq -er .nodeId <<< "$request"); key=$(jq -er .keyId <<< "$request")
+  origin=$(jq -er .origin <<< "$request"); server=$(jq -r .server <<< "$request")
+  from=$(jq -er .from <<< "$request"); to=$(jq -er .to <<< "$request")
+  apply=$(jq -r .apply <<< "$request"); rollback=$(jq -r .rollback <<< "$request")
+  valid_control_origin "$origin" && [[ "$node" =~ ^[A-Za-z0-9_-]{1,128}$ && "$key" =~ ^[a-f0-9]{64}$ &&
+    ( -z "$apply" || "$apply" =~ ^[a-f0-9]{64}$ ) ]] || die 'Invalid callback binding'
+  local -a args=(node-auth callback --node "$node" --key-id "$key" --origin "$origin" --from "$from" --to "$to")
+  if [[ -n "$server" ]]; then args+=(--agent-server "$server"); else args+=(--control-host); fi
+  [[ "$rollback" != true ]] || args+=(--rollback)
+  [[ -z "$apply" ]] || args+=(--apply "$apply")
+  if ! reply=$(docker --host unix:///var/run/docker.sock exec "$container" \
+    /opt/magnus-server/node_modules/.bin/magnus-server "${args[@]}" 2>/dev/null); then
+    jq -r 'select(.error|type=="string" and test("^[A-Z0-9_]{1,80}$")) | .error' <<< "$reply" >&2 2>/dev/null || :
+    die 'Magnus did not confirm a signed callback to this exact node'
+  fi
+  jq -ce --argjson req "$request" '
+    select(.ok==true and .verified==true and .nodeId==$req.nodeId and .keyId==$req.keyId and
+      .origin==$req.origin and .from==$req.from and .to==$req.to and .rollback==$req.rollback and
+      (.plan|test("^[a-f0-9]{64}$")) and
+      (if $req.from==$req.to then .mode=="verified" elif $req.apply=="" then .mode=="preview"
+       else (.mode=="applied" or .mode=="verified") and .plan==$req.apply end)) |
+    {ok,mode,nodeId,keyId,origin,from,to,rollback,plan,verified}' <<< "$reply" || die 'Mismatched callback result'
+}
+
+# A routing change is not a package update or new enrollment. Match the server's
+# public signing keys against the node's existing binding before sending a heartbeat.
+verify_control_binding() {
+  local target=$1 before=$2 key_id binding
+  key_id=$(jq -er '.keyId|select(test("^[a-f0-9]{64}$"))' <<< "$before") || return 1
+  binding="$root/identity/binding-${key_id:0:16}.json"
+  [[ -f "$binding" && ! -L "$binding" ]] || return 1
+  curl -q --silent --fail --noproxy '*' --proto '=https' --max-time 15 --max-filesize 65536 \
+    --write-out '\n%{http_code}' --cacert "$linked_control_ca" "$target/api/v1/node-enrollment/server-key" |
+    jq -se --argjson before "$before" --slurpfile pinned "$binding" '
+      def keysOf: map({keyId,publicKey}) | sort_by(.keyId);
+      length==2 and .[1]==200 and .[0].success==true and ($pinned|length)==1 and
+      $pinned[0].keyId==$before.keyId and $pinned[0].nodeId==$before.nodeId and
+      ($pinned[0].serverKeys|length)>0 and
+      ($pinned[0].serverKeys|keysOf)==(.[0].data.keys|keysOf)' >/dev/null
+}
+
+# Replacing only this assignment keeps the node identity, TLS, recovery settings
+# and operator options intact. Retain non-secret provenance for explicit reversal.
+control_acceptance() {
+  if [[ -n "$relay_origin" ]]; then
+    relay_health loopback
+  else
+    as_service env MAGNUS_AGENT_SELF_URL="https://$self_host:$self_port" \
+      timeout 80 node "$(entry)" acceptance --env-file "$environment" --wait-seconds 60 --json
+  fi
+}
+change_control_origin() (
+  local mode=$1 target=$2 old=$3 standard=$4 source existing before after receipt proof pending
+  local environment="$root/.env" marker="$root.native-owner.json" self_port self_host heartbeat started switched=false
+  receipt="$root/control-origin.json"
+  [[ "$mode" == migrate || "$mode" == rollback ]] || die 'Invalid endpoint transition'
+  [[ -f "$unit" && ! -L "$unit" && -f "$environment" && -O "$environment" && ! -L "$receipt" &&
+     $(stat -c %a "$environment") == 600 && $(stat -c %h "$environment") == 1 &&
+     $(installed_version) == "$(jq -er .package.version <<< "$request")" && $(service_state) == active ]] ||
+    die 'Changing endpoints needs the active signed agent, its protected environment and its service'
+  exec 9<"$root"
+  flock -n 9 || die 'Another agent endpoint change is in progress'
+  jq -e '.phase=="complete" and .schema==1' "$marker" >/dev/null || die 'Complete native owner evidence is required'
+  [[ $(get "$environment" MAGNUS_AGENT_INSTALLATION_KIND) == agents &&
+     $(get "$environment" CONTROL_API_CA_PATH) == "$linked_control_ca" &&
+     $(get "$environment" NODE_EXTRA_CA_CERTS) == "$linked_control_ca" &&
+     -f "$linked_control_ca" && ! -L "$linked_control_ca" ]] &&
+    cmp -s "$linked_control_ca" <(printf '%s\n' "$approved_ca") ||
+    die 'Changing the Ops trust anchor requires a separate review'
+  self_host=$(get "$environment" HOST_FQDN)
+  self_port=$(get "$environment" NODE_MANAGER_PORT)
+  [[ "$self_host" == "$(jq -er .hostFqdn <<< "$request")" && "$self_host" =~ ^[A-Za-z0-9.-]+$ &&
+     "$self_port" =~ ^[1-9][0-9]{0,4}$ && "$self_port" -le 65535 &&
+     $(grep -c '^CONTROL_API_URL=' "$environment") == 1 ]] || die 'The existing node host or endpoint is ambiguous'
+  before=$(as_service node "$(entry)" identity show --json | jq -ce '
+    select(.state=="bound" and (.nodeId|length)>0 and (.keyFingerprint|length)>0) |
+    {state,nodeId,keyFingerprint,keyId}') || die 'A verified bound node is required'
+  proof=$(jq -nc --argjson node "$before" --arg installation "$installation" --arg host "$self_host" \
+    --arg ca "$ca_sha" --arg previous "$old" --arg origin "$standard" \
+    '{schema:1,$installation,$host,$ca,$previous,$origin,$node}')
+  source=$old
+  [[ "$mode" != rollback ]] || source=$standard
+  existing=$(get "$environment" CONTROL_API_URL)
+  [[ "$existing" == "$source" || "$existing" == "$target" ]] || die 'The declared previous port does not match the installed endpoint'
+  if [[ "$mode" == rollback || "$existing" == "$target" ]]; then
+    [[ -f "$receipt" && -O "$receipt" && $(stat -c %a "$receipt") == 600 ]] &&
+      jq -e --argjson proof "$proof" '.==$proof' "$receipt" >/dev/null ||
+      die 'No matching endpoint migration record for this node, host, port and Ops trust anchor'
+  fi
+  verify_control_binding "$target" "$before" || die 'The target does not serve this node’s pinned Magnus signing keys'
+  pending=$(mktemp -d "$root/.control-origin.XXXXXXXX")
+  finish_transition() {
+    if [[ "$switched" == true ]]; then
+      mv -T -- "$pending/before" "$environment" ||
+        die "Emergency recovery required. Previous environment retained at $pending/before"
+      systemctl restart magnus-agent && [[ $(service_state) == active ]] ||
+        die 'Previous settings restored but the agent did not restart. Inspect the service'
+      printf 'Restored and restarted the previous agent configuration. Verify its heartbeat before proceeding.\n' >&2
+    fi
+    rm -f -- "$pending/new" "$pending/before" "$pending/proof"
+    rmdir -- "$pending"
+  }
+  trap finish_transition EXIT
+  trap 'exit 1' INT TERM HUP
+  sed "s|^CONTROL_API_URL=.*|CONTROL_API_URL=$target|" "$environment" > "$pending/new"
+  as_service node "$(entry)" check --env-file "$pending/new" >/dev/null ||
+    die 'The existing agent refused the new configuration'
+  if [[ "$existing" == "$source" ]]; then
+    cp -p -- "$environment" "$pending/before"
+    if [[ "$mode" == migrate ]]; then
+      printf '%s\n' "$proof" > "$pending/proof"
+      mv -T -- "$pending/proof" "$receipt"
+    fi
+    sync -f "$pending/new"
+    cmp -s "$pending/before" "$environment" || die 'The installed agent settings changed during review'
+    switched=true
+    mv -T -- "$pending/new" "$environment"
+  fi
+  # A retry after interruption restarts from the recorded target and demands
+  # fresh evidence. A service that merely stayed active cannot satisfy this.
+  started=$(date -u +%Y-%m-%dT%H:%M:%S.%3NZ)
+  if systemctl restart magnus-agent && heartbeat=$(control_acceptance |
+      jq -er --arg started "$started" --arg version "$(installed_version)" '
+        select(.ok==true and .version==$version) | .heartbeatAcceptedAt |
+        select(type=="string" and test("^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:]{8}[.][0-9]{3}Z$") and .>=$started)') &&
+      after=$(identity_state) && jq -e --argjson before "$before" '.==($before|del(.keyId))' <<< "$after" >/dev/null &&
+      [[ $(service_state) == active ]]; then
+    switched=false
+    jq -nc --arg controlApiUrl "$target" --arg heartbeatAcceptedAt "$heartbeat" --arg version "$(installed_version)" \
+      --argjson nodeCredential "$after" '{service:"active",$version,$nodeCredential,$controlApiUrl,$heartbeatAcceptedAt}'
+    return
+  fi
+  [[ "$switched" == false ]] || die 'Fresh heartbeat or identity verification failed'
+  die 'The endpoint was already set but fresh acceptance failed. Inspect the service and the migration record'
+)
+
 install_agent() {
   need_root
   node_ok || die "Node.js $(node --version 2>/dev/null || echo 'is missing and') does not satisfy ^24.24.0 || ^26.15.1"
-  local wanted current work tarball changed=false fresh=false enroll=false approved_ca ca_sha control authority control_host existing_control existing_ca unit_root marker
+  local transition standard legacy relay_origin
+  relay_origin=$(jq -r '.nodeRelayOrigin // empty' <<< "$request")
+  if [[ -n "$relay_origin" ]]; then
+    valid_control_origin "$relay_origin" && [[ "$port" == 4100 && "$relay_origin" != *:4100 &&
+      "$relay_origin" == "$(jq -er 'if .kind=="agents" then .origin elif .kind=="ops" then .console.managementOrigin // .origin else empty end' <<< "$input")" ]] ||
+      die 'Use this installation’s HTTPS callback origin'
+    # Existing public nodes stay reachable while Magnus reviews the new route.
+    if [[ ! -f "$root/.env" || "$(get "$root/.env" NODE_MANAGER_BIND_HOST)" == 127.0.0.1 ]]; then relay_private=true; fi
+  fi
+  local wanted current work tarball changed=false fresh=false enroll=false approved_ca ca_sha control authority control_host existing_control='' existing_ca unit_root marker
   wanted=$(jq -er .package.version <<< "$request")
   if jq -e '.nodeCredentials=="token"' <<< "$request" >/dev/null; then
     jq -e '.secret.enrollmentToken|type=="string" and test("^mne_[A-Za-z0-9_-]{43}$")' <<< "$input" >/dev/null || die 'The one-time enrollment token is missing or malformed; nothing was changed'
@@ -441,11 +885,31 @@ install_agent() {
   [[ ! -L "$root" ]] || die 'The agent directory cannot be a symlink'
   [[ ! -L "$creation_note" ]] || die 'The agent creation note cannot be a symlink'
   approved_ca=$(jq -r '.linkedControlCa // empty' <<< "$request")
+  transition=$(jq -r '.endpointTransition // empty' <<< "$request")
+  legacy=$(jq -r '.legacyControlApiUrl // empty' <<< "$request")
+  [[ -z "$transition$legacy" || ( -n "$approved_ca" && "$enroll" == false ) ]] || die 'A linked endpoint change cannot enroll or replace a node'
   if [[ -n "$approved_ca" ]]; then
     [[ "$keys_only" == true && $(grep -c -- '-----BEGIN CERTIFICATE-----' <<< "$approved_ca") == 1 ]] ||
       die 'Linked node enrollment needs one approved Ops certificate and node-only credentials'
-    control=$(jq -er '.controlApiUrl|select(test("^https://[A-Za-z0-9.-]+:[0-9]+$"))' <<< "$request")
+    control=$(jq -er .controlApiUrl <<< "$request")
+    standard=$(jq -er .opsOrigin <<< "$request")
+    local approved_origin
+    approved_origin=$(jq -er .opsOrigin <<< "$input")
+    valid_control_origin "$control" && valid_control_origin "$standard" &&
+      [[ "${standard%:443}" == "${approved_origin%:443}" ]] ||
+      die 'Linked control URL must use the approved Ops HTTPS origin'
     authority=${control#https://}; control_host=${authority%:*}
+    if [[ -n "$legacy" ]]; then
+      local ops_name=${standard#https://}
+      valid_control_origin "$legacy" && [[ "$legacy" == "https://${ops_name%%:*}:"* && "$legacy" != "$standard" ]] ||
+        die 'A previous port may not change the Ops hostname'
+    fi
+    if [[ "$transition" == migrate || -z "$legacy" ]]; then
+      [[ "$control" == "$standard" ]] || die 'The approved Ops origin must be used'
+    else
+      [[ "$control" == "$legacy" ]] || die 'Legacy endpoint assertion does not match'
+    fi
+    [[ "$authority" == *:* ]] || authority+=:443
     ca_sha=$(openssl x509 -in <(printf '%s\n' "$approved_ca") -outform DER | sha256sum | cut -d ' ' -f1) ||
       die 'Invalid Ops trust anchor'
     linked_control_ca="$root/ops-ca-$ca_sha.pem"
@@ -463,15 +927,35 @@ install_agent() {
     fi
     if [[ -f "$root/.env" ]]; then
       existing_control=$(get "$root/.env" CONTROL_API_URL)
-      [[ "$existing_control" == "$control" ]] || die 'The existing node belongs to a different control endpoint'
+      [[ $(get "$root/.env" HOST_FQDN) == "$(jq -er .hostFqdn <<< "$request")" ]] ||
+        die 'A different linked node host requires a separate review'
+      [[ -n "$transition" || "${existing_control%:443}" == "${control%:443}" ]] || die 'The existing node belongs to a different control endpoint. Verify the old port and use --migrate-magnus-port explicitly'
       existing_ca=$(get "$root/.env" NODE_EXTRA_CA_CERTS)
-      [[ -z "$existing_ca" || "$existing_ca" == "$root"/ops-ca-*.pem ]] || die 'The existing node uses an operator-owned CA bundle'
+      [[ -z "$existing_ca" || "$existing_ca" == "$linked_control_ca" ]] || die 'The existing node uses a different CA bundle'
       existing_ca=$(get "$root/.env" CONTROL_API_CA_PATH)
-      [[ -z "$existing_ca" || "$existing_ca" == "$root"/ops-ca-*.pem ]] || die 'The existing node uses an operator-owned Control API CA bundle'
+      [[ -z "$existing_ca" || "$existing_ca" == "$linked_control_ca" ]] || die 'The existing node uses a different Control API CA bundle'
+    fi
+    [[ -z "$legacy" || ( -n "$existing_control" && -f "$unit" ) ]] || die 'A legacy port requires an installed Agent binding'
+    if [[ -n "$legacy" && -z "$transition" ]]; then
+      jq -e '.state=="bound"' <<< "$(identity_state)" >/dev/null ||
+        die 'The previous port can be retained only by an existing bound node'
     fi
     timeout 15 openssl s_client -connect "$authority" -servername "$control_host" -verify_hostname "$control_host" \
       -verify_return_error -partial_chain -CAfile <(printf '%s\n' "$approved_ca") </dev/null >/dev/null 2>&1 ||
-      die 'The Ops Magnus listener did not verify against the approved CA'
+      die 'The Ops HTTPS endpoint did not verify against the approved CA'
+    if [[ -n "$transition" ]]; then
+      [[ -n "$legacy" ]] || die 'Missing prior endpoint'
+      change_control_origin "$transition" "$control" "$legacy" "$standard"
+      return
+    fi
+  fi
+  if jq -e '.kind=="ops"' <<< "$input" >/dev/null; then
+    control=$(jq -er .controlApiUrl <<< "$request")
+    [[ "$control" == "$(jq -er .origin <<< "$input")" ]] || die 'Use the configured Ops HTTPS origin'
+    if [[ -f "$root/.env" ]]; then existing_control=$(get "$root/.env" CONTROL_API_URL); fi
+    if [[ -f "$root/.env" && "${existing_control%:443}" != "${control%:443}" ]]; then
+      die 'Existing native agent uses a different endpoint. Review the original control binding before changing the installation'
+    fi
   fi
   local created=false
   if agent_root_is_ours_to_create; then
@@ -491,6 +975,7 @@ install_agent() {
   prepare_native_owner
   # Recorded before anything is installed in it, so even an interrupted install can be removed.
   if [[ "$created" == true ]]; then claim_agent_root; rm -f -- "$creation_note"; fi
+  if [[ "$relay_private" == true ]]; then relay_manage prepare; fi
   if write_environment; then changed=true; fi
   current=$(installed_version)
   if [[ "$current" != "$wanted" ]]; then
@@ -524,6 +1009,12 @@ install_agent() {
   systemctl daemon-reload
   systemctl enable magnus-agent >/dev/null 2>&1
   if [[ "$changed" == true || $(service_state) != active ]]; then systemctl restart magnus-agent; fi
+  if [[ "$relay_private" == true ]]; then
+    if ! relay_health >/dev/null || [[ $(relay_listener) != 127.0.0.1:4100 ]]; then
+      systemctl stop magnus-agent || die 'The agent failed private acceptance and could not be stopped'
+      die 'Stopped the native agent after private relay acceptance failed'
+    fi
+  fi
   jq -nc --arg version "$(installed_version)" --arg state "$(service_state)" --argjson changed "$changed" --argjson credential "$(identity_state)" --argjson reviewed "$reviewed_extensions_result" \
     '{version:$version,service:$state,changed:$changed,nodeCredential:$credential}+(if $reviewed!=null then {reviewedExtensions:$reviewed} else {} end)'
 }
@@ -595,12 +1086,17 @@ enroll_node() {
 
 identity() {
   need_root
-  local unit_present=false
+  local unit_present=false current=''
   [[ ! -f "$unit" ]] || unit_present=true
+  if [[ -f "$root/.env" && ! -L "$root/.env" ]] && jq -e '.kind=="agents"' <<< "$input" >/dev/null; then
+    current=$(get "$root/.env" CONTROL_API_URL)
+    valid_control_origin "$current" || current=''
+  fi
   local state='{"state":"none","nodeId":null,"keyFingerprint":null}'
   if agent_has_node_credentials; then state=$(identity_state)
   elif [[ -e "$root/identity/node.key" ]]; then state='{"state":"unknown","nodeId":null,"keyFingerprint":null}'; fi
-  jq -nc --arg version "$(installed_version)" --argjson unit "$unit_present" --argjson identity "$state" '{installedVersion:$version,unit:$unit,identity:$identity}'
+  jq -nc --arg version "$(installed_version)" --argjson unit "$unit_present" --argjson identity "$state" --arg current "$current" \
+    '{installedVersion:$version,unit:$unit,identity:$identity} + (if $current!="" then {controlApiUrl:$current} else {} end)'
 }
 
 host_key() {
@@ -757,6 +1253,10 @@ remove_agent() {
   if [[ "$present" == true && "$agent" == true ]]; then
     systemctl disable --now magnus-agent >/dev/null 2>&1 || true
     stop_command_units
+    if [[ -e "$root/ingress-relay.json" || -L "$root/ingress-relay.json" ]]; then
+      relay_manage remove
+      removed_item "the private agent socket for $installation"
+    fi
     rm -f -- "$unit"
     systemctl daemon-reload
     rm -rf --one-file-system -- "$root"
@@ -895,7 +1395,7 @@ if (mode === "inspect") {
 }
 let nodeId = node?.id;
 if (!nodeId) {
-  const registered = await call("/nodes/register", { name: fqdn, hostname: fqdn, ipAddress: "0.0.0.0", port: Number(process.env.HIVE_AGENT_PORT || "4100"),
+  const registered = await call("/nodes/register", { name: fqdn, hostname: fqdn, ipAddress: process.env.HIVE_CONSOLE_CALLBACK === "true" ? fqdn : "0.0.0.0", port: Number(process.env.HIVE_AGENT_PORT || "4100"),
     ...(process.env.HIVE_AGENT_VERSION ? { agentVersion: process.env.HIVE_AGENT_VERSION } : {}) });
   if (registered.status !== 201 || typeof registered.reply?.data?.nodeId !== "string") refused("the node registration", registered);
   nodeId = registered.reply.data.nodeId;
@@ -911,7 +1411,7 @@ node_credential() {
   [[ "$fqdn" =~ ^[A-Za-z0-9.-]+$ ]] || die 'Invalid host name'
   [[ "$mode" == inspect || "$mode" == issue ]] || die 'Unknown node credential mode'
   [[ -z "$version" || "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || die 'Invalid agent version'
-  docker compose -f "$compose" exec -T -e "HIVE_NODE_FQDN=$fqdn" -e "HIVE_NODE_CREDENTIAL_MODE=$mode" -e "HIVE_AGENT_PORT=$port" -e "HIVE_AGENT_VERSION=$version" \
+  docker compose -f "$compose" exec -T -e "HIVE_NODE_FQDN=$fqdn" -e "HIVE_NODE_CREDENTIAL_MODE=$mode" -e "HIVE_CONSOLE_CALLBACK=$(jq -r '.consoleCallback==true' <<< "$request")" -e "HIVE_AGENT_PORT=$port" -e "HIVE_AGENT_VERSION=$version" \
     magnus node --input-type=module -e "$NODE_CREDENTIAL_SCRIPT"
 }
 
@@ -1349,9 +1849,18 @@ case "$action" in
   magnus-agent-preflight) preflight;;
   magnus-agent-node) install_node;;
   magnus-agent-install) install_agent;;
+  magnus-agent-relay) relay_action;;
+  magnus-agent-callback) callback_action;;
   magnus-agent-host-key) host_key;;
   magnus-agent-reviewed-extensions) need_root; install_reviewed_extensions; jq -nc --argjson reviewed "$reviewed_extensions_result" '{reviewedExtensions:$reviewed}';;
   magnus-agent-local) jq -nc --arg version "$(installed_version)" --arg state "$(service_state)" '{version:$version,service:$state}';;
+  magnus-agent-owned)
+    need_root
+    marker="$root.native-owner.json"
+    if [[ -e "$marker" || -L "$marker" ]]; then
+      [[ -f "$marker" && ! -L "$marker" && -O "$marker" ]] || die 'Unsafe native owner record'
+      jq -ce --arg id "$installation" 'select(.schema==1) | {owned:(.installation==$id)}' "$marker"
+    else printf '{"owned":false}\n'; fi;;
   magnus-agent-remove) remove_agent;;
   magnus-agent-secrets) magnus_secrets;;
   magnus-agent-bound-nodes) bound_nodes;;

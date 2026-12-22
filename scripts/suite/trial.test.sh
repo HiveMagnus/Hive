@@ -35,7 +35,7 @@ case "$1 ${2:-}" in
     request=$(cat); echo "magnus $(jq -r '.method+" "+.path' <<< "$request")" >> "$state/calls"
     case "$(jq -r '.method+" "+.path' <<< "$request")" in
       'GET /nodes?pageSize=100') if [[ -e "$state/registered" ]]; then echo '[{"id":"node-1","hostname":"lab.tailnet.example","agentServerId":"trial-agents","status":"ONLINE"}]'; else echo '[]'; fi;;
-      'POST /nodes/register') touch "$state/registered"; echo '{"nodeId":"node-1"}';;
+      'POST /nodes/register') jq -e '.body.port==8443' <<< "$request" >/dev/null || exit 1; touch "$state/registered"; echo '{"nodeId":"node-1"}';;
       'GET /ardent/installations/node-1') if [[ -e "$state/ardent" ]]; then echo '{"reachable":true,"stagedPackage":{},"installed":{}}'; else echo '{"reachable":true,"stagedPackage":{},"installed":null}'; fi;;
       'POST /ardent/installations/'*) touch "$state/ardent"; echo '{}';;
       'POST /ardent/agents') jq -c .body <<< "$request" > "$state/agent.json"; echo '{"operationId":"op-1"}';;
@@ -75,6 +75,7 @@ case "$id $1 ${2:-}" in
   'trial-agents join '*) echo pending > "$state/link";;
   'trial-agents link status') [[ -e "$state/link" ]] && jq -n --arg status "$(cat "$state/link")" '{$status,keyFingerprint:"0000:1111:2222:3333"}';;
   'trial-agents magnus-agent status') exit 1;;
+  'trial-agents magnus-agent install') [[ " $* " != *' --magnus-port '* ]] || exit 1;;
   'trial-ops magnus-agent issue-node-token')
     # The first answer comes before Magnus has read the new Agent server from Oathweave.
     if [[ ! -e "$state/link-seen" ]]; then touch "$state/link-seen"; echo 'Magnus has no current active Agent link. Verify approval' >&2; exit 1; fi;;
@@ -129,6 +130,7 @@ release 0.28.0; refused 'cannot mark a trial' up --yes --directory "$directory";
 echo 'LISTEN 0 1 100.64.0.10%tailscale0:443 0.0.0.0:*' > "$TRIAL_FIXTURE/listeners"
 refused 'Port 443 is in use' up --yes --directory "$directory"
 echo 'LISTEN 0 1 192.0.2.1:443 0.0.0.0:*' > "$TRIAL_FIXTURE/listeners" # another address does not collide
+echo 'LISTEN 0 1 0.0.0.0:4000 0.0.0.0:*' >> "$TRIAL_FIXTURE/listeners" # internal Magnus port is never published
 mkdir -p "$XDG_CONFIG_HOME/hive/real"; echo '{}' > "$XDG_CONFIG_HOME/hive/real/installation.json"
 refused 'already has a Hive installation' up --yes --directory "$directory"
 rm -r "$XDG_CONFIG_HOME/hive/real"
@@ -160,9 +162,9 @@ grep -Eq '"(iam|magnus):' "$TRIAL_FIXTURE/role" && fail 'the trial role is wider
 for kind in ops agents; do
   config="$XDG_CONFIG_HOME/hive/trial-$kind/installation.json"
   jq -e --arg kind "$kind" '.trial==true and .kind==$kind and .console.bindAddress=="100.64.0.10" and
-    (if $kind=="ops" then .origin=="https://lab.tailnet.example" and .console.httpsPort==443
-     else .origin=="https://lab.tailnet.example:8443" and .console.httpsPort==8443 and .ops.url=="https://lab.tailnet.example" end) and
-    ([.firewall[][]]-["100.64.0.0/10","172.16.0.0/12"]|length==0)' "$config" >/dev/null || fail "unexpected $kind configuration"
+    (if $kind=="ops" then .origin=="https://lab.tailnet.example" and .console.httpsPort==443 and (.console|has("nativeListeners")|not)
+     else .origin=="https://lab.tailnet.example:8443" and .console.httpsPort==8443 and .firewall.ops==["100.64.0.10/32","172.16.0.0/12"] and .ops.url=="https://lab.tailnet.example" end) and
+    ([.firewall[][]]-["100.64.0.0/10","100.64.0.10/32","172.16.0.0/12"]|length==0)' "$config" >/dev/null || fail "unexpected $kind configuration"
   node --input-type=module -e '
     import { readFileSync } from "node:fs";
     const { validateInstallation } = await import(process.argv[1]);

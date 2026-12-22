@@ -138,9 +138,21 @@ printf '%s\n' 'Passed: the linked Ops receiver requires the verified installed r
   HIVE_TRUST_KEY="$HIVE_ROOT/trust/publisher.pub"
   peer="$temporary/signed-ops.json"
   jq --arg version "$HIVE_VERSION" '.release=$version | .console.nativeListeners=[{component:"magnus", port:4000}]' "$HIVE_ROOT/examples/ops.json" > "$peer"
-  for HIVE_OPERATION in backup restore rehearse upgrade; do
+  for HIVE_OPERATION in backup restore rehearse upgrade magnus-agent; do
     hive_linked_native_ops_plan "$peer" | jq -e '.installation=="ops-example" and .version=="4.0.13" and .agentServerId=="agents-example"' >/dev/null
   done
+  HIVE_OPERATION=upgrade hive_linked_native_ops_plan "$peer" |
+    jq -e '.controlURL=="https://ops.example.com" and .legacyControlURL=="https://ops.example.com:4000"' >/dev/null
+  jq 'del(.console.nativeListeners)' "$peer" > "$temporary/standard.json"
+  HIVE_OPERATION=upgrade hive_linked_native_ops_plan "$temporary/standard.json" |
+    jq -e '.controlURL=="https://ops.example.com" and .legacyControlURL==null' >/dev/null
+  jq '.origin+=":8443" | .console.httpsPort=8443' "$temporary/standard.json" > "$temporary/custom.json"
+  jq '.ops.url+=":8443"' "$HIVE_CONFIG" > "$temporary/agent-custom.json"
+  HIVE_CONFIG="$temporary/agent-custom.json" HIVE_OPERATION=upgrade hive_linked_native_ops_plan "$temporary/custom.json" |
+    jq -e '.controlURL=="https://ops.example.com:8443" and .legacyControlURL==null' >/dev/null
+  if HIVE_OPERATION=upgrade hive_linked_native_ops_plan "$temporary/custom.json" >/dev/null 2>&1; then
+    echo 'Different Ops HTTPS port accepted' >&2; exit 1
+  fi
   if HIVE_OPERATION=install hive_linked_native_ops_plan "$peer" >/dev/null 2>&1; then
     echo 'Unexpected Ops peer accepted for install' >&2; exit 1
   fi

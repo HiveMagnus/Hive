@@ -88,11 +88,21 @@ native_backup_refusal_clause() {
   printf ' (the Magnus agent refused: %s)' "$reason"
 }
 native_backup_binding() {
-  local root=$1 console_name fqdn port url identity expected linked=''
+  local root=$1 console_name fqdn port url identity expected linked='' legacy=''
   fqdn=$(native_backup_env "$root/.env" HOST_FQDN)
   [[ "$fqdn" =~ ^[A-Za-z0-9][A-Za-z0-9.-]{0,252}$ ]] || return 1
   if jq -e '.kind=="agents" and .linkedNative!=null' <<< "$input" >/dev/null; then
-    expected=$(jq -er .linkedNative.controlURL <<< "$input") || return 1
+    # Only a verified Ops peer can identify a former listener during transition.
+    expected=$(jq -er '.opsOrigin | select(.!=null)' <<< "$input") || return 1
+    jq -e '(.opsOrigin|sub(":443$";""))==(.linkedNative.controlURL|sub(":443$";"")) and .agentServerId==.linkedNative.agentServerId' <<< "$input" >/dev/null ||
+      native_backup_error 'Backup coordinator does not match the approved Ops link' || return 1
+    legacy=$(jq -r '.linkedNative.legacyControlURL // ""' <<< "$input")
+    if [[ -n "$legacy" ]]; then
+      console_name=${expected#https://}; console_name=${console_name%%:*}
+      port=${legacy##*:}
+      [[ "$port" =~ ^[1-9][0-9]{0,4}$ && "$port" -le 65535 && "$legacy" == "https://$console_name:$port" ]] ||
+        native_backup_error 'Legacy control endpoint differs from the approved Ops host' || return 1
+    fi
     linked=$(jq -er .linkedNative.agentServerId <<< "$input") || return 1
     [[ "${fqdn,,}" == "$(jq -er .linkedNative.nodeFqdn <<< "$input")" ]] ||
       native_backup_error 'Native node does not match the linked Agent console' || return 1
@@ -100,18 +110,25 @@ native_backup_binding() {
   else
     jq -e '.placements.magnus!=null and .console!=null' <<< "$input" >/dev/null || native_backup_error 'Owned profiles need their local suite Magnus coordinator' || return 1
     console_name=$(jq -er '.origin|capture("^https://(?<host>[A-Za-z0-9.-]+)(:[0-9]+)?$").host' <<< "$input") || return 1
-    port=$(jq -er '[.console.nativeListeners[]?|select(.component=="magnus")|.port]|select(length==1)|.[0]' <<< "$input") || return 1
-    expected="https://$console_name:$port"
+    port=$(jq -er '[.console.nativeListeners[]?|select(.component=="magnus")|.port]|select(length<=1)|.[0] // ""' <<< "$input") || return 1
+    if jq -e '.kind=="ops"' <<< "$input" >/dev/null; then
+      expected=$(jq -er .origin <<< "$input")
+      [[ -z "$port" ]] || legacy="https://$console_name:$port"
+    else
+      [[ -n "$port" ]] || return 1
+      expected="https://$console_name:$port"
+    fi
   fi
   url=$(native_backup_env "$root/.env" CONTROL_API_URL)
-  [[ "${url%/}" == "$expected" ]] || native_backup_error 'Native node belongs to another Magnus endpoint' || return 1
+  url=${url%/}
+  [[ "${url%:443}" == "${expected%:443}" || ( -n "$legacy" && "${url%:443}" == "${legacy%:443}" ) ]] || native_backup_error 'Native node belongs to another Magnus endpoint' || return 1
   identity=$(native_backup_cli "$root" identity show --json) || return 1
   jq -e '.state=="bound" and (.nodeId|type=="string" and test("^[A-Za-z0-9_-]{1,128}$"))' <<< "$identity" >/dev/null || return 1
   jq -nc --arg node "$(jq -er .nodeId <<< "$identity")" --arg fqdn "$fqdn" --arg linked "$linked" '
     {nodeId:$node,nodeFqdn:$fqdn} + (if $linked!="" then {agentServerId:$linked} else {} end)'
 }
 # Discover only the installer-owned local native account and the node already bound to this
-# suite's canonical Magnus listener. Never enumerate unrelated homes or remote fleet nodes.
+# suite's approved control endpoint. Never enumerate unrelated homes or remote fleet nodes.
 # Coverage is explicit: a host without this installation's Magnus component, a Magnus agent
 # installed outside the Hive installer (no ROOT.native-owner.json), or an installed agent without
 # the native-snapshot contract is "not included", never an error and never silent. An

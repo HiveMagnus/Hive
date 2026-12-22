@@ -65,3 +65,13 @@ refresh
 input=$(request upgrade '{"ingress":{}}')
 if assert_deployment_inputs "$temporary/ingress.json" > "$temporary/result" 2>&1; then printf 'FAIL: a host without the registry pinned the release Caddyfile\n' >&2; exit 1; fi
 printf 'Passed: pinned mounted configuration, credential drift refusal, exact retry, propagation of any file-read failure, and a rehearsal pinning the Caddyfile its upgrade installs.\n'
+
+installation=fixture-node
+jq '.services.ingress.volumes=[{type:"bind",source:"/var/lib/hive-node-ingress/fixture-node",target:"/run/hive-node",read_only:true}]' \
+  "$temporary/compose.json" > "$temporary/relay.json"
+[[ $(deployment_inputs_digest "$temporary/relay.json") == "$(deployment_inputs_digest "$temporary/compose.json")" ]]
+for mismatch in '.services.ingress.volumes[0].source="/other"' '.services.ingress.volumes[0].read_only=false' \
+  '.services.untrusted=.services.ingress'; do
+  jq "$mismatch" "$temporary/relay.json" > "$temporary/untrusted.json"
+  if deployment_inputs_digest "$temporary/untrusted.json" 2>/dev/null; then echo 'Unexpected socket accepted' >&2; exit 1; fi
+done

@@ -15,10 +15,26 @@ deployment_inputs_ingress_template() {
   template=$(jq -er .ingressTemplate <<< "$input" | base64 -d) || return 1
   printf '%s\n' "$template" | sha256sum | cut -d ' ' -f1
 }
+# The root-managed socket is runtime IPC. Never follow it, include it in a
+# configuration hash or give it to a restored copy. Only the exact dedicated
+# read-only bind is exempt. All configuration files remain digest-bound.
+deployment_input_paths() {
+  local owner=${installation:-}
+  if [[ -z "$owner" && -n "${input:-}" ]]; then owner=$(jq -r '.installation // ""' <<< "$input") || return 1; fi
+  jq -r --arg owner "$owner" '
+    [.services|to_entries[] | .key as $service | .value |
+      (.env_file[]? | if type=="string" then . else .path end),
+      (.volumes[]? |
+        if .target=="/run/hive-node" then
+          if $service=="ingress" and .type=="bind" and .read_only==true and
+             ($owner|test("^[a-z][a-z0-9-]{0,47}$")) and .source==("/var/lib/hive-node-ingress/"+$owner)
+          then empty else error("Unexpected native callback mount") end
+        else select(.read_only==true)|.source end)] | unique[]' "$1"
+}
 deployment_inputs_digest() {
   local definition=$1 path paths template caddyfile="${directory:-}/config/ingress/Caddyfile"
   template=$(deployment_inputs_ingress_template) || return 1
-  paths=$(jq -r '[.services[]|(.env_file[]? | if type=="string" then . else .path end),(.volumes[]?|select(.read_only==true)|.source)]|unique[]' "$definition") || return 1
+  paths=$(deployment_input_paths "$definition") || return 1
   while IFS= read -r path; do
     [[ -n "$path" ]] || continue
     [[ ! -L "$path" ]] || return 1

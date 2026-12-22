@@ -99,7 +99,7 @@ hive_trial_check_machine() {
   ui=$(jq -er .components.hivexui.version "$HIVE_MANIFEST")
   [[ $(printf '%s\n' "$HIVE_TRIAL_UI_AFTER" "$ui" | sort -V | tail -1) != "$HIVE_TRIAL_UI_AFTER" ]] ||
     hive_die "This release pins HiveXUI $ui, which cannot mark a trial. Use a later release"
-  for port in "$1:443" "$1:$HIVE_TRIAL_AGENTS_PORT" "$1:4000" "0.0.0.0:4100"; do
+  for port in "$1:443" "$1:$HIVE_TRIAL_AGENTS_PORT" "0.0.0.0:4100"; do
     [[ -z $(ss -Hltn "sport = :${port##*:}" | awk -v want="${port%:*}" '{sub(/:[0-9]+$/,"",$4); sub(/%.*/,"",$4)} want=="0.0.0.0" || $4==want || $4=="0.0.0.0" || $4=="*" || $4=="[::]"') ]] ||
       hive_die "Port ${port##*:} is in use on this machine. Stop what uses it (a tailscale serve listener counts), then repeat"
   done
@@ -151,12 +151,12 @@ hive_trial_write_config() { # ops|agents
        {key:$name,value:({host:"control"}+(if $type=="static-ui" then {} else
          {configDirectory:($directory+"/config/"+$name)}+
          (if $type=="datastore" then {} else {envFile:($directory+"/config/"+$name+".env")} end) end))})|from_entries),
-     console:({host:"control",bindAddress:$trial.address,httpsPort:(if $kind=="ops" then 443 else ($port|tonumber) end),
-       runtimeFile:($directory+"/config/runtime.json")}+(if $kind=="ops" then {nativeListeners:[{component:"magnus",port:4000}]} else {} end)),
+     console:{host:"control",bindAddress:$trial.address,httpsPort:(if $kind=="ops" then 443 else ($port|tonumber) end),
+       runtimeFile:($directory+"/config/runtime.json")},
      bootstrap:{adminUsername:"admin",adminEmail:"admin@example.com",certificateFile:($tls+"console.crt"),privateKeyFile:($tls+"console.key")},
      agents:[],inference:[]} |
     if $kind=="ops" then .bootstrap.opsLinkCaFile=($tls+"ca.pem") | .firewall={operators:$sources,links:$sources,nodes:$sources}
-    else .firewall={operators:$sources,clients:$sources,ops:$sources} |
+    else .firewall={operators:$sources,clients:$sources,ops:[($trial.address+"/32"),"172.16.0.0/12"]} |
       .ops={url:$ops,installation:$opsId,agentServerId:$id,caFile:($tls+"ca.pem"),linkProtocol:$release[0].link.protocol} end
   ' > "$file.new" && mv -T -- "$file.new" "$file" || hive_die 'The trial configuration could not be written'
 }
@@ -251,7 +251,7 @@ hive_trial_host_agent() {
   name=$(hive_trial_get name) node=$(hive_trial_get nodeId)
   if [[ -z "$node" ]]; then
     node=$(hive_trial_magnus GET '/nodes?pageSize=100' | jq -r --arg name "$name" 'first(.[]|select(.hostname==$name)|.id) // empty')
-    [[ -n "$node" ]] || node=$(hive_trial_magnus POST /nodes/register "$(jq -nc --arg name "$name" '{name:$name,hostname:$name,ipAddress:$name,port:4100}')" | jq -er .nodeId) ||
+    [[ -n "$node" ]] || node=$(hive_trial_magnus POST /nodes/register "$(jq -nc --arg name "$name" --argjson port "$HIVE_TRIAL_AGENTS_PORT" '{name:$name,hostname:$name,ipAddress:$name,$port}')" | jq -er .nodeId) ||
       hive_die 'Magnus did not register this machine'
     hive_trial_record '.nodeId=$node' --arg node "$node"
   fi
@@ -260,10 +260,10 @@ hive_trial_host_agent() {
     work=$(mktemp -d "$(dirname -- "$(hive_trial_receipt)")/.node.XXXXXX")
     hive_trial_record '.hostAgent=true'
     hive_trial_step 'Issue the host agent its one-time token' "$HIVE_TRIAL_OPS" magnus-agent issue-node-token "$node" "$HIVE_TRIAL_AGENTS" --token-output "$work/token" --yes
-    hive_trial_step 'Install the Magnus host agent' "$HIVE_TRIAL_AGENTS" magnus-agent install --install-node --magnus-port 4000 --enrollment-token-file "$work/token" --yes
+    hive_trial_step 'Install the Magnus host agent' "$HIVE_TRIAL_AGENTS" magnus-agent install --install-node --enrollment-token-file "$work/token" --yes
     rm -rf -- "$work"
   fi
-  hive_trial_wait 300 "Ops to reach the host agent on port 4100 of $name. A firewall on this machine must let Docker networks reach that port" hive_trial_node_ready
+  hive_trial_wait 300 "Ops to reach the signed agent callback at https://$name:$HIVE_TRIAL_AGENTS_PORT" hive_trial_node_ready
   hive_trial_step 'Allow managed agents on this machine' "$HIVE_TRIAL_OPS" magnus-agent prepare-ardent "$node" "$HIVE_TRIAL_AGENTS" "$(hive_trial_get directory)/agents" --host control --yes
 }
 
