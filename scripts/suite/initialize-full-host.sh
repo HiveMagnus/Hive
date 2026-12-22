@@ -300,8 +300,8 @@ hive_full_configuration() {
       line DATABASE_URL "postgresql://cindertrace:$(secret security-db)@cindertrace-postgres:5432/cindertrace"
       line REDIS_URL "redis://:$(secret security-redis)@cindertrace-redis:6379/0"
       line TLS_CERT_PATH /config/tls.crt; line TLS_KEY_PATH /config/tls.key; line SECURITY_BIND_HOST 0.0.0.0; line SECURITY_API_PORT 4101
-      line CINDERTRACE_BROWSER_AUTH_ENABLED true; line DASHBOARD_PUBLIC_ORIGIN "$origin"; line DASHBOARD_ADMIN_USERNAME "$username"
-      line DASHBOARD_ADMIN_ACCOUNT_ID "$(secret security-id)"; line DASHBOARD_ADMIN_PASSWORD_HASH "'$password_hash'"
+      line CINDERTRACE_BROWSER_AUTH_ENABLED true; line CINDERTRACE_PUBLIC_ORIGIN "$origin"; line CINDERTRACE_ADMIN_USERNAME "$username"
+      line CINDERTRACE_ADMIN_ACCOUNT_ID "$(secret security-id)"; line CINDERTRACE_ADMIN_PASSWORD_HASH "'$password_hash'"
       line SESSION_SECRET "$(secret security-session)"; line SECURITY_CONSOLE_TOKEN_SECRET "$(secret security-console)"; line AUDIT_HMAC_SECRET "$(secret security-audit)"
       line SECURITY_FUSION_RECEIPT_SIGNING_KEY "$(secret security-receipt)"; line SECURITY_BACKUP_ENCRYPTION_KEY "$(secret security-backup)"; line AUTH_RATE_LIMIT_LABEL_KEY "$(secret security-rate)"
       line SECURITY_WRITES_ENABLED true; line SECURITY_INGEST_ENABLED false; line SECURITY_DISPATCH_ENABLED false; line SECURITY_RETENTION_ENABLED false; line SECURITY_NOTIFICATIONS_ENABLED false

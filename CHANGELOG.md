@@ -8,6 +8,9 @@ All notable changes to this project are documented in this file. The format is b
 
 ### Fixed
 
+- Fresh Cindertrace installs and additions use the current local sign-in settings.
+  Restored installations can keep the original names.
+
 - When a release pins Magnus 5, the plan and upgrade checks now distinguish a
   signed Hive upgrade from [standalone dashboard retirement](UPGRADING.md#magnus-5-dashboard-retirement).
   Earlier pins keep their original upgrade guidance.
