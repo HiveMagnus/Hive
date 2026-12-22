@@ -598,7 +598,7 @@ jq -e --slurpfile agents "$agents" '
 ' "$ops" >/dev/null || { echo 'The two manifests of a release miss a reviewed contract' >&2; exit 1; }
 # New signed manifests advertise a manual workstation preview. No profile, component,
 # agent package or reviewed extension changes. Keep earlier manifests byte-compatible.
-for suite in 4.0.12 4.0.13; do
+for suite in 4.0.12 4.0.13 4.0.20 4.1.0; do
   preview="$temporary/preview-$suite"
   mkdir "$preview"
   jq --arg suite "$suite" '.version=$suite | .upgrade={sameKindOnly:true}' "$temporary/kinds-inputs.json" > "$preview/inputs.json"
@@ -608,6 +608,14 @@ for suite in 4.0.12 4.0.13; do
     sign "$file"
     if [[ $suite == 4.0.12 ]]; then
       jq -e 'has("optionalIntegrations")|not' "$file" >/dev/null
+    elif [[ $suite == 4.1.0 ]]; then
+      jq -e --slurpfile old "$temporary/preview-4.0.12/${sub}4.0.12.json" '
+        del(.version,.optionalIntegrations)==($old[0]|del(.version)) and
+        (.optionalIntegrations["lucent-codex-memory"] |
+          .installation=="manual-opt-in" and .platform=="linux/amd64" and .version=="0.1.0-rc.2" and
+          .archive=="https://github.com/HiveMagnus/Lucent/releases/download/codex-memory-v0.1.0-rc.2/lucent-codex-memory-0.1.0-rc.2.tar.gz" and
+          .sha256=="bb90c5433bdea572e70751379210d4a099fe133974f6a85e8cf1c89bfe4837dc")
+      ' "$file" >/dev/null
     else
       jq -e --slurpfile old "$temporary/preview-4.0.12/${sub}4.0.12.json" '
         del(.version,.optionalIntegrations)==($old[0]|del(.version)) and
@@ -620,6 +628,7 @@ for suite in 4.0.12 4.0.13; do
   done
   HIVE_RELEASE_MANIFEST="$preview/$suite.json" HIVE_RELEASE_INPUTS="$preview/inputs.json" "$root/scripts/release/check-suite-release.sh" "$suite" >/dev/null
 done
+preview="$temporary/preview-4.0.13"
 for sub in '' agents/; do
   file="$preview/${sub}4.0.13.json"
   cp "$file" "$preview/original"
@@ -632,7 +641,15 @@ done
 node --input-type=module - "$root/scripts/release/codex-memory.mjs" <<'JS'
 import assert from 'node:assert/strict';
 const { verifyCodexMemory } = await import(process.argv[2]);
-assert.throws(() => verifyCodexMemory(() => Buffer.from('modified')), /archive differs/);
+for (const [suite, preview] of [['4.0.20', 'rc.1'], ['4.1.0', 'rc.2']]) {
+  let requested;
+  assert.throws(() => verifyCodexMemory(suite, url => {
+    requested = url;
+    return Buffer.from('modified');
+  }), /archive differs/);
+  assert(requested.endsWith('/lucent-codex-memory-0.1.0-' + preview + '.tar.gz'));
+}
+assert.throws(() => verifyCodexMemory('4.0.12', () => assert.fail('unexpected download')), /No reviewed/);
 JS
 echo 'Optional Codex Memory metadata passed both signed profiles, historical and tamper checks'
 # The product version boundary changes only the Ops storage contract in correcting releases.

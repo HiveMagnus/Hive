@@ -6,6 +6,30 @@ All notable changes to this project are documented in this file. The format is b
 
 ## [Unreleased]
 
+## [4.1.0]
+
+### Upgrade
+
+- Upgrade Ops before linked Agent servers. Magnus 5.1 adds the callback
+  journal. Review its migration plan and keep a matching pre-upgrade backup.
+  See [the 4.1.0 upgrade instructions](UPGRADING.md#suite-410-shared-https-and-fleet-operations).
+- The Ops and Agent consoles use HiveXUI 0.32.0. The standalone Magnus
+  dashboard stays retired. Verify Fleet permissions and signed traffic
+  before removing any older listener.
+
+### Product updates
+
+- The optional Lucent Codex Memory preview separates diagnostic probes from
+  ordinary usage. The preview still requires manual installation and opt-in.
+
+- Review Word documents in Studio, use scoped memory operations, and
+  recover enrollment receipts for a selected linked installation.
+- ChatterMost adds standalone Oathweave sign-in and document attachments.
+  Keep its server and migration images at the same version.
+- The older dashboard and npm upgrade interfaces remain available for
+  migration. [Review actual callers and rollback coverage](docs/COMPATIBILITY_REVIEW.md)
+  before planning any withdrawal.
+
 ### Changed
 
 - Linked Agent upgrades refresh the signed ingress routes even when the

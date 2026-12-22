@@ -321,7 +321,7 @@ if (args['lab-id']) manifest.version = version + '-' + args['lab-id'];
 const serialize = (value) => JSON.stringify(value, null, 2) + '\n';
 // Attach only to the signed documents, outside components and all install plans.
 const extras = kinds ? optionalIntegrations(version) : {};
-if (args['resolve-tags'] && extras.optionalIntegrations) verifyCodexMemory();
+if (args['resolve-tags'] && extras.optionalIntegrations) verifyCodexMemory(version);
 const document = serialize(kinds ? { ...kindRelease(manifest, 'ops', { link, upgrade }), ...extras } : manifest);
 const agentsDocument = kinds ? serialize({ ...kindRelease(manifest, 'agents', { link, upgrade, consoleImage: pinned['hivexui-agents'] }), ...extras }) : undefined;
 
