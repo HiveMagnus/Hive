@@ -204,9 +204,11 @@ verified with its `OATHWEAVE_ISSUER`, `OATHWEAVE_JWKS_URL` and
 recovery sign-in uses Cindertrace's own API-owned local sign-in
 (`/api/cindertrace/auth/local/*`, session cookie `cindertrace_session`), which the
 API serves with `CINDERTRACE_BROWSER_AUTH_ENABLED=true` and a local administrator
-(`DASHBOARD_ADMIN_USERNAME`, `DASHBOARD_ADMIN_ACCOUNT_ID` and the product-prepared
-`DASHBOARD_ADMIN_PASSWORD_HASH`). Fresh setup and `hive.sh add cindertrace`
-configure both. That session reaches Cindertrace's pages only.
+(`CINDERTRACE_ADMIN_USERNAME`, `CINDERTRACE_ADMIN_ACCOUNT_ID` and the product-prepared
+`CINDERTRACE_ADMIN_PASSWORD_HASH`). Fresh setup and `hive.sh add cindertrace`
+configure both. Restored installations can keep their older `DASHBOARD_ADMIN_*` and
+`DASHBOARD_PUBLIC_ORIGIN` settings. Avoid defining both spellings with different values.
+That session reaches Cindertrace's pages only.
 
 To rehearse both on a restored copy, use the copy's own configuration only: sign in
 through the copy's Oathweave and confirm Cindertrace accepts the

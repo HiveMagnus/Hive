@@ -168,7 +168,8 @@ sed -n 's/^MAGNUS_OATHWEAVE_IDENTITIES_JSON=//p' "$temporary/install/config/magn
 rg -q '^MAGNUS_ENDPOINT=https://magnus:4000$' "$temporary/install/config/ingress.env" || fail 'Ingress lacks the verified Magnus endpoint'
 rg -q '^MAGNUS_TLS_NAME=magnus$' "$temporary/install/config/ingress.env" || fail 'Ingress lacks the Magnus certificate name'
 rg -q '^SECURITY_DISPATCH_ENABLED=false$' "$temporary/install/config/cindertrace.env" || fail 'Security dispatch enabled without approved integration'
-rg -F -q "DASHBOARD_ADMIN_PASSWORD_HASH='\$argon2id\$" "$temporary/install/config/cindertrace.env" || fail 'Argon2 hash is vulnerable to Compose environment interpolation'
+rg -F -q "CINDERTRACE_ADMIN_PASSWORD_HASH='\$argon2id\$" "$temporary/install/config/cindertrace.env" || fail 'Argon2 hash is vulnerable to Compose environment interpolation'
+if rg -q '^DASHBOARD_(ADMIN_|PUBLIC_ORIGIN=)' "$temporary/install/config/cindertrace.env"; then fail 'Cindertrace still writes legacy console settings'; fi
 rg -q '^ADMIN_FORCE_PASSWORD_RESET=false$' "$temporary/install/config/chattermost.env" || fail 'Native chat password reset enabled'
 rg -q '^TLS_PROBE_CA_PATH=/config/authority.pem$' "$temporary/install/config/chattermost.env" || fail 'Native TLS probe lacks explicit authority trust'
 for component in magnus cindertrace chattermost; do [[ -f "$temporary/install/config/$component-postgres/password" ]] || fail 'Product datastore credential missing'; done

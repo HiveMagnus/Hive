@@ -169,8 +169,8 @@ jq -e '.phase=="complete" and .release=="0.1.0" and (.backup|startswith("pre-add
 secrets="$(state)/secrets"
 env="$install/config/cindertrace.env"
 [[ $(stat -c %a "$env") == 600 && $(stat -c %a "$secrets/security-admin-password") == 600 ]] || fail 'Generated files are not owner-only'
-[[ $(env_value "$env" CINDERTRACE_BROWSER_AUTH_ENABLED) == true && $(env_value "$env" DASHBOARD_ADMIN_USERNAME) == admin && $(env_value "$env" DASHBOARD_PUBLIC_ORIGIN) == https://hive.example.com ]] || fail 'Native browser sign-in is not configured'
-[[ $(env_value "$env" DASHBOARD_ADMIN_ACCOUNT_ID) == "$(cat "$secrets/security-id")" && $(env_value "$env" DASHBOARD_ADMIN_PASSWORD_HASH) == '$argon2id$'* ]] || fail 'The local administrator is not the generated account'
+[[ $(env_value "$env" CINDERTRACE_BROWSER_AUTH_ENABLED) == true && $(env_value "$env" CINDERTRACE_ADMIN_USERNAME) == admin && $(env_value "$env" CINDERTRACE_PUBLIC_ORIGIN) == https://hive.example.com ]] || fail 'Native browser sign-in is not configured'
+[[ $(env_value "$env" CINDERTRACE_ADMIN_ACCOUNT_ID) == "$(cat "$secrets/security-id")" && $(env_value "$env" CINDERTRACE_ADMIN_PASSWORD_HASH) == '$argon2id$'* ]] || fail 'The local administrator is not the generated account'
 env_value "$env" CINDERTRACE_OATHWEAVE_IDENTITIES_JSON | jq -e --rawfile subject "$install/config/.initializer/secrets/identity-id" --rawfile id "$secrets/security-id" \
   '.==[{issuer:"https://hive.example.com/api/oathweave",subject:($subject|rtrimstr("\n")),localUserId:($id|rtrimstr("\n")),role:"ADMIN"}]' >/dev/null || fail 'The operator link is not the explicit issuer/subject link'
 [[ $(env_value "$env" DATABASE_URL) == "postgresql://cindertrace:$(cat "$secrets/security-db")@cindertrace-postgres:5432/cindertrace" && $(env_value "$env" OATHWEAVE_JWKS_URL) == https://oathweave:4200/api/v1/oauth/jwks ]] || fail 'The datastore or Oathweave settings are wrong'
@@ -274,7 +274,7 @@ fixture migrated
 hive add cindertrace --yes > "$temporary/migrated.log" 2>&1 || { cat "$temporary/migrated.log" >&2; fail 'add failed on a migrated installation'; }
 env_value "$install/config/cindertrace.env" CINDERTRACE_OATHWEAVE_IDENTITIES_JSON | jq -e --rawfile id "$(state)/secrets/security-id" \
   '.==[{issuer:"https://hive.example.com/api/oathweave",subject:"cm0migratedoperator",localUserId:($id|rtrimstr("\n")),role:"ADMIN"}]' >/dev/null || fail 'The migrated operator account is not linked'
-[[ $(env_value "$install/config/cindertrace.env" DASHBOARD_ADMIN_USERNAME) == operator ]] || fail 'The local administrator is not the migrated operator'
+[[ $(env_value "$install/config/cindertrace.env" CINDERTRACE_ADMIN_USERNAME) == operator ]] || fail 'The local administrator is not the migrated operator'
 env_value "$install/config/oathweave-renamed.env" IAM_BROWSER_CLIENT_POLICIES | jq -e '.["hivexui-cindertrace"].audience=="cindertrace"' >/dev/null || fail 'The renamed Oathweave environment did not gain the policy'
 openssl verify -CAfile "$install/config/.migration/ca.pem" -verify_hostname cindertrace "$install/config/cindertrace/tls.crt" >/dev/null 2>&1 || fail 'The certificate is not from the migration authority'
 [[ ! -e "$install/config/.initializer" ]] || fail 'add created an initializer record on a migrated installation'
