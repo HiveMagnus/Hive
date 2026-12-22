@@ -41,6 +41,33 @@ matching native-agent package and a candidate that tested that combination.
 Native enrollment in a lab also needs an identical reviewed-extension list with a
 stable publisher signature. The agent verifies that signature using its pinned key.
 
+### Check a published fleet combination privately
+
+After building with reviewed inputs, compare the candidate with a separate
+review of the published images and native package. Keep the review outside
+the candidate. For the [Magnus 5.0.0](https://github.com/HiveMagnus/Magnus/releases/tag/v5.0.0)
+and [HiveXUI 0.31.0](https://github.com/HiveMagnus/HiveXUI/releases/tag/v0.31.0)
+transition with extension list 4, run
+
+```bash
+"$rc" verify --trust "$trust" \
+  --fleet-pins scripts/release/fleet-pins/magnus-5.0.0-hivexui-0.31.0.json "$bundle"
+```
+
+Check each index digest against its release notes. Review the
+[upgrade floor](https://github.com/HiveMagnus/Magnus/blob/v5.0.0/release/5.0.0.json)
+and cumulative environment changes starting with
+[Magnus 4.0.0](https://github.com/HiveMagnus/Magnus/blob/v5.0.0/release/4.0.0.json).
+Check the native agent integrity against
+`npm view @hivemagnus/magnus-agent@5.0.0 dist.integrity`. The verifier checks
+the lab signatures, exact public image names, tags and index digests, both
+platform requirements, migration image, Embermend protocol, matching native
+agent and extension list on both roles, and the list’s detached signature.
+This additional offline check rejects a retained older patch agent and mirrored
+fleet images. Normal lab verification
+remains available for those other test cases. Keep image scans, agent enrollment
+and browser checks in the acceptance process.
+
 ### Local builds or private images
 
 Stage locally built multi-platform indexes in an existing lab-only OCI registry. Both hosts

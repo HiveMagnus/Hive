@@ -165,6 +165,50 @@ def verify(directory, trust):
     return meta
 
 
+def verify_fleet(directory, version, trust, pins):
+    """Compare an already verified candidate to independently reviewed public fleet artifacts."""
+    outside(pins, directory)
+    review = read(pins)
+    require(review["schema"] == 1, "Unknown fleet review format")
+    magnus, ui = review["magnus"], review["hivexui"]
+    require(all(re.fullmatch(VERSION, value) for value in
+                (magnus["version"], magnus["upgrade"]["minUpgradeFrom"], ui["version"])), "Expected exact fleet versions")
+    require(ui["agents"] != ui["ops"], "The UI editions need different digests")
+    inputs = read(directory / "inputs.json")
+    ops = read(manifest(directory, version, "ops"))["components"]
+    linked = read(manifest(directory, version, "agents"))
+    for source, component, repo, release, digest_key in (
+            ("magnus", ops["magnus"], "magnus-server", magnus, "server"),
+            ("magnus-gateway", ops["magnus-gateway"], "magnus-fleet-gateway", magnus, "gateway"),
+            ("hivexui", ops["hivexui"], "hivexui-ops", ui, "ops"),
+            ("hivexui-agents", linked["components"]["hivexui"], "hivexui-agents", ui, "agents")):
+        product = inputs["products"][source]
+        image = "ghcr.io/hivemagnus/" + repo
+        require(product["version"] == component["version"] == release["version"] and
+                product["image"] == image + ":" + release["version"] and
+                sorted(product["platforms"]) == ["linux/amd64", "linux/arm64"] and
+                re.fullmatch("sha256:[0-9a-f]{64}", release[digest_key]) and
+                component["image"] == image + "@" + release[digest_key],
+                "Candidate differs from reviewed " + source)
+    server = ops["magnus"]
+    require(server["initialization"]["image"] == server["image"], "Wrong Magnus migration image")
+    require(server["upgrade"] == magnus["upgrade"], "Wrong Magnus upgrade floor or environment changes")
+    require(server["embermendProtocol"] == inputs["products"]["magnus"]["embermendProtocol"] == 1,
+            "Expected Embermend protocol 1")
+    # This check is for the exact published combination, including the server's
+    # own native agent. The separate lab patch exception never applies here.
+    package = dict(name="@hivemagnus/magnus-agent", version=magnus["version"], integrity=magnus["agentIntegrity"])
+    require(re.fullmatch("sha512-[A-Za-z0-9+/]{86}==", package["integrity"]) and
+            package == inputs["magnusAgent"] == server["agentPackage"] == linked["agentPackage"],
+            "Candidate differs from reviewed native agent")
+    listing = directory / (version + ".reviewed-extensions.json")
+    check_sig(trust, listing)
+    data = read(listing)
+    require(data.pop("schema") == 1 and data == inputs["reviewedExtensions"] and
+            dict(version=data["version"], sha256=digest(listing)) == review["reviewedExtensions"] ==
+            server["reviewedExtensions"] == linked["reviewedExtensions"], "Wrong reviewed-extension list")
+
+
 def build(args):
     source_commit(args.commit)
     require(re.fullmatch(VERSION, args.version) and 0 < args.number < 10**9, "Invalid version or sequence")
@@ -430,6 +474,8 @@ def main():
             p.add_argument("--key", type=Path, required=True)
         if name in ("accept", "promote"):
             p.add_argument("--evidence", type=Path, required=True)
+        if name == "verify":
+            p.add_argument("--fleet-pins", type=Path, help="Compare the signed pair with reviewed Magnus and HiveXUI pins")
         if name == "build":
             p.add_argument("--commit", required=True)
             p.add_argument("--version", required=True, help="intended next stable version")
@@ -459,6 +505,9 @@ def main():
         return prune(args)
     meta = verify(args.bundle, args.trust)
     if args.action == "verify":
+        if args.fleet_pins:
+            verify_fleet(args.bundle, meta["target"], args.trust, args.fleet_pins)
+            print("Verified reviewed Magnus, native agent, extension list and both HiveXUI editions", file=sys.stderr)
         print(meta["commit"], meta["target"] + "-" + meta["id"], digest(args.bundle / "candidate.json"))
     else:
         {"guided": guided, "run": invoke, "accept": accept, "promote": promote}[args.action](args, meta)
@@ -467,5 +516,5 @@ def main():
 if __name__ == "__main__":
     try:
         main()
-    except (ValueError, KeyError, OSError, subprocess.CalledProcessError) as error:
+    except (ValueError, KeyError, TypeError, OSError, subprocess.CalledProcessError) as error:
         sys.exit(f"Candidate failed: {error}")

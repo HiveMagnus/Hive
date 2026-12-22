@@ -1,0 +1,28 @@
+{
+  "schema": 1,
+  "magnus": {
+    "version": "5.0.0",
+    "server": "sha256:82fc0c7508c7fd5ff9e11f2a72fc32d7f31b1c56659feec4e8205d31c30cd023",
+    "gateway": "sha256:4d9b03569c8ac91b71fbfd4f1442fd7a9c65b1536c575bfeaa176206e9817e23",
+    "agentIntegrity": "sha512-Bq85LCCaKjzlg/KHnOR5s0uLNhncLS2i4/NYf7QJub2rd5MV/ZrQeXI54Vp4/51ovKf59qqMKcKuyLqqHyjBtw==",
+    "upgrade": {
+      "minUpgradeFrom": "4.0.0",
+      "removedEnvironment": [
+        "IAM_CORE_URL",
+        "IAM_TOKEN_ISSUER",
+        "IAM_TOKEN_AUDIENCE",
+        "HIVE_ROUTER_ADMIN_URL",
+        "HIVE_ROUTER_CA_PATH"
+      ]
+    }
+  },
+  "hivexui": {
+    "version": "0.31.0",
+    "ops": "sha256:5fa0648a1d12669ab6c237c34703fa0064013190e197abb218df81811ace5162",
+    "agents": "sha256:b92c66c7b7e85b83c28e4936e6d3449374011140485fc1fa5b70b5b72898b8c0"
+  },
+  "reviewedExtensions": {
+    "version": 4,
+    "sha256": "706b1908d42e6ca0699c3bccf60c314cf2e341e11f12d9318f7b0df83f77e699"
+  }
+}
