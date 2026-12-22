@@ -1003,7 +1003,7 @@ gateway.listen(4310,'0.0.0.0');
     assert.equal((await request(path, headers)).status, 404, path + ' passed the registry allowlist');
   for (const authorization of ['Basic b2J2aW91c2x5OmZha2U=', 'Bearer two words', 'Bearer ', 'Bearer a,b'])
     assert.equal((await request('/api/registry/v1/products', { Authorization: authorization })).status, 401, authorization);
-  // The Magnus host agent port of a fresh installation: its own route allowlist, agent credentials
+  // The pre-split Magnus host agent port: its own route allowlist, agent credentials
   // only, and no header a client sends can claim an identity or an address.
   const agents = { ...options, port: agentPort };
   const forged = {
@@ -1171,16 +1171,17 @@ gateway.listen(4310,'0.0.0.0');
   assert.equal((await request('/api/v1/node-enrollment/legacy-upgrade', forged, 'POST', '{}', keysOnly)).status, 404, 'The Magnus 3 agent port routed the legacy upgrade');
   const relay = join(temporary, 'relay');
   mkdirSync(relay, { mode: 0o700 });
-  let calls = 0;
+  const callbacks = [];
   callbackServer = https.createServer({
     cert: readFileSync(join(temporary, 'console.crt')), key: readFileSync(join(temporary, 'console.key')),
   }, (req, res) => {
-    calls++;
     const parts = [];
     req.on('data', part => parts.push(part));
     req.on('end', () => {
       res.setHeader('Set-Cookie', 'fixture=forged');
-      res.end(JSON.stringify({ path: req.url, method: req.method, body: Buffer.concat(parts).toString(), headers: req.headers }));
+      callbacks.push({ path: req.url, method: req.method, body: Buffer.concat(parts).toString(), headers: req.headers });
+      res.setHeader('Content-Type', 'application/json');
+      res.end('{"ok":true}');
     });
   });
   await new Promise((resolve, reject) => callbackServer.once('error', reject).listen(join(relay, 'agent.sock'), resolve));
@@ -1226,7 +1227,8 @@ gateway.listen(4310,'0.0.0.0');
       const body = method === 'POST' ? '{"fixture":true}' : undefined;
       const response = await request(path, callbackHeaders, method, body, target);
       assert.equal(response.status, 200, kind + ' node callback ' + method + ' ' + path);
-      const received = JSON.parse(response.body);
+      assert.equal(callbacks.length, 1, 'Expected exactly one signed callback');
+      const received = callbacks.shift();
       assert.equal(received.path, path);
       assert.equal(received.method, method);
       assert.equal(received.body, body ?? '');
@@ -1237,7 +1239,7 @@ gateway.listen(4310,'0.0.0.0');
       }
       for (const h of ['authorization', 'cookie', 'x-api-secret', 'x-node-token', 'x-acting-subject']) assert.equal(received.headers[h], undefined);
     }
-    const before = calls;
+    const before = callbacks.length;
     for (const [method,path,headers] of [
       ['POST', '/api/v1/commands/execute', { ...callbackHeaders, 'X-Forwarded-For': '192.0.2.11' }],
       ['POST', '/api/v1/commands/execute', { 'X-Forwarded-For': '192.0.2.15' }],
@@ -1247,7 +1249,7 @@ gateway.listen(4310,'0.0.0.0');
       ['POST', '/api/v1/commands/unknown', callbackHeaders],
       ['GET', '/api/v1/nodes', callbackHeaders],
     ]) assert.equal((await request(path, headers, method, undefined, target)).status, 404, kind + ' must refuse ' + path);
-    assert.equal(calls, before, 'An invalid request reached the native node');
+    assert.equal(callbacks.length, before, 'An invalid request reached the native node');
   }
   const management = await splitIngress('ops', [
     ...opsAccess, ...callbackEnv,
