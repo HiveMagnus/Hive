@@ -1,0 +1,63 @@
+{
+  "schema": 1,
+  "version": 5,
+  "issued": "2026-12-22T18:19:50.000Z",
+  "entries": [
+    {
+      "core": "3.10.0",
+      "integrity": "sha512-LgE8nzy5T0yYX9V+tllt4DUrR+kFaitZN9Zcv3VsvjMSXyhymKs3zLFFfS6zYZihSYruVOGx2/XlHY4c7j95SA==",
+      "name": "@hivemagnus/lucent",
+      "packageTreeSha256": "5c1b49b2e781a8a80b23617b39f50d57be923ce7230b2e6ad738500e6d868db0",
+      "version": "0.3.2"
+    },
+    {
+      "core": "3.10.1",
+      "integrity": "sha512-LgE8nzy5T0yYX9V+tllt4DUrR+kFaitZN9Zcv3VsvjMSXyhymKs3zLFFfS6zYZihSYruVOGx2/XlHY4c7j95SA==",
+      "name": "@hivemagnus/lucent",
+      "packageTreeSha256": "5c1b49b2e781a8a80b23617b39f50d57be923ce7230b2e6ad738500e6d868db0",
+      "version": "0.3.2"
+    },
+    {
+      "core": "3.10.3",
+      "integrity": "sha512-PuTekST5PNsjXQFSeKUALX7B6rqsDYqWgXEfLk7XW/k0DYUPEEi4HdQB4HjIrmOV11N341+5JhMBf4wnnKOWYg==",
+      "name": "@hivemagnus/lucent",
+      "packageTreeSha256": "c845fe02cc92b51edbe2f18b944de71466660bb3da862a35edab0325f69e03cb",
+      "version": "0.4.0"
+    },
+    {
+      "core": "3.10.3",
+      "integrity": "sha512-TFjCnBlvGGzuRhPAZ+LchPyAly3XqYKwQz/Faz3Qk9fVCasG1JSVIPJ7irKdql8T29F/7TIdpLSNDLVpOQ8hcA==",
+      "name": "@hivemagnus/lucent",
+      "packageTreeSha256": "f6f9f2d435e8351ffaf1afffced0c6ed378fb3cbf5a7e48b888aadc0364560bd",
+      "version": "0.5.0"
+    },
+    {
+      "core": "3.10.3",
+      "integrity": "sha512-d668HzNXOVIt4F2RLW+8A5Xz0QGt/dphDpoB2mHa6TLUUe24Tlh82D8m7H9eGJKOES/5NkZzA3zTHbEVx5THTw==",
+      "name": "@hivemagnus/lucent",
+      "packageTreeSha256": "54c1607be6aeaa7d3e7ba89ec47f6bbd08ca7ae53176da27a39f8d26b05e539a",
+      "version": "0.6.0"
+    },
+    {
+      "core": "3.10.5",
+      "integrity": "sha512-PuTekST5PNsjXQFSeKUALX7B6rqsDYqWgXEfLk7XW/k0DYUPEEi4HdQB4HjIrmOV11N341+5JhMBf4wnnKOWYg==",
+      "name": "@hivemagnus/lucent",
+      "packageTreeSha256": "c845fe02cc92b51edbe2f18b944de71466660bb3da862a35edab0325f69e03cb",
+      "version": "0.4.0"
+    },
+    {
+      "core": "3.10.5",
+      "integrity": "sha512-TFjCnBlvGGzuRhPAZ+LchPyAly3XqYKwQz/Faz3Qk9fVCasG1JSVIPJ7irKdql8T29F/7TIdpLSNDLVpOQ8hcA==",
+      "name": "@hivemagnus/lucent",
+      "packageTreeSha256": "f6f9f2d435e8351ffaf1afffced0c6ed378fb3cbf5a7e48b888aadc0364560bd",
+      "version": "0.5.0"
+    },
+    {
+      "core": "3.10.5",
+      "integrity": "sha512-d668HzNXOVIt4F2RLW+8A5Xz0QGt/dphDpoB2mHa6TLUUe24Tlh82D8m7H9eGJKOES/5NkZzA3zTHbEVx5THTw==",
+      "name": "@hivemagnus/lucent",
+      "packageTreeSha256": "54c1607be6aeaa7d3e7ba89ec47f6bbd08ca7ae53176da27a39f8d26b05e539a",
+      "version": "0.6.0"
+    }
+  ]
+}

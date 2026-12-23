@@ -584,6 +584,21 @@
       "when": "the Magnus callback journal migration is pending on Ops",
       "note": "Upgrade Ops first. Verify sign-in and signed traffic before upgrading linked Agents. Review callback moves separately and preserve the previous controller and backup.",
       "upgrading": "suite-410-shared-https-and-fleet-operations"
+    },
+    {
+      "to": "4.1.1",
+      "from": "4.0.20 Ops and Agents",
+      "flag": "when",
+      "when": "the Magnus callback journal migration is pending on Ops",
+      "note": "Review the Ops migration first. Verify each linked Agent’s ingress ownership and retain the original split evidence where applicable.",
+      "upgrading": "suite-411-linked-agent-ingress"
+    },
+    {
+      "to": "4.1.1",
+      "from": "4.1.0 Ops and Agents",
+      "flag": "no",
+      "note": "Upgrade Ops first, then each linked Agent separately. Verify the signed ingress file, service health and inventory sync.",
+      "upgrading": "suite-411-linked-agent-ingress"
     }
   ]
 }
