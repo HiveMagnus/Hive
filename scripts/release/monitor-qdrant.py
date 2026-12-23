@@ -18,7 +18,8 @@ def main():
     zstd = [p["version"] for p in tomllib.loads(lock.decode())["package"] if p["name"] == "zstd-sys"]
     print("Latest stable Qdrant", tag, "zstd-sys", zstd)
     findings = []
-    if (tag, zstd) != ("v1.20.4", ["2.1.3+zstd.1.5.7"]):
+    # Upstream review only. See deployment/datastores/qdrant/README.md for storage constraints.
+    if (tag, zstd) != ("v1.21.0", ["2.2.0+zstd.1.6.0"]):
         findings.append("Review new upstream build for Zstandard and storage compatibility")
     advisories = json.loads(api("security-advisories?per_page=100"))
     if not isinstance(advisories, list) or len(advisories) >= 100:
