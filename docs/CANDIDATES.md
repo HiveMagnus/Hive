@@ -137,6 +137,20 @@ The standard approval, firewall, role, backup and migration requirements still a
 Check [both browser paths](../deployment/FIREWALL.md#browser-access-on-a-new-installation)
 from an authorized second device. Keep using the candidate CLI for subsequent lab commands.
 
+For an existing installation, keep the original configuration for recovery.
+Set the target release in a protected copy **before** planning. Use that exact
+file for the upgrade, doctor and link sync. Changing its bytes afterwards
+changes the plan digest.
+
+After the Agent suite upgrade, check the installed native version with
+`candidate magnus-agent status`. To update an older bound node in the same
+major version, verify the signed package and its integrity, then run
+`candidate magnus-agent upgrade --yes` on the Agent host. This requires a
+complete matching Agent plan, active Ops link and running service. It checks
+the node ID and key fingerprint across the update. It accepts no host,
+credential or endpoint override. Use guided setup for new enrollment.
+Stop profiles before updating the staged Ardent package in Fleet.
+
 For a disposable Ops installation, `candidate uninstall --yes` removes services while retaining
 data and backups. Linked Agent servers do not support this command. Before retiring both hosts,
 run `candidate leave` on the Agent and confirm [disconnection](../deployment/AGENT_SERVERS.md)

@@ -299,6 +299,52 @@ def guided(args, meta):
         "--trust-key", args.trust.resolve(), env=env)
 
 
+def upgrade_native(bundle, meta, config, file, options, env):
+    """Update the package on an existing bound node without admitting enrollment options."""
+    version = meta["target"] + "-" + meta["id"]
+    require(config["kind"] == "agents" and config["release"] == version and len(config["hosts"]) == 1,
+            "Use the active Agent candidate configuration")
+    require(not env.get("HIVE_LINKED_NODE_TOKEN_FILE"), "Candidate upgrade cannot enroll a node")
+    package = read(file)["agentPackage"]
+    server = read(manifest(bundle, meta["target"], "ops"))["components"]["magnus"]
+    target = package["version"]
+    require(package == server["agentPackage"] and package["name"] == "@hivemagnus/magnus-agent"
+            and target == server["version"] and re.fullmatch(VERSION, target)
+            and re.fullmatch(r"sha512-[A-Za-z0-9+/]{86}==", package["integrity"]),
+            "Expected the matching signed native package")
+
+    def inspect(*action):
+        result = run(bundle / "controller/hive.sh", *action, "--non-interactive", *options, env=env,
+                     stdin=subprocess.DEVNULL, stdout=subprocess.PIPE)
+        return json.loads(result.stdout)
+
+    base = Path(config["hosts"][config["console"]["host"]]["directory"])
+    receipt = read(base / "receipt.json")
+    require(receipt["version"] == version and receipt["installation"] == config["installation"]
+            and receipt["controllerSourceSHA256"] == meta["controller"] and receipt["digest"] == digest(file)
+            and read(base / "transaction.json")["phase"] == "complete"
+            and receipt["plan"] == inspect("plan")["planDigest"], "Expected the active signed Agent plan")
+    link = inspect("link", "status")
+    require(link["status"] == "active" and link["serverId"] == config["ops"].get("agentServerId", config["installation"]),
+            "Expected an active link to Ops")
+
+    def status():
+        node = inspect("magnus-agent", "status")
+        identity = node["nodeCredential"]
+        require(node["service"] == "active" and identity["state"] == "bound" and identity["nodeId"]
+                and identity["keyFingerprint"] and node["controlApiUrl"] == config["ops"]["url"],
+                "Expected a running bound agent on the configured Ops origin")
+        return node["installedVersion"], identity
+
+    installed, identity = status()
+    require(re.fullmatch(VERSION, installed) and installed.split(".")[0] == target.split(".")[0]
+            and tuple(map(int, installed.split("."))) < tuple(map(int, target.split("."))),
+            "Expected an older native agent in the same major version")
+    run(bundle / "controller/hive.sh", "magnus-agent", "install", "--yes", "--non-interactive",
+        *options, env=env, stdin=subprocess.DEVNULL)
+    require(status() == (target, identity), "Native agent version or binding differs after upgrade")
+
+
 def invoke(args, meta):
     bundle = args.bundle.resolve()
     config = read(args.config)
@@ -310,7 +356,7 @@ def invoke(args, meta):
         extra = extra[1:]
     if extra and extra[0] == "magnus-agent":
         require(len(extra) > 1 and extra[1] in (
-            "status", "prepare-relay", "cutover-relay", "rollback-relay", "reopen-relay", "install"
+            "status", "prepare-relay", "cutover-relay", "rollback-relay", "reopen-relay", "install", "upgrade"
         ), "Unknown candidate node operation")
         if extra[1] == "install":
             require(kind == "agents" and len(extra) >= 4 and extra[2] in
@@ -326,7 +372,7 @@ def invoke(args, meta):
     require(not any(x.split("=")[0] in forbidden for x in extra), "Candidate options cannot be overridden")
     version = meta["target"] + "-" + meta["id"]
     file = manifest(bundle, meta["target"], kind)
-    command = [bundle / "controller/hive.sh", *extra, "--config", args.config.resolve(),
+    options = ["--config", args.config.resolve(),
                "--release", version, "--manifest", file, "--signature", signature(file),
                "--trust-key", args.trust.resolve()]
     env = candidate_environment(bundle)
@@ -338,7 +384,10 @@ def invoke(args, meta):
         if arg == "--ops-config":
             require(kind == "agents" and i + 1 < len(extra) and
                     read(Path(extra[i+1]))["release"] == version, "Supply the paired Ops lab config")
-    run(*command, env=env)
+    if extra[:2] == ["magnus-agent", "upgrade"]:
+        require(extra == ["magnus-agent", "upgrade", "--yes"], "Use candidate magnus-agent upgrade --yes")
+        return upgrade_native(bundle, meta, config, file, options, env)
+    run(bundle / "controller/hive.sh", *extra, *options, env=env)
     if args.proof:
         base = Path(config["hosts"][config["console"]["host"]]["directory"])
         receipt = read(base / "receipt.json")
