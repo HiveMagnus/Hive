@@ -6,6 +6,18 @@ All notable changes to this project are documented in this file. The format is b
 
 ## [Unreleased]
 
+## [4.1.1]
+
+### Fixed
+
+- Linked Agent upgrades preserve the service account that reads the ingress
+  configuration, including on installations managed by root. The controller
+  also verifies the original split records for eligible servers that predate
+  installer receipts.
+- This patch keeps the product images, native Agent package and reviewed
+  extensions from 4.1.0. Follow the [upgrade instructions](UPGRADING.md#suite-411-linked-agent-ingress)
+  before updating an older Agent server.
+
 ## [4.1.0]
 
 ### Upgrade

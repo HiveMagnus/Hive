@@ -91,47 +91,185 @@ provision() {
       ;;
   esac
 }
-# An Agent can use this one host action without the Ops Registry. Bind the
-# previous file to its installer receipt. A retry can finish the receipt write
-# only if both the current signed template and the previous bytes match.
+# The controller owns installation records. The ingress service, which drops
+# all capabilities, owns its own mode-0600 files. Never change that boundary.
+agent_record() {
+  [[ -f "$1" && ! -L "$1" && -O "$1" && $(stat -c %a:%h -- "$1") == 600:1 &&
+     "$1" == "$(realpath -e -- "$1")" ]] || die 'Unsafe linked Agent installation record'
+}
+agent_file() {
+  [[ -f "$1" && ! -L "$1" && "$1" == "$(realpath -e -- "$1")" &&
+     $(stat -c %u:%g:%a:%h -- "$1") == "$service:600:1" ]] || die 'Unsafe linked Agent ingress file or owner'
+}
+agent_hash() { sha256sum < "$1" | cut -d' ' -f1; }
+agent_manifest() {
+  local p=$1 manifest="$directory/manifest.$1.json" key="$directory/trust.$1.pub" sig="$directory/signature.$1"
+  [[ "$p" =~ ^[a-f0-9]{64}$ ]] || die 'Invalid Agent plan'
+  agent_record "$manifest"; agent_record "$key"; agent_record "$sig"
+  openssl pkeyutl -verify -pubin -inkey "$key" -rawin -in "$manifest" -sigfile "$sig" >/dev/null ||
+    die 'Stored Agent manifest signature differs'
+  jq -e --arg service "$service" '.kind=="agents" and .components.ingress.service.user==$service' "$manifest" >/dev/null ||
+    die 'The Agent ingress service owner changed'
+}
+
+# Check the installed release and ALL its pinned inputs. If a refresh was
+# interrupted after publishing the new file, replay only the retained old
+# template in memory, just as the isolated rehearsal does. Never repin here.
+check_agent_release() {
+  local owner="$directory/installation.json" active="$directory/receipt.json" live="$directory/compose.json"
+  local p stored manifest pin actual saved
+  agent_record "$owner"; agent_record "$active"; agent_record "$live"
+  p=$(jq -er .plan "$active")
+  agent_manifest "$p"
+  manifest="$directory/manifest.$p.json"
+  pin="$directory/deployment-inputs.$p.json"
+  agent_record "$pin"
+  saved="$directory/releases/$(jq -er '.version|select(test("^[0-9]+[.][0-9]+[.][0-9]+([-][A-Za-z0-9.-]+)?$"))' "$active")"
+  agent_record "$saved/trust"; agent_record "$saved/compose.json"
+  cmp -s "$saved/trust" "$directory/trust.$p.pub" && cmp -s "$saved/compose.json" "$live" ||
+    die 'Active Agent trust or Compose differs from the installed release'
+  stored=$(jq -er --arg id "$installation" --arg host "$host" --arg path "$base" --arg hash "$(agent_hash "$manifest")" \
+    --slurpfile owner "$owner" --slurpfile m "$manifest" --slurpfile compose "$live" --slurpfile pin "$pin" '
+    select(.schema==1 and .installation==$id and .host==$host and
+      $owner[0].schema==1 and $owner[0].installation==$id and $owner[0].host==$host and
+      ($owner[0].uuid|type=="string" and length>0) and .digest==$hash and
+      .controllerSourceSHA256==$m[0].controllerSHA256 and .version==$m[0].version and
+      $pin[0].schema==1 and $pin[0].sha256==.deploymentInputSHA256 and
+      ($compose[0].services.ingress | .image==$m[0].components.ingress.image and
+        .user==$m[0].components.ingress.service.user and
+        ([.volumes[] | select(.target=="/config")] |
+        length==1 and .[0].source==$path and .[0].type=="bind" and .[0].read_only==true))) |
+    .deploymentInputSHA256 | select(test("^[a-f0-9]{64}$"))
+  ' "$active") || die 'Agent deployment does not match its signed installation'
+  actual=$(deployment_inputs_digest "$live") || die 'Cannot read Agent deployment inputs'
+  if [[ "$actual" != "$stored" ]]; then
+    [[ "$current" == "$sha" ]] || die 'Unreviewed Agent deployment input change'
+    agent_file "$previous"
+    actual=$(input=$(jq -c --arg prior "$(base64 -w0 < "$previous")" \
+      '.operation="rehearse" | .ingressTemplate=$prior' <<< "$input") deployment_inputs_digest "$live") ||
+      die 'Cannot check Agent input recovery'
+    [[ "$actual" == "$stored" ]] || die 'Agent deployment inputs differ beyond the signed ingress change'
+  fi
+}
+
+# A 4.0.3 split promoted an existing Agent store without running the fresh
+# initializer. An operator can supply the retained, completed bridge on this
+# host. Bind its promotion to this Agent and the original signed controller.
+# The three digests identify the signed public bridge, Agent and its rendered
+# Agent Caddyfile. A different split requires its own evidence review.
+check_split_ingress() {
+  local source=$1 journal="$1/transaction.json" archive stage p
+  [[ "$source" =~ ^/[A-Za-z0-9_./-]+$ && "$source" != "$directory" && -d "$source" && -O "$source" &&
+     "$source" == "$(realpath -e -- "$source")" && $(stat -c %a -- "$source") == 700 ]] ||
+    die 'Specify a protected retained split directory on the Agent host'
+  agent_record "$journal"
+  archive=$(jq -er --argjson request "$(jq -ce '{directory,installation,host,origin,agentServerId}' <<< "$input")" '
+    select(.schema==1 and .operation=="migrate-split" and .phase=="complete" and .version=="3.25.9" and
+      .split.finished==true and .split.agentFilesReady==true and
+      .split.agentTarget==($request|{directory,installation,host,origin}) and
+      .split.sourceBridge.manifestDigest=="664fc1a0ad5af75d0035cfa7aa6f1927604a26b0d08663c6e1aca397b8b7a392" and
+      (.split.sourceBridge.installedPlanDigest|test("^[a-f0-9]{64}$")) and
+      (.split.sourceBridge.installationUUID|type=="string" and length>0) and
+      .split.agentPromotion.sourceBridge==.split.sourceBridge and
+      ($request.agentServerId|type=="string" and length>0) and
+      .split.agentPromotion.agentServerId==$request.agentServerId and
+      .split.agentPromotion.schema==1 and .split.agentPromotion.kind=="agents" and
+      (.split.qualifiedArchiveSHA256|test("^[a-f0-9]{64}$")) and
+      .split.agentPromotion.archiveSHA256==.split.qualifiedArchiveSHA256) |
+    .split.archive | select(test("^before-split-[0-9]{14}-[a-f0-9]{8}$"))
+  ' "$journal") || die 'A completed matching Agent split is required'
+  stage="$source/split-agents.$archive"
+  [[ -d "$stage" && -O "$stage" && $(stat -c %a -- "$stage") == 700 ]] || die 'Unsafe split promotion directory'
+  agent_record "$stage/promotion.json"; agent_record "$stage/compose.json"
+  agent_file "$stage/config/ingress/Caddyfile"
+  p=$(jq -er --slurpfile journal "$journal" --arg hash "$(agent_hash "$stage/compose.json")" '
+    select(.promotion==$journal[0].split.agentPromotion and .promotion.composeSHA256==$hash) |
+    .promotion.planDigest' "$stage/promotion.json") || die 'Split promotion or Compose changed'
+  agent_manifest "$p"
+  [[ $(agent_hash "$directory/manifest.$p.json") == 93e43c980a054c71dea78e0fb7afec1cf46c118d51fec22c6d7d086eaa533987 &&
+     $(agent_hash "$directory/trust.$p.pub") == fc4ec4d5f5fb6353e0eb87048b56c11555a08faa007c1fc4c33ea52f64842fc2 &&
+     $(agent_hash "$stage/config/ingress/Caddyfile") == fdf89b5fe2bc53f9b7f7b7c492b939cc0a44df7992ebd949950f73c02fa5021b ]] ||
+    die 'The original signed split Agent release and template must match'
+  jq -e --arg base "$base" --slurpfile m "$directory/manifest.$p.json" '
+    .services.ingress | .image==$m[0].components.ingress.image and .user==$m[0].components.ingress.service.user and
+    any(.volumes[]; .target=="/config" and .source==$base and .type=="bind" and .read_only==true)
+  ' "$stage/compose.json" >/dev/null || die 'The split ingress belongs to a different installation'
+  jq -nc --arg id "$installation" --arg host "$host" --arg path "$file" --arg plan "$p" \
+    --arg hash "$(agent_hash "$stage/config/ingress/Caddyfile")" --arg proof "$(agent_hash "$journal")" \
+    --slurpfile owner "$directory/installation.json" '
+    {schema:1,source:"migrate-split",installation:$id,host:$host,uuid:$owner[0].uuid,
+     splitPlan:$plan,transactionSHA256:$proof,files:{($path):$hash}}'
+}
+
 refresh_agent_ingress() (
   local base="$directory/config/ingress" record="$directory/config/.initializer/receipt.json"
-  local file="$base/Caddyfile" previous="$base/Caddyfile.previous" template prior sha scratch path
+  local file="$base/Caddyfile" previous="$base/Caddyfile.previous" template prior sha scratch current
+  local service installation source receipt split="$directory/config/.split-ingress.json"
   jq -e '.kind=="agents" and .placements["hive-registry"]==null and
     .console.host==.host and .placements.ingress.configDirectory==(.directory+"/config/ingress")' <<< "$input" >/dev/null ||
     die 'Invalid linked Agent ingress placement'
-  [[ "$base" == "$(realpath -e -- "$base")" && "$record" == "$(realpath -e -- "$record")" ]] ||
-    die 'Unexpected linked Agent configuration path'
-  for path in "$file" "$record"; do
-    [[ -f "$path" && -O "$path" && ! -L "$path" && $(stat -c %a:%h "$path") == 600:1 ]] ||
-      die 'Expected protected installer-owned Agent ingress and receipt'
-  done
+  service=$(jq -er '.registry.serviceUser | select(test("^[0-9]+:[0-9]+$"))' <<< "$input")
+  installation=$(jq -er .installation <<< "$input")
+  source=$(jq -r '.registry.splitIngressSource // ""' <<< "$input")
+  [[ -d "$directory/config" && -O "$directory/config" && $(stat -c %a "$directory/config") == 700 &&
+     $(stat -c %u:%g:%a "$base") == "$service:700" ]] || die 'Unexpected Agent configuration directory owner or mode'
+  agent_file "$file"
   template=$(jq -er .ingressTemplate <<< "$input" | base64 -d)
   grep -Fq 'reverse_proxy unix//run/hive-node/agent.sock' <<< "$template" &&
     grep -Fq 'HIVE_OPS_IDENTITY_ORIGIN' <<< "$template" &&
     ! grep -Fq 'hive-registry:8095' <<< "$template" || die 'Expected the signed Agent ingress template'
-  prior=$(jq -er --arg host "$host" --arg id "$(jq -er .installation <<< "$input")" --arg path "$file" '
-    select(.schema==1 and .phase=="complete" and .host==$host and .installation==$id) |
-    .files[$path] | select(test("^[a-f0-9]{64}$"))' "$record") || die 'Missing Agent ingress ownership receipt'
   sha=$(printf '%s\n' "$template" | sha256sum | cut -d " " -f1)
-  scratch=$(mktemp -d "$base/.refresh.XXXXXXXX")
-  trap 'rm -f -- "$scratch/current" "$scratch/previous" "$scratch/receipt"; rmdir -- "$scratch"' EXIT
-  if cmp -s "$file" <(printf '%s\n' "$template"); then
-    [[ "$prior" != "$sha" ]] || return 0
-    [[ -f "$previous" && ! -L "$previous" && -O "$previous" && $(stat -c %a:%h "$previous") == 600:1 &&
-       "$(sha256sum "$previous" | cut -d " " -f1)" == "$prior" ]] || die 'Cannot verify interrupted Agent ingress refresh'
+  current=$(agent_hash "$file")
+  check_agent_release
+
+  if [[ -e "$directory/config/.initializer" || -L "$directory/config/.initializer" ]]; then
+    [[ -z "$source" && ! -e "$split" && ! -L "$split" && -O "$directory/config/.initializer" &&
+       $(stat -c %a "$directory/config/.initializer") == 700 ]] || die 'Ambiguous Agent ingress ownership'
+    agent_record "$record"
+    receipt=$(jq -ce 'select(.phase=="complete")' "$record") || die 'Missing completed Agent initialization'
   else
-    [[ ! -L "$previous" && ! -d "$previous" && "$(sha256sum "$file" | cut -d " " -f1)" == "$prior" ]] ||
+    record=$split
+    if [[ -e "$record" || -L "$record" ]]; then
+      agent_record "$record"
+      receipt=$(jq -ce --slurpfile owner "$directory/installation.json" '
+        select(.source=="migrate-split" and .uuid==$owner[0].uuid and
+          (.splitPlan|test("^[a-f0-9]{64}$")) and (.transactionSHA256|test("^[a-f0-9]{64}$")))
+      ' "$record") || die 'Invalid split Agent ingress record'
+    else
+      [[ -n "$source" && $(jq -er .operation <<< "$input") == upgrade ]] ||
+        die 'Missing Agent initializer. For a verified split supply HIVE_SPLIT_INGRESS_SOURCE on upgrade'
+      receipt=$(check_split_ingress "$source") || die 'Cannot prove original split Agent ownership'
+    fi
+  fi
+  prior=$(jq -er --arg host "$host" --arg id "$installation" --arg path "$file" '
+    select(.schema==1 and .host==$host and .installation==$id) |
+    .files[$path] | select(test("^[a-f0-9]{64}$"))' <<< "$receipt") || die 'Missing Agent ingress ownership receipt'
+
+  # Use a controller-owned staging directory, outside the service-writable
+  # mount. No controller receipt or private scratch file is exposed to ingress.
+  scratch=$(mktemp -d "$directory/config/.refresh.XXXXXXXX")
+  trap 'rm -f -- "$scratch/current" "$scratch/previous" "$scratch/receipt"; rmdir -- "$scratch"' EXIT
+  if [[ "$current" == "$sha" ]]; then
+    [[ "$prior" != "$sha" ]] || return 0
+    agent_file "$previous"
+    [[ "$(agent_hash "$previous")" == "$prior" ]] || die 'Cannot verify interrupted Agent ingress refresh'
+  else
+    [[ ! -L "$previous" && ! -d "$previous" && "$current" == "$prior" ]] ||
       die 'Unreviewed Agent ingress change. Preserve the file and reconcile with the installation receipt'
     cp -p -- "$file" "$scratch/previous"
+    agent_file "$scratch/previous"
+    [[ $(agent_hash "$scratch/previous") == "$prior" ]] || die 'The Agent ingress changed during refresh'
     printf '%s\n' "$template" > "$scratch/current"
+    if [[ "$(stat -c %u:%g "$scratch/current")" != "$service" ]]; then chown "$service" "$scratch/current"; fi
     chmod 0600 "$scratch/current"
     sync -f "$scratch/current"
     mv -T -- "$scratch/previous" "$previous"
     mv -T -- "$scratch/current" "$file"
   fi
-  jq --arg path "$file" --arg sha "$sha" '.files[$path]=$sha' "$record" > "$scratch/receipt"
-  chmod 0600 "$scratch/receipt"
+  agent_file "$file"
+  [[ $(agent_hash "$file") == "$sha" ]] || die 'The signed Agent ingress was not installed'
+  jq --arg path "$file" --arg sha "$sha" '.files[$path]=$sha' <<< "$receipt" > "$scratch/receipt"
+  chmod 600 "$scratch/receipt"
   sync -f "$scratch/receipt"
   mv -T -- "$scratch/receipt" "$record"
   sync -f "$directory/config"

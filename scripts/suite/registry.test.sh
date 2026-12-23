@@ -166,6 +166,7 @@ jq 'del(.components.oathweave)' "$temporary/config.json" > "$temporary/no-identi
 # The linked Agent uses the Ops Registry. Its own proxy still belongs to its
 # signed controller and cannot keep the template from the first install.
 (
+  umask 077
   local_dir="$temporary/linked-agent"
   mkdir -p "$local_dir/config/ingress" "$local_dir/config/.initializer"
   jq --arg dir "$local_dir" '.kind="agents" | del(.components["hive-registry"]) |
@@ -179,6 +180,99 @@ jq 'del(.components.oathweave)' "$temporary/config.json" > "$temporary/no-identi
     --arg id "$HIVE_ID" '{schema:1,phase:"complete",host:"control",installation:$id,files:{($path):$sha}}' > "$receipt"
   chmod 600 "$receipt" "$caddyfile"
   cp -p "$receipt" "$local_dir/prior-receipt"
+  # Generate an installed, signed predecessor with its own deployment input pin.
+  source "$ROOT/scripts/suite/input-artifacts-host.sh"
+  directory=$local_dir
+  installation=$HIVE_ID
+  active=$(printf 'a%.0s' {1..64})
+  old="$directory/manifest.$active.json"
+  jq '.kind="agents" | .controllerSHA256=("c"*64)' "$HIVE_MANIFEST" > "$old"
+  sign "$old"; mv "$old.sig" "$directory/signature.$active"
+  cp "$HIVE_TRUST_KEY" "$directory/trust.$active.pub"
+  jq -nc --arg id "$HIVE_ID" '{schema:1,installation:$id,uuid:"fixture",host:"control"}' > "$directory/installation.json"
+  jq --arg base "$directory/config/ingress" '
+    {services:{ingress:{image:.components.ingress.image,user:.components.ingress.service.user,
+      volumes:[{target:"/config",type:"bind",source:$base,read_only:true}]}}}
+  ' "$old" > "$directory/compose.json"
+  mkdir -p "$directory/releases/0.1.0"
+  cp "$directory/trust.$active.pub" "$directory/releases/0.1.0/trust"
+  cp "$directory/compose.json" "$directory/releases/0.1.0/"
+  pin=$(deployment_inputs_digest "$directory/compose.json")
+  jq -nc --arg pin "$pin" '{schema:1,sha256:$pin}' > "$directory/deployment-inputs.$active.json"
+  jq -nc --arg p "$active" --arg id "$HIVE_ID" --arg sha "$pin" --arg digest "$(sha256sum < "$old" | cut -d" " -f1)" '
+    {schema:1,host:"control",installation:$id,version:"0.1.0",controllerSourceSHA256:("c"*64),plan:$p,
+     deploymentInputSHA256:$sha,digest:$digest}
+  ' > "$directory/receipt.json"
+  reject_refresh() {
+    local message=$1 before
+    before=$(sha256sum "$caddyfile")
+    if ( HIVE_OPERATION=upgrade hive_registry_refresh_ingress ) 2>"$temporary/rejected"; then fail "$message"; fi
+    [[ $(sha256sum "$caddyfile") == "$before" ]] || fail 'Refused ingress refresh changed the live file'
+  }
+  mv "$receipt" "$temporary/held"
+  reject_refresh 'Missing initialization receipt was accepted'
+  mv "$temporary/held" "$receipt"
+  printf 'unexpected\n' > "$directory/config/ingress/unknown"
+  reject_refresh 'Unrelated input drift was accepted'
+  unlink "$directory/config/ingress/unknown"
+  cp "$directory/signature.$active" "$temporary/prior-signature"
+  printf 'invalid' > "$directory/signature.$active"
+  reject_refresh 'An invalid predecessor signature was accepted'
+  cp "$temporary/prior-signature" "$directory/signature.$active"
+  printf ' ' >> "$directory/compose.json"
+  reject_refresh 'Changed active Compose was accepted'
+  cp "$directory/releases/0.1.0/compose.json" "$directory/compose.json"
+  cp "$directory/deployment-inputs.$active.json" "$temporary/pin"
+  jq '.sha256=("d"*64)' "$temporary/pin" > "$directory/deployment-inputs.$active.json"
+  reject_refresh 'Changed deployment input pin was accepted'
+  cp "$temporary/pin" "$directory/deployment-inputs.$active.json"
+  jq '.installation="other"' "$local_dir/prior-receipt" > "$receipt"
+  reject_refresh 'Another installation receipt was accepted'
+  cp "$local_dir/prior-receipt" "$receipt"
+  ln "$caddyfile" "$temporary/other"
+  reject_refresh 'Hard-linked ingress was accepted'
+  unlink "$temporary/other"
+  chmod 644 "$caddyfile"
+  reject_refresh 'Exposed ingress was accepted'
+  chmod 600 "$caddyfile"
+  HIVE_SPLIT_INGRESS_SOURCE=$temporary reject_refresh 'An initializer could be superseded by a split'
+  # A missing fresh initializer alone never identifies a completed split.
+  (
+    mv "$local_dir/config/.initializer" "$temporary/original-init"
+    reject_refresh 'Missing split proof was accepted'
+    grep -q 'HIVE_SPLIT_INGRESS_SOURCE' "$temporary/rejected"
+    HIVE_SPLIT_INGRESS_SOURCE=$temporary/bridge
+    bridge=$HIVE_SPLIT_INGRESS_SOURCE
+    archive=before-split-20260101000000-aabbccdd
+    stage="$bridge/split-agents.$archive"
+    mkdir -p "$stage/config/ingress"
+    jq '.ops={url:"https://ops.example.com",caFile:"/test/ca",agentServerId:"registered"}' \
+      "$HIVE_CONFIG" > "$temporary/from-split.json"
+    HIVE_CONFIG=$temporary/from-split.json
+    cp "$caddyfile" "$stage/config/ingress/Caddyfile"
+    cp "$local_dir/compose.json" "$stage/"
+    jq --arg archive "$archive" --arg agent "$active" --arg sha "$(sha256sum < "$stage/compose.json" | cut -d" " -f1)" \
+      --arg bridge "$(sha256sum < "$ROOT/releases/3.25.9.json" | cut -d" " -f1)" '
+      {installationUUID:"legacy",installedPlanDigest:("c"*64),manifestDigest:$bridge} as $source |
+      {schema:1,operation:"migrate-split",phase:"complete",version:"3.25.9",split:{
+        archive:$archive,finished:true,agentFilesReady:true,sourceBridge:$source,qualifiedArchiveSHA256:("b"*64),
+        agentTarget:{installation,host:"control",directory:.hosts.control.directory,origin},
+        agentPromotion:{schema:1,kind:"agents",agentServerId:"registered",sourceBridge:$source,
+          archiveSHA256:("b"*64),planDigest:$agent,composeSHA256:$sha}}}
+    ' "$HIVE_CONFIG" > "$bridge/transaction.json"
+    jq '{promotion:.split.agentPromotion}' "$bridge/transaction.json" > "$stage/promotion.json"
+    reject_refresh 'An unrelated historical release or unrecorded template was accepted'
+    grep -q 'original signed split Agent release' "$temporary/rejected"
+    printf ' ' >> "$stage/compose.json"
+    reject_refresh 'A changed split payload was accepted'
+    grep -q 'promotion or Compose changed' "$temporary/rejected"
+    jq '.split.agentTarget.installation="other"' "$bridge/transaction.json" > "$bridge/foreign"
+    mv "$bridge/foreign" "$bridge/transaction.json"
+    reject_refresh 'A split from a different installation was accepted'
+    grep -q 'completed matching Agent split' "$temporary/rejected"
+    [[ ! -e "$local_dir/config/.split-ingress.json" ]]
+    mv "$temporary/original-init" "$local_dir/config/.initializer"
+  )
   hive_ingress_template | base64 -d > "$temporary/wanted-agent"
   HIVE_OPERATION=rehearse hive_registry_provision
   cmp -s "$temporary/wanted-agent" <(base64 -d <<< "${HIVE_BOOTSTRAP_INGRESS:-}") ||
@@ -189,6 +283,10 @@ jq 'del(.components.oathweave)' "$temporary/config.json" > "$temporary/no-identi
   grep -q '/run/hive-node/agent.sock' "$caddyfile" || fail 'Agent callback missing after upgrade'
   ! grep -q 'hive-registry:8095' "$caddyfile" || fail 'Agent received Ops management routes'
   [[ ! -e "$local_dir/config/hive-registry" ]] || fail 'Agent got local Registry credentials'
+  HIVE_OPERATION=upgrade hive_registry_refresh_ingress
+  printf 'changed' > "$caddyfile.previous"
+  reject_refresh 'An interrupted upgrade accepted an unrelated prior template'
+  printf 'previous Agent template\n' > "$caddyfile.previous"
   # A crash between the file and receipt renames must be recoverable without
   # approving an unrelated edit or losing the original rollback copy.
   cp -p "$local_dir/prior-receipt" "$receipt"

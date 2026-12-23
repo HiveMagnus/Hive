@@ -49,6 +49,7 @@ hive_audit_collection_provision() { :; }
 hive_security_inventory_provision() { :; }
 hive_checklist_report() { :; }
 HIVE_ROOT=$root
+HIVE_MANIFEST=$root/releases/agents/4.0.20.json
 
 hive_registry_configuration upgrade
 (hive_lifecycle upgrade)
