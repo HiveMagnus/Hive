@@ -101,10 +101,24 @@ can be omitted. A stores-only backup cannot restore a native profile. Rehearse
 a coordinated backup before upgrading and keep the original signed pair. To recover the previous Agent release,
 use the verified pre-change archive and its original signed controller.
 
+For 4.1.1, use the ordinary upgrade command above on installations with
+an initializer receipt. The service reading the ingress file may have a
+different owner from the controller that manages the receipt. Keep both
+owners and the original file permissions.
+
+An Agent created by a completed 4.0.3 split may never have had an initializer
+receipt. For that installation only, set `HIVE_SPLIT_INGRESS_SOURCE` for the
+upgrade to the absolute path of the retained source suite on the Agent host.
+Verify the original split transaction, promotion record, signed Agent release
+and deployment input pins before proceeding. Preserve the previous file and
+the upgrade evidence. If proof is missing, stop and recover it from the
+matching installation. Never copy another server's receipt, change ownership
+to force a match or repeat the split.
+
 ### Rehearsing a 4.0.20 Agent archive after 4.1.0
 
-The 4.1.0 upgrade refreshes the signed Agent Caddyfile before taking its
-automatic stopped backup. When staging a rehearsal, the 4.0.20 controller
+The 4.1.0 and 4.1.1 upgrades refresh the signed Agent Caddyfile before
+taking the automatic stopped backup. When staging a rehearsal, the 4.0.20 controller
 checks the current file against the original installation plan. A changed
 input stops staging before quiescence. Preserve the original configuration
 and all plan receipts.

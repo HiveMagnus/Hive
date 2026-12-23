@@ -110,7 +110,11 @@ hive_registry_action() {
   # A prefix assignment would export the request into every subprocess's environment.
   local HIVE_REGISTRY_INPUT=$input
   export -n HIVE_REGISTRY_INPUT
-  HIVE_HOST_ACTION=$action hive_host "$host" "$(cat "$HIVE_ROOT/scripts/suite/registry-host.sh")"
+  local -a files=("$HIVE_ROOT/scripts/suite/registry-host.sh")
+  if [[ "$action" == registry-refresh-ingress ]]; then
+    files=("$HIVE_ROOT/scripts/suite/input-artifacts-host.sh" "${files[@]}")
+  fi
+  HIVE_HOST_ACTION=$action hive_host "$host" "$(cat "${files[@]}")"
 }
 
 # Creates the protected credentials and environment, once. Stable across retries.
@@ -149,7 +153,11 @@ hive_registry_refresh_ingress() {
     host=$(jq -er '.components.ingress.host | select(.!=null)' "$HIVE_CONFIG") ||
       hive_die 'A linked Agent requires its own ingress host'
     HIVE_BOOTSTRAP_INGRESS=$(hive_ingress_template)
-    hive_registry_action "$host" registry-refresh-ingress ||
+    local request
+    request=$(jq -ce --arg source "${HIVE_SPLIT_INGRESS_SOURCE:-}" '
+      {serviceUser:.components.ingress.service.user,splitIngressSource:$source}' "$HIVE_MANIFEST") ||
+      hive_die 'Cannot identify the signed Agent ingress owner'
+    hive_registry_action "$host" registry-refresh-ingress "$request" ||
       hive_die 'Cannot refresh the linked Agent ingress. Check the installed configuration and its initialization receipt.'
     return
   fi

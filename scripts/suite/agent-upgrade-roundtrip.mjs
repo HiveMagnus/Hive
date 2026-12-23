@@ -9,7 +9,7 @@ async function upgradeAgent({ ops, agent }, { output, from, to, rollback = true 
   const old = join(output, 'previous/controller');
   const current = join(output, 'controller');
   const recovery = join(output, 'recovery-config.json');
-  const reviewIngress = from === '4.0.20' && to === '4.1.0';
+  const reviewIngress = from === '4.0.20' && ['4.1.0', '4.1.1'].includes(to);
   function command(directory, version, ...args) {
     const config = reviewIngress && args[0] === 'rehearse' ? recovery : agent.config;
     const result = spawnSync('./hive.sh', [...args, '--config', config, '--release', version, '--non-interactive', '--yes'],
@@ -72,7 +72,7 @@ async function upgradeAgent({ ops, agent }, { output, from, to, rollback = true 
     // and reconciliation require the original archived configuration.
     if (reviewIngress) {
       execFileSync('bash', [join(import.meta.dirname, '../ci/split/review-agent-recovery.sh'),
-        output, agent.id, archive], { stdio: 'inherit' });
+        output, agent.id, archive, to], { stdio: 'inherit' });
       const source = JSON.parse(readFileSync(agent.config, 'utf8'));
       writeFileSync(recovery, JSON.stringify({ ...source, configurationRevision: 'archive-' + archive }),
         { mode: 0o600, flag: 'wx' });

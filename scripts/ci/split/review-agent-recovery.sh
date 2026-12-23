@@ -6,6 +6,8 @@ umask 077
 output=$1
 installation=$2
 archive=$3
+version=$4
+[[ "$version" == 4.1.0 || "$version" == 4.1.1 ]]
 [[ "$installation" =~ ^agents-[a-f0-9]{10}$ && "$archive" =~ ^pre-upgrade-[0-9]{14}-[a-f0-9]{8}$ ]]
 directory="$output/$installation"
 cd "$directory"
@@ -14,7 +16,7 @@ old="$output/previous/controller"
 new="$output/controller"
 backup="backups/$archive/state.tar.gz"
 oldplan=$(jq -er 'select(.verified and .release.version=="4.0.20") | .release.plan' "backups/$archive/receipt.json")
-newplan=$(jq -er 'select(.version=="4.1.0") | .plan' receipt.json)
+newplan=$(jq -er --arg version "$version" 'select(.version==$version) | .plan' receipt.json)
 [[ "$oldplan" =~ ^[a-f0-9]{64}$ && "$newplan" =~ ^[a-f0-9]{64}$ && "$oldplan" != "$newplan" ]]
 template() (
   HIVE_ROOT=$1

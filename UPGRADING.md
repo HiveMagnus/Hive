@@ -1,5 +1,27 @@
 # Upgrading Hive
 
+## Suite 4.1.1 Linked Agent ingress
+
+Upgrade Ops first. Verify direct sign-in, Fleet, the existing links and signed
+heartbeats before updating each linked Agent server separately. Use each
+installation's own configuration and signed controller. Keep the previous
+controllers, original configurations, stopped backups and isolated rehearsals.
+
+- **From 4.1.0**, this controller patch adds no product migrations. Leave
+  `--allow-migrations` off.
+- **From 4.0.20**, follow the [4.1.0 migration review](#suite-410-shared-https-and-fleet-operations)
+  and target 4.1.1 directly. Only enable migrations on Ops after reviewing
+  and approving the pending Magnus callback journal. An Agent upgrade does
+  not require that journal.
+
+The controller checks the active ingress file and its ownership before
+refreshing it. An Agent created by the original 4.0.3 split may have no
+initializer receipt. See [the linked Agent procedure](deployment/AGENT_SERVERS.md#upgrading-an-existing-agent-server)
+for the required evidence. Stop on unexpected input or ownership changes.
+Keep the issuer, access rules, node credentials and callback registrations
+unchanged. Verify each upgraded server's signed receipt, ingress, health,
+link and inventory sync before proceeding.
+
 ## Suite 4.1.0 Shared HTTPS and Fleet operations
 
 For an installation on 4.0.20, upgrade Ops first and then each linked Agent
