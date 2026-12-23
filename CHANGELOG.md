@@ -6,6 +6,33 @@ All notable changes to this project are documented in this file. The format is b
 
 ## [Unreleased]
 
+## [4.2.0]
+
+### Added
+
+- Ardent 3.11.0 supports per-context tool and network grants in
+  `task_access`. Existing profiles keep their grants until an operator sets
+  a policy. Fleet and Studio show the authenticated access report.
+- Emberpath 2.18.0 supports restricted inference keys for allowed models
+  and providers, text and local function tools. Previews stay local.
+  Shadow classification requires explicit consent. HiveXUI 0.33.0 lets
+  administrators review and edit key policy.
+
+### Fixed
+
+- Ardent, Emberpath, Oathweave 2.15.1 and Magnus 5.2.0 release stream
+  resources when discarding HEAD responses. Invalid key metadata remains
+  actionable after identity verification.
+- ArdentStudio 0.17.1 uses the Magnus 5.2.0 contracts.
+
+### Upgrade
+
+From 4.1.1, upgrade Ops first and verify each linked server before
+updating it. Verify the native Magnus Agent, then stop profiles and
+update their Ardent package. Review the
+[upgrade steps](UPGRADING.md#suite-420-agent-access-and-restricted-inference)
+before changing profile access or inference policy.
+
 ## [4.1.1]
 
 ### Fixed

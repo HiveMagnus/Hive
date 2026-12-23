@@ -1,5 +1,44 @@
 # Upgrading Hive
 
+## Suite 4.2.0 Agent access and restricted inference
+
+From 4.1.1, upgrade Ops first. This path adds no database migration. Leave
+`--allow-migrations` off. Preserve each signed controller and its configuration.
+Verify stopped backups and rehearse recovery separately. For native profiles,
+supply the paired Ops configuration as described in [Backups](deployment/BACKUPS.md#magnus-managed-native-profiles).
+
+1. Check Ops sign-in, Fleet, inventory sync and signed heartbeats while the
+   linked Agent servers still run 4.1.1. Verify the node identity before
+   updating each Agent server with its own configuration. Pass
+   `--ops-config` with the verified Ops configuration for an installer-owned
+   native Agent. Before planning, make a protected copy of each installation
+   file for the target version. Set its `release` to `4.2.0`. Keep those
+   exact bytes for upgrade, doctor, link sync and recovery. The plan digest
+   includes the file bytes. Even reformatting the file after activation
+   changes the digest. Use the original files for rollback.
+2. On the linked Agent host, run
+   `./hive.sh magnus-agent install --config FILE --release 4.2.0` with the
+   target Agent configuration. This is a local package update. An already
+   bound node keeps its key. Verify version 5.2.0 with `magnus-agent status`
+   and confirm the node is online in Fleet. Check each Ardent installation. Stop its profiles
+   before updating the package to 3.11.0. Check the staged and installed
+   versions before restarting profiles. Keep archives for extensions with
+   exact peer requirements. The native agent includes reviewed Lucent
+   0.4.0, 0.5.0 and 0.6.0 combinations for this core. Supplemental list 5
+   is unchanged.
+3. Review the access report in Fleet and Studio. Configure
+   [Ardent task access](https://github.com/HiveMagnus/Ardent/blob/v3.11.0/docs/configuration.md#task-access)
+   on the host. Profiles without `task_access` retain their existing grants.
+4. Review Emberpath keys. For restricted inference, specify the allowed
+   models and providers and use text and local function tools. Routing
+   previews stay local. Shadow decisions require an explicit opt-in and
+   remain subject to the key restrictions.
+
+Run doctor and verify browser access, product readiness and an authenticated
+callback for each server. For a linked Agent use the rehearsed recovery
+procedure in [Backups](deployment/BACKUPS.md). Keep both sides of the link
+and their keys together during recovery.
+
 ## Suite 4.1.1 Linked Agent ingress
 
 Upgrade Ops first. Verify direct sign-in, Fleet, the existing links and signed
