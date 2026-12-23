@@ -227,6 +227,58 @@ class CandidateTest(unittest.TestCase):
         ):
             self.assertNotEqual(subprocess.call(command + [kind, candidate_file, sigfile, self.trust]), 0)
 
+    def test_native_upgrade_only_updates_an_existing_candidate_binding(self):
+        meta = rc.verify(self.bundle, self.trust)
+        folder = self.base / "active"
+        folder.mkdir()
+        args = SimpleNamespace(bundle=self.bundle, trust=self.trust, config=folder / "installation.json",
+                               extra=["magnus-agent", "upgrade", "--yes"], proof=None)
+        origin = "https://ops.example.test"
+        config = dict(kind="agents", release=self.label, installation="agents", ops=dict(url=origin),
+                      console=dict(host="local"), hosts=dict(local=dict(target="local", directory=str(folder))))
+        rc.write(args.config, config)
+        file = rc.manifest(self.bundle, self.version, "agents")
+        rc.write(folder / "transaction.json", dict(phase="complete"))
+        rc.write(folder / "receipt.json", dict(version=self.label, controllerSourceSHA256=meta["controller"],
+                                               installation="agents", digest=rc.digest(file), plan="1"*64))
+        identity = dict(state="bound", nodeId="fixture", keyFingerprint="fixture")
+        before = dict(installedVersion="4.5.0", service="active", controlApiUrl=origin, nodeCredential=identity)
+        after = dict(before, installedVersion=rc.read(file)["agentPackage"]["version"])
+        link = dict(status="active", serverId="agents")
+
+        def trial(old=before, new=after, plan="1"*64, connection=link):
+            results = [dict(planDigest=plan), connection, old, {}, new]
+            return patch.object(rc, "run", side_effect=[SimpleNamespace(stdout=json.dumps(x)) for x in results])
+
+        with trial() as commands:
+            rc.invoke(args, meta)
+            self.assertEqual(commands.call_count, 5)
+            change = commands.call_args_list[3]
+            self.assertEqual(change.args[1:5], ("magnus-agent", "install", "--yes", "--non-interactive"))
+            self.assertIn(file, change.args)
+            self.assertIn(self.trust, change.args)
+            self.assertEqual(change.kwargs["stdin"], subprocess.DEVNULL)
+        for options in (dict(plan="2"*64), dict(connection=dict(link, status="pending")),
+                        dict(connection=dict(link, serverId="other")), dict(old=dict(before, service="inactive")),
+                        dict(old=dict(before, nodeCredential=dict(identity, state="unbound"))),
+                        dict(old=dict(before, controlApiUrl="https://other.example.test")),
+                        dict(old=after), dict(old=dict(before, installedVersion="4.9.0")),
+                        dict(old=dict(before, installedVersion="3.5.0"))):
+            with self.subTest(options=options), trial(**options) as commands, self.assertRaises(ValueError):
+                try:
+                    rc.invoke(args, meta)
+                finally:
+                    self.assertLessEqual(commands.call_count, 3)
+        for changed in (before, dict(after, nodeCredential=dict(identity, nodeId="different")),
+                        dict(after, nodeCredential=dict(identity, keyFingerprint="different"))):
+            with trial(new=changed), self.assertRaises(ValueError):
+                rc.invoke(args, meta)
+        for flags in ([], ["--yes", "--host", "other"], ["--yes", "--enrollment-token-file", "secret"]):
+            args.extra = ["magnus-agent", "upgrade", *flags]
+            with trial() as commands, self.assertRaises(ValueError):
+                rc.invoke(args, meta)
+            commands.assert_not_called()
+
     def test_controller_plans_and_stable_isolation(self):
         for kind in rc.KINDS:
             path = rc.manifest(self.bundle, self.version, kind)
