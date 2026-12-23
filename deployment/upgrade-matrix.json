@@ -599,6 +599,13 @@
       "flag": "no",
       "note": "Upgrade Ops first, then each linked Agent separately. Verify the signed ingress file, service health and inventory sync.",
       "upgrading": "suite-411-linked-agent-ingress"
+    },
+    {
+      "to": "4.2.0",
+      "from": "4.1.1 Ops and Agents",
+      "flag": "no",
+      "note": "Upgrade Ops first. Verify mixed-version links before updating each Agent server, its native Magnus Agent and the managed Ardent package.",
+      "upgrading": "suite-420-agent-access-and-restricted-inference"
     }
   ]
 }
