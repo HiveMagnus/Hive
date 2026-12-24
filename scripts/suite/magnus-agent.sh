@@ -52,6 +52,12 @@ hive_magnus_reviewed_extensions() {
       signature=$published.sig
       break
     done
+    if [[ -f "$list.publisher.sig" && ! -L "$list.publisher.sig" ]]; then
+      openssl pkeyutl -verify -pubin -inkey "$HIVE_ROOT/trust/publisher.pub" -rawin \
+        -in "$list" -sigfile "$list.publisher.sig" >/dev/null 2>&1 ||
+        hive_die 'The separate reviewed-extension approval does not match the stable publisher and exact list'
+      signature=$list.publisher.sig
+    fi
     [[ -n "$signature" ]] || hive_die 'The candidate reviewed-extension list has no matching stable publisher signature; the native agent was not changed'
   fi
   jq -nc --argjson pin "$pin" --arg list "$(base64 -w0 "$list")" --arg signature "$(base64 -w0 "$signature")" '{version:$pin.version,sha256:$pin.sha256,list:$list,signature:$signature}'

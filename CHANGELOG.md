@@ -6,6 +6,12 @@ All notable changes to this project are documented in this file. The format is b
 
 ## [Unreleased]
 
+### Fixed
+
+- Stage an existing Emberfold provider against the approved Agent HTTPS origin with
+  `hive.sh emberfold-route`. Review the exact change before the normal upgrade. The
+  earlier read-only mount and its deployment digest remain intact.
+
 ## [4.2.0]
 
 ### Added

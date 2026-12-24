@@ -154,3 +154,46 @@ On Ops, choose the access mode with a recent operator credential. The default
 ```sh
 ./hive.sh agent-servers access-mode SERVER-ID explicit --config installation.json --operator-token-file /run/hive/operator-token
 ```
+## Move an existing Emberfold provider to the linked HTTPS origin
+
+An upgraded Agent server may still point its default Emberfold provider at a
+retired standalone Emberpath port. Check the route before upgrading. If the
+installation has an Emberfold HTTP provider named `emberpath` using
+`EMBERPATH_API_KEY` and the issuer hostname on port 4020, the signed controller
+can stage the new route. The target is always the approved Agent origin plus
+`/v1`. Verify that the running Emberfold service can reach that exact origin
+over trusted HTTPS, that its key lists the intended model, and that a synthetic
+request reaches the approved provider. Keep the key out of command arguments.
+
+Use the new signed controller with a protected copy of the Agent configuration
+that names the new release. Keep the original file and its signed controller.
+The staging command requires the active link, a completed transaction and the
+original pinned inputs. It accepts only the standard source directory containing
+`service.json` and `authority.pem`. It keeps the certificate, key reference,
+model, other providers, enrollment and original configuration intact.
+
+```bash
+umask 077
+./hive.sh emberfold-route --config candidate.json > route-plan.json
+jq . route-plan.json
+# Check the installation, active plan, release, target, file digests and destination.
+./hive.sh emberfold-route --config candidate.json \
+  --apply-plan "$(jq -er .plan route-plan.json)" > staged.json
+jq -e '.staged' staged.json
+jq --slurpfile route staged.json \
+  '.components.emberfold.configDirectory=$route[0].configDirectory |
+   .configurationRevision=("route-"+$route[0].plan)' candidate.json > linked.json
+./hive.sh plan --config linked.json
+```
+
+Staging creates a separate protected directory. No service restarts. A changed
+plan, a different approval or an unexpected existing directory stops staging.
+Take the normal verified backup **after staging** with the active controller
+so the archive contains both configurations. Rehearse it with the candidate
+controller and `linked.json`. Verify the isolated Emberfold config and mount,
+then upgrade with that same reviewed file. The upgrade also backs up the stopped
+system and rehearses the change before activation. Verify link sync, health and
+a synthetic summary through Emberfold itself. Retire temporary transport only
+after successful HTTPS verification. For recovery retain the original archive,
+both configuration files and the signed controllers. Follow [backup and restore](BACKUPS.md)
+with write reconciliation. Never change a pin or admission receipt by hand.

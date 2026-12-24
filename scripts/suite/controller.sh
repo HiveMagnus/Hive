@@ -273,7 +273,7 @@ hive_setup_hosts_ready() {
 
 hive_usage() {
   cat <<'EOF'
-Usage: hive.sh [init|plan|install|join|leave|link|status|doctor|logs|support-bundle|upgrade|post-upgrade|setup|rollback|backup|backups|adopt|restore|rehearse|add|remove|uninstall|trial|agents-accept|skills-prepare|skills-executor|registry|agent-servers|magnus-trust|migrate-native|tls-refresh|cindertrace-collector|magnus-agent|ardent|console-clients|admin-access|entry-point]
+Usage: hive.sh [init|plan|install|join|leave|link|emberfold-route|status|doctor|logs|support-bundle|upgrade|post-upgrade|setup|rollback|backup|backups|adopt|restore|rehearse|add|remove|uninstall|trial|agents-accept|skills-prepare|skills-executor|registry|agent-servers|magnus-trust|migrate-native|tls-refresh|cindertrace-collector|magnus-agent|ardent|console-clients|admin-access|entry-point]
   --config FILE          Installation JSON. Commands other than install, init and plan find
                          it themselves when there is exactly one under ~/.config/hive (or
                          $XDG_CONFIG_HOME/hive), or when HIVE_INSTALLATION names it
@@ -289,7 +289,7 @@ Usage: hive.sh [init|plan|install|join|leave|link|status|doctor|logs|support-bun
   --agent-ca-file PATH    join only: the Agent server's public CA file on its host
   --operator-token-file FILE  agent-servers: recent Ops access token in a private file or - for stdin
   --ops-config FILE      Ops configuration for linked native recovery or callback migration
-  --apply-plan SHA256    Confirm the exact reviewed cutover-relay or rollback-relay plan
+  --apply-plan SHA256    Confirm the exact reviewed relay or Emberfold route plan
   magnus-agent prepare-relay --yes    Prepare the existing node for signed callbacks
   magnus-agent cutover-relay          Preview moving callbacks to the server HTTPS origin
   magnus-agent reopen-relay --yes     Reopen the recorded previous bind for rollback
@@ -1612,8 +1612,8 @@ hive_main() {
         (($#>=2)) && [[ -n $2 && $2 != --* ]] || hive_die "Missing value: $1"
         HIVE_OPS_OPERATOR_TOKEN_FILE=$2; shift 2;;
       --apply-plan)
-        [[ "$command" == magnus-agent && -z "$HIVE_CALLBACK_APPLY_PLAN" && ${2:-} =~ ^[a-f0-9]{64}$ ]] ||
-          hive_die '--apply-plan requires one reviewed SHA256 for a Magnus callback change'
+        [[ "$command" =~ ^(magnus-agent|emberfold-route)$ && -z "$HIVE_CALLBACK_APPLY_PLAN" && ${2:-} =~ ^[a-f0-9]{64}$ ]] ||
+          hive_die '--apply-plan requires one reviewed SHA256 for a relay or Emberfold route change'
         HIVE_CALLBACK_APPLY_PLAN=$2; shift 2;;
       --ops-config)
         hive_uses_ops_peer "$command" || hive_die "--ops-config requires a linked recovery or callback operation"
@@ -1699,7 +1699,7 @@ hive_main() {
         shift;;
     esac
   done
-  case "$command" in init|plan|install|join|leave|link|status|doctor|logs|support-bundle|upgrade|post-upgrade|setup|rollback|backup|backups|adopt|restore|rehearse|add|remove|uninstall|agents-accept|skills-prepare|skills-executor|registry|agent-servers|magnus-trust|migrate-native|tls-refresh|cindertrace-collector|magnus-agent|ardent|console-clients|admin-access) ;; *) hive_die 'Unknown command';; esac
+  case "$command" in init|plan|install|join|leave|link|emberfold-route|status|doctor|logs|support-bundle|upgrade|post-upgrade|setup|rollback|backup|backups|adopt|restore|rehearse|add|remove|uninstall|agents-accept|skills-prepare|skills-executor|registry|agent-servers|magnus-trust|migrate-native|tls-refresh|cindertrace-collector|magnus-agent|ardent|console-clients|admin-access) ;; *) hive_die 'Unknown command';; esac
   [[ "$HIVE_PREPARE_RECONCILIATION" != true || -z "$HIVE_RECONCILIATION" ]] || hive_die 'Choose --prepare-reconciliation or --reconciliation, not both'
   [[ "$command" != uninstall || "$HIVE_AGENT_DELETE_PROFILES" != true || "$HIVE_UNINSTALL_PURGE" == true ]] || hive_die '--delete-agent-profiles needs --purge: uninstall without it keeps all data'
   if [[ "$HIVE_RELAX_AUTH_LIMITS" == true ]]; then
@@ -1740,13 +1740,24 @@ hive_main() {
   # checkout's own release) ends in HIVE_VERSION, and hive_manifest requires the signed manifest
   # to name exactly it. A withdrawn release is refused here before anything is planned or changed.
   case "$command" in
-    install|init|plan|join|upgrade|rollback) if declare -F hive_release_check_withdrawn >/dev/null; then hive_need openssl; hive_release_check_withdrawn "$HIVE_VERSION"; fi;;
+    install|init|plan|join|upgrade|rollback|emberfold-route) if declare -F hive_release_check_withdrawn >/dev/null; then hive_need openssl; hive_release_check_withdrawn "$HIVE_VERSION"; fi;;
   esac
   if [[ "$HIVE_RELAX_AUTH_LIMITS" == true ]]; then
     jq -e '.components|has("oathweave") or has("cindertrace") or has("chattermost")' "$HIVE_CONFIG" >/dev/null || hive_die '--relax-auth-limits needs Oathweave, Cindertrace or ChatterMost in this installation'
     printf 'WARNING: this plan relaxes sign-in and password attempt limits. For testing only.\n' >&2
   fi
   case "$command" in
+    emberfold-route)
+      hive_need openssl; hive_need sha256sum; hive_manifest
+      jq -e '.kind=="agents" and .trial!=true and .components.emberfold and .components.emberpath' "$HIVE_CONFIG" >/dev/null ||
+        hive_die 'Emberfold routing requires a linked Agent server with Emberpath and Emberfold'
+      hive_agent_upgrade_preflight
+      local route_request
+      route_request=$(jq -ce --arg approve "$HIVE_CALLBACK_APPLY_PLAN" --arg server "$(jq -er '.ops.agentServerId // .installation' "$HIVE_CONFIG")" '
+        {user:.components.emberfold.service.user,ingressUser:.components.ingress.service.user,server:$server,approve:$approve}' "$HIVE_MANIFEST")
+      hive_registry_action "$(jq -er .components.emberfold.host "$HIVE_CONFIG")" registry-stage-emberfold "$route_request" ||
+        hive_die 'Emberfold configuration staging failed. Existing routing was retained.'
+      return;;
     join|leave|link)
       if [[ "$command" == link ]]; then
         [[ "${#registry_arguments[@]}" == 1 && "${registry_arguments[0]:-}" =~ ^(status|sync|rotate-key|rotate-secret)$ ]] || hive_die 'Usage: hive.sh link status|sync|rotate-key|rotate-secret'

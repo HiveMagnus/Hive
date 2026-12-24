@@ -564,6 +564,11 @@ write_list 5
   jq -r .signature <<< "$result" | base64 -d | cmp -s - "$published.sig" || fail 'The native agent did not receive the stable publisher signature'
   rm "$published.sig"
   if (hive_magnus_reviewed_extensions) >/dev/null 2>&1; then fail 'A lab-only signature reached the native agent'; fi
+  cp "$candidate.sig" "$candidate.publisher.sig"
+  if (hive_magnus_reviewed_extensions) >/dev/null 2>&1; then fail 'Lab signature accepted as a separate publisher approval'; fi
+  cp "$list.sig" "$candidate.publisher.sig"
+  result=$(hive_magnus_reviewed_extensions) || fail 'Valid detached native approval refused'
+  jq -r .signature <<< "$result" | base64 -d | cmp -s - "$list.sig" || fail 'Incorrect separate signature'
 )
 listed() { HIVE_TRUST_KEY=$temporary/list.pub HIVE_MAGNUS_AGENT_ROOT=$agent HIVE_AGENT_TARGET=fleet controller "$@"; }
 # An agent without the command: installed as before, the list skipped with a note.

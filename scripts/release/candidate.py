@@ -121,6 +121,22 @@ def check_sig(trust, path):
         "-in", path, "-sigfile", signature(path), stdout=subprocess.DEVNULL)
 
 
+def verify_list_approval(bundle, target, publisher, supplied=None):
+    """Only an independent publisher signature can authorize native trust."""
+    listing = bundle / (target + ".reviewed-extensions.json")
+    approval = listing.with_name(listing.name + ".publisher.sig")
+    if supplied is not None:
+        protected(supplied)
+        outside(supplied, ROOT)
+        require(supplied.is_file() and supplied.stat().st_size == 64, "Expected a detached publisher signature")
+        with approval.open("xb") as stream:
+            stream.write(supplied.read_bytes())
+    if approval.exists():
+        require(listing.is_file() and not listing.is_symlink(), "Missing reviewed list")
+        run("openssl", "pkeyutl", "-verify", "-pubin", "-inkey", publisher, "-rawin",
+            "-in", listing, "-sigfile", approval, stdout=subprocess.DEVNULL)
+
+
 def inventory(directory):
     result = {}
     for path in directory.rglob("*"):
@@ -154,6 +170,7 @@ def verify(directory, trust):
     require(inventory(directory) == meta["files"], "Candidate files differ from signed inventory")
     controller = directory / "controller"
     require(lab_key(trust, controller / "trust/publisher.pub") == meta["key"], "Wrong trust anchor")
+    verify_list_approval(directory, meta["target"], controller / "trust/publisher.pub")
     for kind in KINDS:
         file = manifest(directory, meta["target"], kind)
         check_sig(trust, file)
@@ -266,6 +283,7 @@ def build(args):
         run(RELEASE / "check-suite-release.sh", args.version, "--registry", "--lab-images", images, ident,
             env={**os.environ, "HIVE_RELEASE_MANIFEST": str(ops), "HIVE_RELEASE_INPUTS": str(inputs_file),
                  "HIVE_RELEASE_TRUST": str(args.trust.resolve())})
+        verify_list_approval(bundle, args.version, source / "trust/publisher.pub", args.publisher_list_signature)
         index = bundle / "candidate.json"
         write(index, dict(schema=1, commit=args.commit, id=ident, target=args.version,
                           controller=read(ops)["controllerSHA256"], key=fingerprint,
@@ -364,7 +382,10 @@ def invoke(args, meta):
                     re.fullmatch("[1-9][0-9]{0,4}", extra[3]) and
                     all(flag in ("--yes", "--non-interactive") for flag in extra[4:]),
                     "Only an existing linked node endpoint can change during candidate verification")
-    require(extra and extra[0] in ("magnus-agent", "install", "init", "plan", "join", "leave", "link", "status", "doctor", "add",
+    if extra[:1] == ["emberfold-route"]:
+        require(kind == "agents" and (len(extra) == 1 or (len(extra) == 3 and extra[1] == "--apply-plan"
+                and re.fullmatch("[a-f0-9]{64}", extra[2]))), "Use the linked Agent route preview or its exact plan")
+    require(extra and extra[0] in ("magnus-agent", "emberfold-route", "install", "init", "plan", "join", "leave", "link", "status", "doctor", "add",
             "upgrade", "rollback", "backup", "rehearse", "restore", "post-upgrade", "setup", "agent-servers", "uninstall"),
             "Specify a lab lifecycle command after --")
     forbidden = {"--release", "--manifest", "--signature", "--trust-key", "--config", "--kind",
@@ -541,6 +562,8 @@ def main():
             p.add_argument("--number", type=int, required=True)
             p.add_argument("--inputs", type=Path)
             p.add_argument("--images", type=Path)
+            p.add_argument("--publisher-list-signature", type=Path,
+                           help="Detached stable signature for the exact reviewed extension list")
         if name == "run":
             p.add_argument("--config", type=Path, required=True)
             p.add_argument("--proof", type=Path)

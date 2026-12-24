@@ -1,5 +1,14 @@
 # Upgrading Hive
 
+## Linked Emberfold routing and managed key edits
+
+Before upgrading a linked Agent with an old Emberpath provider on port 4020, follow
+[the route staging procedure](deployment/AGENT_SERVERS.md#move-an-existing-emberfold-provider-to-the-linked-https-origin).
+The correction is opt-in. Keep existing transport until a real summary succeeds.
+Use the new Emberpath API and matching console together when editing legacy key policies.
+Managed Hermes core changes are held when scheduler transfer markers exist. Review
+ownership with both schedulers before planning an update. Do not remove the markers.
+
 ## Suite 4.2.0 Agent access and restricted inference
 
 From 4.1.1, upgrade Ops first. This path adds no database migration. Leave

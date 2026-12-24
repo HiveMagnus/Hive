@@ -24,7 +24,7 @@ hive_registry_configuration() {
   if jq -e '.kind=="agents"' "$HIVE_CONFIG" >/dev/null; then
     if hive_registry_placed; then hive_die 'An Agent server uses the Hive Registry on Ops and cannot run a local one'; fi
     case "$command" in
-      plan|join|leave|link|init|status|doctor|logs|support-bundle|tls-refresh|magnus-agent|backup|rehearse|restore|upgrade) ;;
+      plan|join|leave|link|emberfold-route|init|status|doctor|logs|support-bundle|tls-refresh|magnus-agent|backup|rehearse|restore|upgrade) ;;
       install)
         jq -e '.bootstrap!=null' "$HIVE_CONFIG" >/dev/null || hive_die 'Agent installation needs fresh bootstrap configuration';;
       # A trial goes away together with its Ops server, so there is no link to end first.
@@ -111,7 +111,7 @@ hive_registry_action() {
   local HIVE_REGISTRY_INPUT=$input
   export -n HIVE_REGISTRY_INPUT
   local -a files=("$HIVE_ROOT/scripts/suite/registry-host.sh")
-  if [[ "$action" == registry-refresh-ingress ]]; then
+  if [[ "$action" == registry-refresh-ingress || "$action" == registry-stage-emberfold ]]; then
     files=("$HIVE_ROOT/scripts/suite/input-artifacts-host.sh" "${files[@]}")
   fi
   HIVE_HOST_ACTION=$action hive_host "$host" "$(cat "${files[@]}")"
