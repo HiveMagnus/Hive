@@ -57,7 +57,7 @@ console HTTPS origin and allowed node sources. Linked nodes use this same
 origin. Each Agent server publishes its own HTTPS origin.
 
 ```bash
-./hive.sh install --kind ops --release 4.2.0
+./hive.sh install --kind ops --release 4.2.1
 ```
 
 Sign in to Ops as described in [step 6](#6-sign-in). Open **Agent servers** and
@@ -68,7 +68,7 @@ installation name. Choose core for Emberpath, HiveMem and HiveSkills. Full
 also includes ChatterMost and Emberfold.
 
 ```bash
-./hive.sh install --kind agents --release 4.2.0
+./hive.sh install --kind agents --release 4.2.1
 ```
 
 Supply the Ops origin, installation name and public CA when prompted. Enter
@@ -93,8 +93,8 @@ even while the link is active. The Agent timer retries automatically.
 On each host substitute its own installation ID for `ID`.
 
 ```bash
-./hive.sh status --config ~/.config/hive/ID/installation.json --release 4.2.0
-./hive.sh doctor --config ~/.config/hive/ID/installation.json --release 4.2.0
+./hive.sh status --config ~/.config/hive/ID/installation.json --release 4.2.1
+./hive.sh doctor --config ~/.config/hive/ID/installation.json --release 4.2.1
 ```
 
 On the Agent host also run `./hive.sh link status --config ~/.config/hive/ID/installation.json`
@@ -231,6 +231,7 @@ reported issue and run `./hive.sh post-upgrade` to check again.
 | [4.1.1](../UPGRADING.md#suite-411-linked-agent-ingress) | 4.0.20 Ops and Agents | Only when the Magnus callback journal migration is pending on Ops | Review the Ops migration first. Verify each linked Agent’s ingress ownership and retain the original split evidence where applicable. |
 | [4.1.1](../UPGRADING.md#suite-411-linked-agent-ingress) | 4.1.0 Ops and Agents | No | Upgrade Ops first, then each linked Agent separately. Verify the signed ingress file, service health and inventory sync. |
 | [4.2.0](../UPGRADING.md#suite-420-agent-access-and-restricted-inference) | 4.1.1 Ops and Agents | No | Upgrade Ops first. Verify mixed-version links before updating each Agent server, its native Magnus Agent and the managed Ardent package. |
+| [4.2.1](../UPGRADING.md#suite-421-linked-emberfold-routing-and-managed-key-edits) | 4.2.0 Ops and Agents | No | Upgrade Ops first. Review any legacy Emberfold route before upgrading linked servers and their native Magnus agents. |
 <!-- upgrade-matrix:end -->
 
 </details>

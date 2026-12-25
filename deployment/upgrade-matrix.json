@@ -606,6 +606,13 @@
       "flag": "no",
       "note": "Upgrade Ops first. Verify mixed-version links before updating each Agent server, its native Magnus Agent and the managed Ardent package.",
       "upgrading": "suite-420-agent-access-and-restricted-inference"
+    },
+    {
+      "to": "4.2.1",
+      "from": "4.2.0 Ops and Agents",
+      "flag": "no",
+      "note": "Upgrade Ops first. Review any legacy Emberfold route before upgrading linked servers and their native Magnus agents.",
+      "upgrading": "suite-421-linked-emberfold-routing-and-managed-key-edits"
     }
   ]
 }

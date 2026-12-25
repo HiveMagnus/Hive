@@ -1,6 +1,13 @@
 # Upgrading Hive
 
-## Linked Emberfold routing and managed key edits
+## Suite 4.2.1 Linked Emberfold routing and managed key edits
+
+From 4.2.0, make and rehearse a backup. Upgrade Ops first, then verify the
+links, fleet and sign-in before upgrading each linked server individually.
+This patch needs no database migration flag. Upgrade the native Magnus agent
+to 5.2.1. Verify its node credential, a new signed heartbeat and reviewed
+list 7. Ardent stays at 3.11.0. Existing profile policies stay in place.
+Check every enabled schedule after the upgrade.
 
 Before upgrading a linked Agent with an old Emberpath provider on port 4020, follow
 [the route staging procedure](deployment/AGENT_SERVERS.md#move-an-existing-emberfold-provider-to-the-linked-https-origin).
