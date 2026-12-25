@@ -19,6 +19,15 @@ deployment_inputs_ingress_template() {
 # The root-managed socket is runtime IPC. Never follow it, include it in a
 # configuration hash or give it to a restored copy. Only the exact dedicated
 # read-only bind is exempt. All configuration files remain digest-bound.
+# A route directory is named by its exact proposed pair, including the CA.
+emberfold_route_digest() {
+  local folder=$1
+  [[ -d "$folder" && ! -L "$folder" && -f "$folder/service.json" && -f "$folder/authority.pem" &&
+     ! -L "$folder/service.json" && ! -L "$folder/authority.pem" &&
+     $(find "$folder" -mindepth 1 -maxdepth 1 -printf x) == xx ]] || return 1
+  (cd "$folder" && sha256sum service.json authority.pem) | sha256sum | cut -d' ' -f1
+}
+
 deployment_input_paths() {
   local owner=${installation:-}
   if [[ -z "$owner" && -n "${input:-}" ]]; then owner=$(jq -r '.installation // ""' <<< "$input") || return 1; fi
@@ -39,6 +48,11 @@ deployment_inputs_digest() {
   while IFS= read -r path; do
     [[ -n "$path" ]] || continue
     [[ ! -L "$path" ]] || return 1
+    if [[ "$path" == */config/emberfold-linked-* ]]; then
+      local route_digest
+      route_digest=$(emberfold_route_digest "$path") || return 1
+      [[ "${path##*/}" == "emberfold-linked-$route_digest" ]] || return 1
+    fi
     if [[ -d "$path" ]]; then
       local unsupported
       unsupported=$(find "$path" ! -type f ! -type d -print -quit) || return 1

@@ -169,6 +169,38 @@ class CandidateTest(unittest.TestCase):
                 rc.invoke(args, rc.read(self.bundle / "candidate.json"))
             runner.assert_called_once()
 
+    def test_emberfold_route_uses_only_the_linked_candidate_and_exact_confirmation(self):
+        config = self.base / "route.json"
+        args = SimpleNamespace(config=config, bundle=self.bundle, proof=None, trust=self.trust)
+        for kind in ("agents", "ops"):
+            config.unlink(missing_ok=True)
+            rc.write(config, dict(kind=kind, hosts=dict(control=dict(target="local"))))
+            for flags in ([], ["--apply-plan", "a" * 64], ["--yes"], ["--apply-plan", "invalid"]):
+                args.extra = ["emberfold-route", *flags]
+                with patch.object(rc, "run") as runner:
+                    if kind == "agents" and (not flags or flags[-1] == "a" * 64):
+                        rc.invoke(args, rc.read(self.bundle / "candidate.json"))
+                        self.assertIn(self.bundle / "agents/4.0.9.json", runner.call_args.args)
+                    else:
+                        with self.assertRaises(ValueError):
+                            rc.invoke(args, rc.read(self.bundle / "candidate.json"))
+                        runner.assert_not_called()
+
+    def test_detached_extension_approval_requires_exact_publisher_and_bytes(self):
+        with tempfile.TemporaryDirectory() as scratch:
+            folder = Path(scratch)
+            listing = folder / "4.0.9.reviewed-extensions.json"
+            listing.write_text("fixture")
+            self.seal(listing)
+            rc.signature(listing).chmod(0o600)
+            rc.verify_list_approval(folder, "4.0.9", self.trust, rc.signature(listing))
+            self.assertIn(listing.name + ".publisher.sig", rc.inventory(folder))
+            with self.assertRaises(subprocess.CalledProcessError):
+                rc.verify_list_approval(folder, "4.0.9", self.root / "trust/publisher.pub")
+            listing.write_text("changed")
+            with self.assertRaises(subprocess.CalledProcessError):
+                rc.verify_list_approval(folder, "4.0.9", self.trust)
+
     def test_wrong_key_and_modified_pair(self):
         rc.verify(self.bundle, self.trust)
         wrong = self.base / "wrong"

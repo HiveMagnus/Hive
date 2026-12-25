@@ -359,7 +359,93 @@ observe() {
     '{host:$host,active:$active,receipt:$receipt,transactionPhase:$phase,catalog:$catalog[0],services:$services} +
      (if $splitPhase==null then {} else {$splitPhase} end)'
 }
+# Prepare a separate mount for a subsequent signed upgrade. The current plan,
+# including its rollback config and ingress attribution, stays byte-for-byte intact.
+stage_emberfold_route() (
+  local base="$directory/config/ingress" source="$directory/config/emberfold"
+  local link="$directory/config/agent-link/agent-link.json" installation service user target approve
+  local scratch old before after digest destination review hash current=unchanged sha=required
+  installation=$(jq -er .installation <<< "$input")
+  service=$(jq -er .registry.ingressUser <<< "$input")
+  user=$(jq -er '.registry.user|select(test("^[0-9]+:[0-9]+$"))' <<< "$input")
+  approve=$(jq -r .registry.approve <<< "$input")
+  jq -e '.kind=="agents" and .placements.emberpath!=null and .console.host==.host and
+    .placements.emberfold.configDirectory==(.directory+"/config/emberfold") and
+    .placements.ingress.configDirectory==(.directory+"/config/ingress")' <<< "$input" >/dev/null ||
+    die 'Expected the standard linked Agent placement with Emberfold and Emberpath'
+  agent_record "$link"
+  agent_record "$directory/transaction.json"
+  jq -e '.phase=="complete"' "$directory/transaction.json" >/dev/null || die 'Finish the active transaction first'
+  # There is no interrupted-ingress exception for this command.
+  check_agent_release
+  [[ $(stat -c %u:%a "$directory/config") == "$EUID:700" && -d "$source" && ! -L "$source" &&
+     $(stat -c %u:%g:%a "$source") == "$user:700" ]] || die 'Unsafe Emberfold source directory'
+  jq -e --arg user "$user" --arg path "$source" '
+    .services.emberfold | .user==$user and
+    ([.volumes[] | select(.target=="/config")]| length==1 and .[0].source==$path and
+      .[0].type=="bind" and .[0].read_only==true)' "$directory/compose.json" >/dev/null ||
+    die 'Emberfold does not use the expected read-only configuration'
+  target=$(jq -er --argjson request "$input" '
+    select(.origin==$request.origin and .serverId==$request.registry.server and
+      (.origin|test("^https://[A-Za-z0-9.-]+(:[0-9]+)?$")))|.origin+"/v1"' "$link") ||
+    die 'Expected the approved linked Agent origin'
+  [[ $(find "$source" -mindepth 1 -maxdepth 1 -printf x) == xx &&
+     -f "$source/authority.pem" && ! -L "$source/authority.pem" &&
+     $(stat -c %u:%g:%a:%h "$source/authority.pem") == "$user:644:1" ]] ||
+    die 'Expected only service.json and the public authority certificate'
+  service=$user
+  agent_file "$source/service.json"
+  [[ $(stat -c %s "$source/service.json") -le 1048576 ]] || die 'Oversized Emberfold configuration'
+  before=$(agent_hash "$source/service.json")
+  old=$(jq -er '
+    . as $config | [.providers[] | select(.id=="emberpath")] |
+    select(length==1) | .[0] | select(.type=="http" and .api_key_env=="EMBERPATH_API_KEY") |
+    .base_url | select(test("^https://[A-Za-z0-9.-]+:4020/v1$") and
+      (sub(":4020/v1$";"/api/oathweave")==$config.oathweave.issuer))' "$source/service.json") ||
+    die 'Expected a single legacy Emberpath HTTP provider on the issuer host'
+  [[ "$old" != "$target" ]] || die 'The provider already uses the linked origin'
+  scratch=$(mktemp -d "$directory/.emberfold-route.XXXXXXXX")
+  trap 'rm -rf -- "$scratch"' EXIT
+  # Substitute the sole quoted URL. Avoid reserializing credentials or numeric fields.
+  jq -Rrsj --arg old "\"$old\"" --arg target "\"$target\"" '
+    split($old) | if length==2 then join($target) else error("ambiguous legacy URL") end' \
+    "$source/service.json" > "$scratch/service.json"
+  jq -es --slurpfile src "$source/service.json" --arg target "$target" '
+    length==1 and ($src|length)==1 and
+    .[0]==($src[0]|(.providers[] |select(.id=="emberpath")|.base_url)=$target)' "$scratch/service.json" >/dev/null ||
+    die 'The proposed provider edit differs outside its URL'
+  cp -- "$source/authority.pem" "$scratch/authority.pem"
+  after=$(agent_hash "$scratch/service.json")
+  digest=$(emberfold_route_digest "$scratch")
+  destination="$directory/config/emberfold-linked-$digest"
+  review=$(jq -nc --arg target "$target" --arg path "$destination" --arg before "$before" --arg after "$after" \
+    --argjson request "$input" --slurpfile active "$directory/receipt.json" '
+    {installation:$request.installation,host:$request.host,activePlan:$active[0].plan,
+     releaseDigest:$request.digest,configDirectory:$path,target:$target,beforeSHA256:$before,afterSHA256:$after}')
+  hash=$(printf '%s' "$review"|sha256sum|cut -d' ' -f1)
+  if [[ -n "$approve" ]]; then
+    [[ "$hash" == "$approve" ]] || die 'Review the current Emberfold route plan before staging'
+    service=$(jq -er .registry.ingressUser <<< "$input")
+    check_agent_release
+    if [[ -e "$destination" || -L "$destination" ]]; then
+      [[ -d "$destination" && ! -L "$destination" && $(stat -c %u:%g:%a "$destination") == "$user:700" &&
+         $(stat -c %u:%g:%a:%h "$destination/service.json") == "$user:600:1" &&
+         $(stat -c %u:%g:%a:%h "$destination/authority.pem") == "$user:644:1" &&
+         $(emberfold_route_digest "$destination") == "$digest" ]] || die 'Unexpected staged configuration'
+    else
+      chmod 644 "$scratch/authority.pem"
+      chown "$user" "$scratch/service.json" "$scratch/authority.pem" "$scratch"
+      sync -f "$scratch"
+      mv -T -- "$scratch" "$destination"
+      trap - EXIT
+      sync -f "$directory/config"
+    fi
+  fi
+  jq --arg hash "$hash" --arg approved "$approve" '.+{plan:$hash,staged:($approved!="")}' <<< "$review"
+)
+
 case "$action" in
+  registry-stage-emberfold) lock; stage_emberfold_route;;
   registry-provision) placed || exit 0; install -d -m 700 "$directory"; lock; provision;;
   registry-refresh-ingress)
     if jq -e '.kind=="agents"' <<< "$input" >/dev/null; then

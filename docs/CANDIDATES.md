@@ -40,6 +40,13 @@ and covers the new container with the published agent. Stable promotion requires
 matching native-agent package and a candidate that tested that combination.
 Native enrollment in a lab also needs an identical reviewed-extension list with a
 stable publisher signature. The agent verifies that signature using its pinned key.
+For a newly reviewed list, have the offline publisher sign only the approved list bytes
+after checking all package pins. Pass that owner-only detached signature to
+`build --publisher-list-signature FILE`. The builder and verifier check it against
+the embedded publisher key and cover it in the candidate inventory. The suite and
+the candidate list still need their independent lab signatures. Keep the publisher
+private key out of the builder. With an unchanged list the existing signed release
+can supply the same approval.
 
 ### Check a published fleet combination privately
 
