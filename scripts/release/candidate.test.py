@@ -191,7 +191,7 @@ class CandidateTest(unittest.TestCase):
             folder = Path(scratch)
             listing = folder / "4.0.9.reviewed-extensions.json"
             listing.write_text("fixture")
-            rc.sign(self.key, listing)
+            self.seal(listing)
             rc.signature(listing).chmod(0o600)
             rc.verify_list_approval(folder, "4.0.9", self.trust, rc.signature(listing))
             self.assertIn(listing.name + ".publisher.sig", rc.inventory(folder))
