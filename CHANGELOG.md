@@ -6,6 +6,18 @@ All notable changes to this project are documented in this file. The format is b
 
 ## [Unreleased]
 
+## [4.2.1]
+
+### Changed
+
+- Magnus 5.2.1 holds managed Hermes core changes when transferred schedules
+  require coordinated maintenance. The native agent uses reviewed list 7,
+  retaining 12 Lucent and Ardent version pairs.
+- Emberpath 2.18.1 preserves actor attribution and enrollment fields on policy edits.
+  HiveXUI 0.33.1 shows managed fields as read-only and detects stale metadata.
+- From 4.2.0, follow the [upgrade steps](UPGRADING.md#suite-421-linked-emberfold-routing-and-managed-key-edits).
+  Upgrade Ops first. Check the installed summarizer after moving a legacy route.
+
 ### Fixed
 
 - Stage an existing Emberfold provider against the approved Agent HTTPS origin with
