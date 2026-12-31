@@ -6,6 +6,21 @@ All notable changes to this project are documented in this file. The format is b
 
 ## [Unreleased]
 
+## [4.2.2]
+
+### Security
+
+- ChatterMost 0.15.1 and its migrator, Embermend 0.10.2 and the Ardent
+  3.11.1 package staged by Magnus 5.2.2 use ws 8.23.4.
+- HiveSkills 1.15.2 and Cindertrace 0.15.1 update Hono.
+
+### Changed
+
+- The signed extension list advances to version 8, adding two Lucent pairs
+  for Ardent 3.11.1. The suite pins Hive Registry 2.0.30 and ingress 2.0.15.
+- Follow the [upgrade steps from 4.2.1](UPGRADING.md#suite-422-websocket-dependency-updates)
+  to update Ops, linked servers and native installations.
+
 ## [4.2.1]
 
 ### Changed
