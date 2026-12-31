@@ -84,8 +84,9 @@ touches.
 
 ## Stable release policy
 
-- Publish at most one stable release per product per calendar day. Release only when needed.
-  Batch ready changes together. Use SemVer for fixes, features and breaking changes.
+- Publish at most one stable Hive release per calendar day. Individual products and plugins
+  have no daily limit. Release only when needed. Batch ready changes together.
+  Use SemVer for fixes, features and breaking changes.
 - Prioritize critical security, installation and authentication fixes within the daily limit.
   Keep all required reviews, tests, signatures and publishing approvals.
 - Merge documentation and housekeeping to `main` without cutting a release.
