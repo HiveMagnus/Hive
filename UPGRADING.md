@@ -1,5 +1,22 @@
 # Upgrading Hive
 
+## Suite 4.2.2 WebSocket dependency updates
+
+From 4.2.1, make a backup and rehearse the restore. Upgrade Ops first.
+Check sign-in, the link to each Agent server and signed node traffic before
+upgrading each linked server in turn. No database migration flag is required.
+
+Upgrade the native Magnus agent to 5.2.2. Check its existing node key and a
+fresh signed heartbeat. Confirm reviewed extension list 8 before changing
+an Ardent installation. This list adds Lucent 0.4.0 and 0.6.0 for Ardent
+3.11.1 and retains the existing pairs.
+
+The native agent stages Ardent 3.11.1. For a running installation, back up
+the profiles separately and check each extension for compatibility. Stop
+all services sharing the package, update it once and restart the services.
+Verify the installed version, memory connections and schedule ownership for
+each profile. Check ChatterMost sign-in and WebSocket delivery after the upgrade.
+
 ## Suite 4.2.1 Linked Emberfold routing and managed key edits
 
 From 4.2.0, make and rehearse a backup. Upgrade Ops first, then verify the

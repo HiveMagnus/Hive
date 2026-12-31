@@ -613,6 +613,13 @@
       "flag": "no",
       "note": "Upgrade Ops first. Review any legacy Emberfold route before upgrading linked servers and their native Magnus agents.",
       "upgrading": "suite-421-linked-emberfold-routing-and-managed-key-edits"
+    },
+    {
+      "to": "4.2.2",
+      "from": "4.2.1 Ops and Agents",
+      "flag": "no",
+      "note": "Upgrade Ops first, then linked servers and their native Magnus agents. Apply the staged Ardent update to each installation.",
+      "upgrading": "suite-422-websocket-dependency-updates"
     }
   ]
 }
