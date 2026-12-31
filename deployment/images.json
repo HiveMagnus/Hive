@@ -3,7 +3,7 @@
   "images": [
     {
       "image": "hive-registry",
-      "version": "2.0.29",
+      "version": "2.0.30",
       "nodeVersion": "26.15.1",
       "context": "services/hive-registry",
       "file": "services/hive-registry/Dockerfile",
@@ -15,7 +15,7 @@
     },
     {
       "image": "hive-ingress",
-      "version": "2.0.14",
+      "version": "2.0.15",
       "context": "deployment",
       "file": "deployment/ingress.Dockerfile",
       "check": [
