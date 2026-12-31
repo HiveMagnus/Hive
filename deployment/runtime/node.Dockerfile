@@ -1,6 +1,6 @@
 # Shared glibc runtime: patched distribution packages and no npm build tooling.
 # Keep apk metadata for independent inventory and vulnerability scanning.
-FROM node:26.15.1-bookworm-slim@sha256:7aca44a7e957ff8170d0ea1fcfdc4c5828cd31927abd829007d4e5b668ad207e AS node
+FROM node:26.15.1-bookworm-slim@sha256:91800df00693b328158b9ed5ed77eb28d63afdba500fed37789eed57dc17e214 AS node
 FROM ghcr.io/hivemagnus/wolfi-base@sha256:08fde33c72c0d405d41a7176291e445d12572ce9adc8fe494aa0be6e92f826a5
 # The distribution package can lag a Node security release. Copy only the official
 # binary, retaining the hardened glibc userspace and no package-manager tooling.

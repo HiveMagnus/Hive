@@ -3,7 +3,7 @@
 # module by version and checksum), then copied onto the Wolfi runtime.
 # Smallstep certificates is pinned to its merged go-jose v4 compatibility commit until a tagged
 # release includes it; crypto 0.92.0 and go-jose 4.1.9 remove the unsupported v3 dependency.
-FROM --platform=$BUILDPLATFORM golang:1.27.5-alpine@sha256:373193bcdbf03ded14f4fce730caddd5fd877bebf719d7829c50a75589e45c8d AS caddy
+FROM --platform=$BUILDPLATFORM golang:1.27.5-alpine@sha256:8a75a689dd0c842764e6df05ff6d8a06fd2c2824f3668352f747bef28e6b39fa AS caddy
 ARG TARGETOS
 ARG TARGETARCH
 ENV CGO_ENABLED=0 GOTOOLCHAIN=local GOFLAGS=-trimpath GOPROXY=https://proxy.golang.org GOSUMDB=sum.golang.org

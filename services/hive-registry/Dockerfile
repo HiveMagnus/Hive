@@ -2,7 +2,7 @@ ARG NODE_RUNTIME_IMAGE=ghcr.io/hivemagnus/hive-node-runtime:26.15.1-2@sha256:d9b
 # Hive Registry: the per-installation install catalog and lookup API.
 # Build with services/hive-registry as the context. Runs under any non-root UID the
 # release manifest selects, with a read-only root filesystem; only /data is written.
-FROM node:26.15.1-bookworm-slim@sha256:7aca44a7e957ff8170d0ea1fcfdc4c5828cd31927abd829007d4e5b668ad207e AS builder
+FROM node:26.15.1-bookworm-slim@sha256:91800df00693b328158b9ed5ed77eb28d63afdba500fed37789eed57dc17e214 AS builder
 WORKDIR /build
 COPY package.json package-lock.json tsconfig.json ./
 COPY src ./src
