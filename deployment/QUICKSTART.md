@@ -57,7 +57,7 @@ console HTTPS origin and allowed node sources. Linked nodes use this same
 origin. Each Agent server publishes its own HTTPS origin.
 
 ```bash
-./hive.sh install --kind ops --release 4.3.0
+./hive.sh install --kind ops --release 4.3.1
 ```
 
 Sign in to Ops as described in [step 6](#6-sign-in). Open **Agent servers** and
@@ -68,7 +68,7 @@ installation name. Choose core for Emberpath, HiveMem and HiveSkills. Full
 also includes ChatterMost and Emberfold.
 
 ```bash
-./hive.sh install --kind agents --release 4.3.0
+./hive.sh install --kind agents --release 4.3.1
 ```
 
 Supply the Ops origin, installation name and public CA when prompted. Enter
@@ -93,8 +93,8 @@ even while the link is active. The Agent timer retries automatically.
 On each host substitute its own installation ID for `ID`.
 
 ```bash
-./hive.sh status --config ~/.config/hive/ID/installation.json --release 4.3.0
-./hive.sh doctor --config ~/.config/hive/ID/installation.json --release 4.3.0
+./hive.sh status --config ~/.config/hive/ID/installation.json --release 4.3.1
+./hive.sh doctor --config ~/.config/hive/ID/installation.json --release 4.3.1
 ```
 
 On the Agent host also run `./hive.sh link status --config ~/.config/hive/ID/installation.json`
@@ -234,6 +234,7 @@ reported issue and run `./hive.sh post-upgrade` to check again.
 | [4.2.1](../UPGRADING.md#suite-421-linked-emberfold-routing-and-managed-key-edits) | 4.2.0 Ops and Agents | No | Upgrade Ops first. Review any legacy Emberfold route before upgrading linked servers and their native Magnus agents. |
 | [4.2.2](../UPGRADING.md#suite-422-websocket-dependency-updates) | 4.2.1 Ops and Agents | No | Upgrade Ops first, then linked servers and their native Magnus agents. Apply the staged Ardent update to each installation. |
 | [4.3.0](../UPGRADING.md#suite-430-hermes-profile-skills) | 4.2.2 Ops and Agents | No | Upgrade Ops first, then each linked server. Only the two HiveXUI images change, to 0.34.0. |
+| [4.3.1](../UPGRADING.md#suite-431-magnus-530) | 4.3.0 Ops and Agents | Only when upgrading Ops with Magnus | Rehearse the Prisma 8 migration on Ops. Keep the pre-upgrade archive for rollback. Upgrade linked servers individually and verify signed host agent heartbeats. |
 <!-- upgrade-matrix:end -->
 
 </details>

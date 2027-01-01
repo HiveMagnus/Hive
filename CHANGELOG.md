@@ -6,6 +6,20 @@ All notable changes to this project are documented in this file. The format is b
 
 ## [Unreleased]
 
+## [4.3.1]
+
+### Changed
+
+- Upgrade Magnus server, fleet gateway and host agent to 5.3.0. Ops now
+  uses Prisma 8 and verifies the existing SQL history before signing the
+  database contract. The reviewed extension list remains at version 8.
+
+### Migration impact
+
+- From 4.3.0, Ops requires `--allow-migrations` for the PostgreSQL contract
+  metadata. Keep the pre-upgrade backup for rollback. Linked Agent servers
+  have no database migration. See [upgrade steps](UPGRADING.md#suite-431-magnus-530).
+
 ## [4.3.0]
 
 ### Added
