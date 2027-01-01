@@ -1,5 +1,19 @@
 # Upgrading Hive
 
+## Suite 4.3.0 Hermes profile skills
+
+From 4.2.2, back up each installation and rehearse the restore. Upgrade Ops
+first. Verify sign-in, signed node traffic and the link to each Agent server.
+Upgrade linked servers one at a time and verify sign-in and link sync after
+each upgrade. Both consoles use HiveXUI 0.34.0.
+
+In Fleet, open a Hermes installation and select a profile. Check its skill
+list and status filter against the latest report. “Not reported” means the
+profile supplied no inventory. An empty list means it reported zero skills.
+
+Only the console images change. Keep Magnus and its native agent at 5.2.2
+and reviewed extension list 8. No migration flag is required from 4.2.2.
+
 ## Suite 4.2.2 WebSocket dependency updates
 
 From 4.2.1, make a backup and rehearse the restore. Upgrade Ops first.
