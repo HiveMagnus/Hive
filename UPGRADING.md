@@ -1,5 +1,27 @@
 # Upgrading Hive
 
+## Suite 4.3.1 Magnus 5.3.0
+
+From 4.3.0, back up each installation and rehearse the restore. Keep the
+signed 4.3.0 controller, configuration and stopped archive together.
+Upgrade Ops first. Review the plan with `--allow-migrations` and pass the
+same flag to the Ops upgrade. The controller rehearses the Magnus change
+on an isolated copy before applying it to the stopped store.
+
+Magnus moves from `magnus-v2` to `magnus-v3`. The database role needs
+permission to create the `prisma` schema. The server checks the existing
+SQL migration history and signs the Prisma 8 contract. If either check
+fails, investigate the mismatch before retrying. For rollback, restore
+the matching pre-upgrade archive with the original controller and follow
+[linked restore reconciliation](deployment/BACKUPS.md). Switching binaries
+alone cannot restore the previous database format.
+
+Verify Ops sign-in, Fleet and signed heartbeats. Upgrade each linked
+Agent server separately, without the migration flag. Verify its link,
+sync and sign-in before continuing. Update each selected native Magnus
+agent to 5.3.0 and confirm a fresh signed heartbeat under its original
+node key. No Ardent profile or extension change is needed.
+
 ## Suite 4.3.0 Hermes profile skills
 
 From 4.2.2, back up each installation and rehearse the restore. Upgrade Ops

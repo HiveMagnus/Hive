@@ -627,6 +627,14 @@
       "flag": "no",
       "note": "Upgrade Ops first, then each linked server. Only the two HiveXUI images change, to 0.34.0.",
       "upgrading": "suite-430-hermes-profile-skills"
+    },
+    {
+      "to": "4.3.1",
+      "from": "4.3.0 Ops and Agents",
+      "flag": "when",
+      "when": "upgrading Ops with Magnus",
+      "note": "Rehearse the Prisma 8 migration on Ops. Keep the pre-upgrade archive for rollback. Upgrade linked servers individually and verify signed host agent heartbeats.",
+      "upgrading": "suite-431-magnus-530"
     }
   ]
 }
