@@ -653,7 +653,7 @@ assert.throws(() => verifyCodexMemory('4.0.12', () => assert.fail('unexpected do
 JS
 echo 'Optional Codex Memory metadata passed both signed profiles, historical and tamper checks'
 # The product version boundary changes only the Ops storage contract in correcting releases.
-for pin in 4.0.3:4.6.0 4.0.4:4.5.5 4.0.4:4.6.0 4.0.4:5.0.0; do
+for pin in 4.0.3:4.6.0 4.0.4:4.5.5 4.0.4:4.6.0 4.0.4:5.0.0 4.0.4:5.2.2 4.0.4:5.3.0; do
   suite=${pin%:*}; magnus_version=${pin#*:}
   mkdir -p "$temporary/magnus-$magnus_version"
   jq --arg suite "$suite" --arg magnus "$magnus_version" '
@@ -687,6 +687,17 @@ jq -e --slurpfile previous "$magnus_fixed" --slurpfile agents "$magnus_five_agen
   $m.version=="5.0.0" and .components["magnus-gateway"].version==$m.version and
   $m.agentPackage.version==$m.version and $agents[0].agentPackage==$m.agentPackage
 ' "$magnus_five" >/dev/null
+# Only Ops owns the Prisma 8 adoption. The linked Agent still receives its package pin.
+before_prisma="$temporary/magnus-5.2.2/4.0.4.json"
+with_prisma="$temporary/magnus-5.3.0/4.0.4.json"
+jq -e --slurpfile old "$before_prisma" --slurpfile agents "$temporary/magnus-5.3.0/agents/4.0.4.json" '
+  $old[0].components.magnus.storageFormat=="magnus-v2" and
+  (.components.magnus | .storageFormat=="magnus-v3" and .readableFormats==[.storageFormat] and
+    .migration=={from:"magnus-v2",command:["migrate"]} and .agentPackage==$agents[0].agentPackage) and
+  $agents[0].components.magnus==null and $agents[0].agentPackage.version=="5.3.0"
+' "$with_prisma" >/dev/null
+[[ $(bash "$repository/scripts/release/rollback-crossing.sh" "$before_prisma" "$with_prisma") == magnus ]] ||
+  { echo 'Prisma 8 rollback must restore the pre-upgrade Ops archive' >&2; exit 1; }
 sign "$magnus_five"
 sign "$magnus_five_agents"
 HIVE_RELEASE_MANIFEST="$magnus_five" HIVE_RELEASE_INPUTS="$temporary/magnus-4.0.4-5.0.0.inputs.json" \

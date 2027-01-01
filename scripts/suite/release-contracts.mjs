@@ -231,6 +231,9 @@ const PRODUCT_FORMATS = Object.freeze({
   // reproducible and qualify existing magnus-v1 data in the first correcting release.
   magnus: Object.freeze([
     { since: '4.6.0', afterSuite: '4.0.3', storageFormat: 'magnus-v2', from: 'magnus-v1', command: ['migrate'] },
+    // Prisma 8 requires a signed contract in the PostgreSQL metadata schema.
+    // Rehearse adoption on the restored Ops database before migrating the live store.
+    { since: '5.3.0', storageFormat: 'magnus-v3', from: 'magnus-v2', command: ['migrate'] },
   ]),
   // Oathweave 2.5.0 and 2.6.0 add five SQLite migrations, one of which drops a column, and refuse to
   // start with any of them pending while HIVE_AUTO_MIGRATE is false; no earlier Oathweave reads the
