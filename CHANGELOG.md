@@ -6,6 +6,20 @@ All notable changes to this project are documented in this file. The format is b
 
 ## [Unreleased]
 
+## [4.3.0]
+
+### Added
+
+- Inspect each Hermes profile’s installed skills in Fleet, Hermes installations,
+  Hermes profiles and Agent 360. Search by name or filter by enabled status.
+  A named profile without a current inventory shows “Not reported”.
+
+### Upgrade
+
+- Both consoles move to HiveXUI 0.34.0. Follow the
+  [upgrade steps from 4.2.2](UPGRADING.md#suite-430-hermes-profile-skills).
+  No database migration or native agent update is required.
+
 ## [4.2.2]
 
 ### Security

@@ -620,6 +620,13 @@
       "flag": "no",
       "note": "Upgrade Ops first, then linked servers and their native Magnus agents. Apply the staged Ardent update to each installation.",
       "upgrading": "suite-422-websocket-dependency-updates"
+    },
+    {
+      "to": "4.3.0",
+      "from": "4.2.2 Ops and Agents",
+      "flag": "no",
+      "note": "Upgrade Ops first, then each linked server. Only the two HiveXUI images change, to 0.34.0.",
+      "upgrading": "suite-430-hermes-profile-skills"
     }
   ]
 }
